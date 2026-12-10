@@ -50,6 +50,105 @@ impl EditorApp {
         });
     }
 
+    /// Unity 风格状态栏：把当前场景、选区、工具与运行状态集中到工作区底部。
+    ///
+    /// 顶部菜单右侧的状态文本适合显示长错误，但不适合持续反馈编辑上下文；状态栏则
+    /// 固定显示低噪声的上下文信息，并提供一个可点击的「聚焦选中」入口（等同 F）。
+    pub(crate) fn draw_status_bar(&mut self, context: &egui::Context) {
+        let scene_name = self.scene_name();
+        let selection_count = self.selection.len();
+        let dirty = self
+            .current_scene()
+            .is_some_and(editor::SceneDocument::is_dirty);
+        let tool = self.scene_tool().to_string();
+        let view = match self.scene_view_mode {
+            crate::SceneViewMode::View2D => "2D",
+            crate::SceneViewMode::View3D => "3D",
+            crate::SceneViewMode::Prefab => "预制体",
+        };
+        let playing = self.is_playing();
+        let mut frame_selection = false;
+        let mut save_scene = false;
+        let mut undo = false;
+        let mut redo = false;
+
+        egui::TopBottomPanel::bottom("editor_status_bar")
+            .exact_height(26.0)
+            .show(context, |ui| {
+                ui.horizontal_centered(|ui| {
+                    let state_color = if playing {
+                        egui::Color32::from_rgb(86, 201, 126)
+                    } else {
+                        egui::Color32::from_gray(150)
+                    };
+                    ui.colored_label(
+                        state_color,
+                        if playing {
+                            "● 运行中"
+                        } else {
+                            "● 编辑"
+                        },
+                    );
+                    ui.separator();
+                    ui.label(egui::RichText::new(scene_name).strong());
+                    if dirty {
+                        ui.colored_label(egui::Color32::YELLOW, "● 未保存");
+                    }
+                    ui.separator();
+                    ui.label(format!("选中 {selection_count}"));
+                    ui.label(format!("{view} · {tool}"));
+                    if ui
+                        .add_enabled(selection_count > 0, egui::Button::new("F 聚焦").small())
+                        .on_hover_text("将 Scene 视图聚焦到当前选中对象（快捷键 F）")
+                        .clicked()
+                    {
+                        frame_selection = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                self.current_scene().is_some(),
+                                egui::Button::new("保存").small(),
+                            )
+                            .on_hover_text("保存当前场景（Ctrl+S）")
+                            .clicked()
+                        {
+                            save_scene = true;
+                        }
+                        if ui
+                            .small_button("重做")
+                            .on_hover_text("重做上一步（Ctrl+Y）")
+                            .clicked()
+                        {
+                            redo = true;
+                        }
+                        if ui
+                            .small_button("撤销")
+                            .on_hover_text("撤销上一步（Ctrl+Z）")
+                            .clicked()
+                        {
+                            undo = true;
+                        }
+                        ui.weak("Ctrl+S / Z / Y");
+                        ui.separator();
+                        ui.add(egui::Label::new(self.status.as_str()).truncate());
+                    });
+                });
+            });
+
+        if undo {
+            self.dispatch(editor::EditorCommand::Undo);
+        } else if redo {
+            self.dispatch(editor::EditorCommand::Redo);
+        } else if save_scene {
+            self.dispatch(editor::EditorCommand::Save);
+        }
+        if frame_selection {
+            self.focus_workspace_tab(crate::WorkspaceTab::Scene);
+            self.status = self.frame_selection_in_scene_view();
+        }
+    }
+
     /// 把「RustLua 编辑器 - <项目路径>」同步到窗口标题（路径去除 \\?\ 前缀）。
     fn sync_window_title(&mut self, context: &egui::Context) {
         let title = self.window_title();
@@ -575,6 +674,54 @@ mod tests {
             },
             |context| app.draw_header_panel(context),
         )
+    }
+
+    #[test]
+    fn status_bar_shows_editing_context_and_save_affordance() {
+        let project = open_project(sample_project_root()).expect("样板工程");
+        let scene_path = sample_project_root().join("scenes/api_gameplay.scene");
+        let mut app = EditorApp::new(project, None, LogSink::new(16));
+        app.document.current_scene = Some(SceneDocument::open(&scene_path).expect("样板场景"));
+        let entity = *app
+            .document
+            .current_scene
+            .as_ref()
+            .unwrap()
+            .scene
+            .entities
+            .keys()
+            .next()
+            .expect("样板场景应含实体");
+        app.selection
+            .set_single(entity, editor::SelectionSource::Hierarchy);
+
+        let context = egui::Context::default();
+        crate::util::configure_cjk_fallback(&context);
+        let output = context.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 160.0),
+                )),
+                ..Default::default()
+            },
+            |context| app.draw_status_bar(context),
+        );
+        let rendered = header_text(&output);
+        let labels: Vec<_> = rendered.iter().map(|(text, _, _)| text.as_str()).collect();
+        assert!(
+            labels.iter().any(|text| text.contains("选中 1")),
+            "{labels:?}"
+        );
+        assert!(
+            labels.iter().any(|text| text.contains("2D · 选择")),
+            "{labels:?}"
+        );
+        assert!(labels.contains(&"保存"), "{labels:?}");
+        assert!(
+            labels.iter().any(|text| text.contains("Ctrl+S")),
+            "{labels:?}"
+        );
     }
 
     /// 菜单栏只有一行：状态很长时（场景 I/O 失败会带上完整路径）必须按剩余宽度截断。

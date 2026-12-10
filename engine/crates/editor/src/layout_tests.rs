@@ -597,7 +597,7 @@ fn assistant_settings_autosave_waits_for_typing_to_settle() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// 面板布局：左侧资源(200)+层级(190)、右侧属性(320)、中央。验证在多种窗口
+/// 面板布局：左侧资源(200)+层级(190)、右侧属性(340)、中央。验证在多种窗口
 /// 宽度下，中央面板（Scene/Game 视图所在）都不与右侧属性面板重叠。
 #[test]
 fn central_panel_does_not_overlap_inspector_at_any_width() {
@@ -623,7 +623,7 @@ fn central_panel_does_not_overlap_inspector_at_any_width() {
             });
         let mut inspector_rect = egui::Rect::NOTHING;
         egui::SidePanel::right("t_inspector")
-            .default_width(320.0)
+            .default_width(crate::dock::INSPECTOR_MIN_WIDTH)
             .show(&ctx, |ui| {
                 inspector_rect = ui.max_rect();
             });

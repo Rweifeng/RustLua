@@ -90,11 +90,14 @@ impl DockTab {
     }
 }
 
+/// Inspector 内容需要的最小宽度；默认 dock 宽度与面板约束共用此值，避免首帧内容被挤压。
+pub(crate) const INSPECTOR_MIN_WIDTH: f32 = 340.0;
+
 /// 迁移前各面板的默认尺寸（名义工作区 1280×720），用来换算默认树的拆分比例，
 /// 这样"升级首帧布局与旧版一致"这条验收不依赖用户当前窗口大小。
 const SIZE_RESOURCE: f32 = 200.0;
 const SIZE_HIERARCHY: f32 = 240.0;
-const SIZE_INSPECTOR: f32 = 320.0;
+const SIZE_INSPECTOR: f32 = INSPECTOR_MIN_WIDTH;
 const SIZE_CONSOLE: f32 = 150.0;
 const NOMINAL_WIDTH: f32 = 1280.0;
 const NOMINAL_HEIGHT: f32 = 720.0;
@@ -1196,7 +1199,7 @@ mod tests {
     }
 
     /// **阶段 1 的核心验收**：默认树画出来的几何就是迁移前那套固定面板布局
-    /// （左列 200+240、中央 Scene/Game、右侧属性 360、底部控制台 150）。
+    /// （左列 200+240、中央 Scene/Game、右侧属性 340、底部控制台 150）。
     ///
     /// 拆分比例写反（egui_dock 的 `fraction` 属于**左/上**子节点，不是新节点）会在这里
     /// 立刻暴露，而不是等肉眼看截图。

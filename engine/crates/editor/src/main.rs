@@ -3318,6 +3318,9 @@ impl EditorApp {
         self.start_resource_import();
         // 行1 标题栏 + 行2 菜单栏（含崩溃恢复「⚠ 恢复」下拉）。
         self.draw_header_panel(context);
+        // Unity 风格上下文状态栏：固定显示当前场景、选区、视图与工具，避免用户
+        // 在层级/Scene/Inspector 之间切换后失去操作上下文。
+        self.draw_status_bar(context);
 
         // M27-00 阶段 1：整块工作区（资源/层级/Scene+Game/属性/控制台）交给 dock 树，
         // 取代原先硬编码的 TopBottomPanel + 三个 SidePanel + CentralPanel。
