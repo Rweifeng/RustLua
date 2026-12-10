@@ -77,13 +77,14 @@ impl EditorApp {
                     changed = true;
                 }
             });
+            let mut removed = false;
             ui.horizontal(|ui| {
                 if ui.button("移除").clicked() {
                     self.events_editor.bindings.remove(index);
-                    changed = true;
+                    removed = true;
                 }
             });
-            if changed {
+            if changed && !removed {
                 self.events_editor.bindings[index] = binding;
             }
         }
@@ -158,13 +159,14 @@ impl EditorApp {
                     changed = true;
                 }
             });
+            let mut removed = false;
             ui.horizontal(|ui| {
                 if ui.button("移除").clicked() {
                     self.bindings_editor.bindings.remove(index);
-                    changed = true;
+                    removed = true;
                 }
             });
-            if changed {
+            if changed && !removed {
                 self.bindings_editor.bindings[index] = binding;
             }
         }
