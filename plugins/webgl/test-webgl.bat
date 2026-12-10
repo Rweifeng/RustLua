@@ -32,7 +32,7 @@ rem Keep this file ASCII-only and WITHOUT a UTF-8 BOM: a BOM before @echo off pr
 rem garbage, and non-ASCII bytes mojibake under the console's default code page.
 rem
 rem Exit codes (same contract as scripts\test\test-bundle.ps1):
-rem   0 = verified and served   1 = verification failed   2 = environment limited
+rem   0 = verified and served   1 = verification failed   2 = environment limited / served only (not verified)
 rem   3 = repository root not found (bundle copied outside the repository)
 
 setlocal EnableExtensions
@@ -61,20 +61,51 @@ rem treat plugins\webgl as a bundle and fail with a misleading "not a valid bund
 rem NOTE: web-runtime.js used to be one of these markers. It was removed with the old
 rem JS world (B8), so keeping it here made every real release directory look like "not
 rem a bundle" and the script silently fell into auto-discovery instead.
+rem This block must run BEFORE any early `goto found_root`: otherwise a baked/known
+rem repository root would skip it and the real bundle would be misread as the plugin tree.
 set "IS_BUNDLE=1"
 if not exist "%BUNDLE%\index.html" set "IS_BUNDLE="
 if not exist "%BUNDLE%\pkg\game_web.js" set "IS_BUNDLE="
 if not exist "%BUNDLE%\pkg\game_web_bg.wasm" set "IS_BUNDLE="
 
+rem Where is the RustLua checkout (the directory holding scripts\test\test-bundle.ps1)?
+rem Three sources, in this order:
+rem   1) RUSTLUA_ROOT environment variable (portable installs / CI)
+rem   2) the path baked in by scripts\build\package.ps1 at publish time. This matters when the
+rem      game project lives OUTSIDE the engine checkout (for example the game at
+rem      D:\GitHub\Helios9 with the engine at D:\GitHub\RustLua): walking up from the bundle
+rem      never reaches the engine, so the baked path is the only automatic hit.
+rem   3) walking up from this file, then scanning sibling directories at each level
+rem      (handles moving the engine next to the game, or an un-baked copy in the tree).
+set "ROOT="
+if defined RUSTLUA_ROOT if exist "%RUSTLUA_ROOT%\scripts\test\test-bundle.ps1" set "ROOT=%RUSTLUA_ROOT%"
+if defined ROOT goto found_root
+
+set "BUILT_ROOT=__RUSTLUA_ROOT__"
+if exist "%BUILT_ROOT%\scripts\test\test-bundle.ps1" set "ROOT=%BUILT_ROOT%"
+if defined ROOT goto found_root
+
+rem Is this file running from inside a release directory, or from the plugin source
+rem tree (a developer checkout)? A release directory always carries the bundle files;
+rem plugins\webgl does not. Without this check, running the template in place would
+rem treat plugins\webgl as a bundle and fail with a misleading "not a valid bundle".
+rem NOTE: web-runtime.js used to be one of these markers. It was removed with the old
+rem JS world (B8), so keeping it here made every real release directory look like "not
+rem a bundle" and the script silently fell into auto-discovery instead.
+
 rem Walk up until the repository root shows up. %~dp0 is the only reliable anchor:
 rem on double-click the current directory is %SystemRoot%\System32, not the bundle.
 rem %%I in ("%PROBE%\..") with %%~fI fully qualifies and normalises the "..", so the
 rem probe string never grows; no pushd/popd and no delayed expansion are needed.
-set "ROOT="
+rem Each level also scans its direct children once: a game checkout and the engine checkout
+rem are commonly siblings (D:\GitHub\Helios9 + D:\GitHub\RustLua), and that layout is not a
+rem parent/child relation.
 set "PROBE=%BUNDLE%"
 :find_root
 if "%PROBE%"=="" goto no_root
 if exist "%PROBE%\scripts\test\test-bundle.ps1" set "ROOT=%PROBE%" & goto found_root
+for /d %%D in ("%PROBE%\*") do if exist "%%D\scripts\test\test-bundle.ps1" set "ROOT=%%D"
+if defined ROOT goto found_root
 for %%I in ("%PROBE%\..") do set "NEXT=%%~fI"
 if /i "%NEXT%"=="%PROBE%" goto no_root
 set "PROBE=%NEXT%"
@@ -111,13 +142,42 @@ if not "%CODE%"=="0" call :hold_on_failure
 endlocal & exit /b %CODE%
 
 :no_root
-echo [RustLua] Could not find scripts\test\test-bundle.ps1 in any parent of:
+echo [RustLua] Could not find the RustLua checkout (scripts\test\test-bundle.ps1) near:
 echo           %BUNDLE%
-echo [RustLua] This bundle is outside the repository, so it cannot be verified here.
-echo [RustLua] Serve it manually instead (see run.txt):
-echo   python -m http.server %PORT% --directory "%BUNDLE%"
+echo [RustLua] The verifier needs that checkout; this release is served as plain static files instead.
+echo [RustLua] Tip: set RUSTLUA_ROOT=<engine checkout> to get verification + LAN URLs next time.
+set "PY="
+where python >nul 2>nul
+if not errorlevel 1 set "PY=python"
+if not defined PY (
+    where py >nul 2>nul
+    if not errorlevel 1 set "PY=py -3"
+)
+if not defined PY goto no_static_server
+echo [RustLua] Serving %BUNDLE%
+echo [RustLua] Open http://127.0.0.1:%PORT%/index.html in a WebGL2-capable browser.
+echo [RustLua] Ctrl+C stops the server.
+if /i "%BINDHOST%"=="127.0.0.1" goto serve_static_loopback
+%PY% -m http.server %PORT% --directory "%BUNDLE%"
+goto static_done
+:serve_static_loopback
+%PY% -m http.server %PORT% --bind 127.0.0.1 --directory "%BUNDLE%"
+:static_done
+set "CODE=%ERRORLEVEL%"
+if not "%CODE%"=="0" (
+    call :hold_on_failure
+    endlocal & exit /b %CODE%
+)
+echo [RustLua] Static server stopped. Verification was NOT run - this is NOT a pass.
+endlocal & exit /b 2
+
+:no_static_server
+echo [RustLua] No python/py found. Start any static HTTP server over this directory, then open index.html.
+echo [RustLua] Examples:
+echo           python -m http.server %PORT% --directory "%BUNDLE%"
+echo           node ^<repo^>\scripts\dev\serve-static.js "%BUNDLE%" %PORT%
 call :hold_on_failure
-exit /b 3
+exit /b 2
 
 rem ---------------------------------------------------------------------------
 rem Hold a double-clicked console open after a failure. A double-click closes the

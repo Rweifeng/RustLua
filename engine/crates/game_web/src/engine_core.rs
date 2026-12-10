@@ -255,6 +255,28 @@ impl EngineCore {
             }
         };
         let boot_ms = boot_started.elapsed().as_secs_f64() * 1000.0;
+        // 场景 `Environment` → 渲染器：PBR / HDR / IBL / 泛光。桌面宿主早就在走这条引擎入口，
+        // Web 宿主此前漏接，导致"声明了环境但浏览器仍是 legacy 管线"（自发光材质不发光）。
+        // 没声明环境的工程返回 None，行为与之前逐字节一致。
+        if let Some(scene) = sim.as_ref() {
+            match scene.apply_environment(&mut renderer) {
+                Some(apply) => {
+                    web_sys::console::log_1(&JsValue::from_str(&format!(
+                        "[render] environment applied declared={} ibl={:?} tier={:?} map={:?} fallback={:?}",
+                        apply.declared,
+                        apply.ibl_mode,
+                        apply.tier,
+                        apply.map_size,
+                        apply.fallback_reason
+                    )));
+                    report(&format!(
+                        "render_environment=ibl:{:?}/tier:{:?}",
+                        apply.ibl_mode, apply.tier
+                    ));
+                }
+                None => report("render_environment=none"),
+            }
+        }
         Ok(Self {
             stack,
             renderer,

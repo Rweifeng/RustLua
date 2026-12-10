@@ -158,6 +158,7 @@ impl RustScene {
         scene_path: &str,
     ) -> Result<Self, String> {
         // 场景/脚本都从 vfs 读；provider 与 JS 侧 `lua_boot()` 共用同一条安装（幂等）。
+        let boot_phase = web_time::Instant::now();
         crate::lua_bridge::install_resource_provider()?;
         // 平台存档槽与资源 provider 一起装：前者管读，后者管写。装上之前 save.commit()
         // 在 wasm 上必然返回 false（没有可写文件系统），玩家的存档等于没存。
@@ -165,6 +166,8 @@ impl RustScene {
         // 音频出口：wasm 上没有可读文件系统也没有音频设备，引擎那条 rodio 路在这里必然失败
         // （游戏全程静音）。装上它之后播放交给浏览器/微信的"用 URL 播放"通道。
         crate::audio_sink::install()?;
+        let install_ms = boot_phase.elapsed().as_secs_f64() * 1000.0;
+        let scene_phase = web_time::Instant::now();
         let root = Path::new(VIRTUAL_PROJECT_ROOT);
         // 主角候选名从**场景文档**里取（跨帧固定，取一次就够）。`EngineStartup` 那一档没有文档，
         // 候选留空——世界读数于是改从**活世界**的命名实体里取候选（见 [`Self::refresh_world`]，接管+scene
@@ -220,6 +223,8 @@ impl RustScene {
         };
         // WebGL2 exposes no storage buffers for the vector-text shader path; the renderer drops
         // those draws, so force the equivalent atlas-backed SDF path for this host.
+        let scene_ms = scene_phase.elapsed().as_secs_f64() * 1000.0;
+        let font_phase = web_time::Instant::now();
         let mut scene = scene;
         scene.set_text_render_mode(TextRenderMode::Sdf);
         // Web 宿主也必须装工程字体图集：否则渲染器会把 `__font_atlas__` 当普通贴图去
@@ -228,6 +233,11 @@ impl RustScene {
         if let Some(atlas) = engine::host::load_project_font_atlas(Some(root)) {
             scene.set_font_atlas(Some(atlas));
         }
+        let font_ms = font_phase.elapsed().as_secs_f64() * 1000.0;
+        web_sys::console::log_1(&wasm_bindgen::JsValue::from_str(&format!(
+            "[bootphase] install_ms={install_ms:.1} scene_ms={scene_ms:.1} font_ms={font_ms:.1} total_ms={:.1}",
+            install_ms + scene_ms + font_ms
+        )));
         let assets = scene.asset_entries().len();
         Ok(Self {
             scene,
@@ -252,6 +262,46 @@ impl RustScene {
     }
 
     /// 取本帧的 2D 网格（与桌面运行器同一个调用）。
+    /// 把场景声明的 `Environment` 应用到渲染器（PBR / HDR / IBL / 泛光等）。
+    ///
+    /// 桌面宿主早就在做这一步（`RuntimeScene::new` 之后由 `host::apply_scene_environment` 应用），
+    /// 但 Web 宿主此前**完全没接**：结果是"场景里声明了 Environment，浏览器里却还是旧的 LDR/
+    /// 非 PBR 管线"——自发光材质（例如太空天空盒的星点）在 legacy 着色器里根本不发光，天空箱
+    /// 就变成一整块黑。这里把同一条引擎入口接进来，两端行为一致。
+    pub fn apply_environment(
+        &self,
+        renderer: &mut Renderer,
+    ) -> Option<engine::host::EnvironmentApplyReport> {
+        let report = self.scene.environment_report()?;
+        let apply = engine::host::apply_scene_environment(renderer, &self.scene, &report);
+        // WebGL2 的 GLSL 降级**读不到场景深度**（深度纹理不能 textureLoad）。环境默认打开
+        // 雾/接触阴影/SSAO/SSR/神光，这些全按深度重建距离或遮挡：读不到深度时它们不是
+        // "效果变弱"，而是可能把整帧涂成雾色/死黑（实测天空盒场景整屏只剩雾色）。
+        // 这里在 Web 上关掉这批深度依赖项，只保留 HDR/Tonemap/PBR/IBL/泛光这些不依赖深度的部分。
+        let mut settings = renderer.render_settings();
+        // WebGL2 只有 LDR 呈现链是经过验证的：开启 HDR 后 3D 目标/tonemap 呈现是整帧单色
+        // （实测天空盒场景只剩清屏色，HUD 正常）。这里保持 PBR/IBL（自发光材质需要），
+        // 但把 HDR + 依赖深度的后处理关掉，走 LDR 链。
+        let needs_downgrade = settings.hdr != engine::host::ToggleMode::Off
+            || settings.fog
+            || settings.contact_shadows
+            || settings.ssao
+            || settings.ssr
+            || settings.god_rays;
+        if needs_downgrade {
+            settings.hdr = engine::host::ToggleMode::Off;
+            settings.bloom = false;
+            settings.fxaa = false;
+            settings.fog = false;
+            settings.contact_shadows = false;
+            settings.ssao = false;
+            settings.ssr = false;
+            settings.god_rays = false;
+            renderer.set_render_settings(settings);
+        }
+        Some(apply)
+    }
+
     pub fn mesh(&mut self) -> Result<SceneMesh, String> {
         self.scene
             .vertices(self.width, self.height)

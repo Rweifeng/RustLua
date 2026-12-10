@@ -14,7 +14,12 @@
   `loadGameFont()` 检测到空路径直接跳过，中文由浏览器系统字体（`sans-serif`）渲染。
   若日后要字体保真，可改为打包期子集字体（微信侧已是 247 KB 子集方案）。
 - `test-webgl.bat`：**包内双击壳模板**。`package.ps1` 把它复制进每个 webgl 产物目录；
-  它不写死游戏工程名或目录深度，而是从自身位置向上找到仓库根（含 `scripts\test\test-bundle.ps1` 的目录）。
+  它不写死游戏工程名或目录深度，定位引擎仓库根（含 `scripts\test\test-bundle.ps1` 的目录）的顺序是：
+  ① `RUSTLUA_ROOT` 环境变量；② 发布时由 `package.ps1` 烧进脚本的构建机仓库绝对路径（游戏工程在
+  引擎仓库之外时，例如游戏在 `D:\GitHub\Helios9`、引擎在 `D:\GitHub\RustLua`，向上查找永远找不到）；
+  ③ 从产物目录向上查找、并在每一级扫描同级目录（引擎与游戏互为兄弟目录的常见布局）；
+  ④ 都找不到时（产物被搬到别的机器/目录）不报“无法验证”就退出，而是退化为纯静态服务：
+  有 `python`/`py` 就 `python -m http.server`，否则打印手工启动命令并以 2 退出。
   必须由发布脚本复制、不能手工丢进产物目录：`scripts/build/release-atomic.ps1` 的原子替换会把发布根下
   所有非 `.staging-*`/`.backup-*` 条目移入备份后删除，手工文件活不过一次发布。
 - `pkg/game_web.js`、`pkg/game_web_bg.wasm`：发布时由 `wasm-bindgen` 生成（不入库）。

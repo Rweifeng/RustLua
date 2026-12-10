@@ -149,7 +149,8 @@
             "3) Do not open index.html directly from file:// because browsers block WASM/resource fetches",
             "4) The page title and browser tab title use publish_name from project.toml",
             "5) Windows: double-click test-webgl.bat to verify the bundle and serve it on http://127.0.0.1:8137/",
-            "   (it finds the repository root by itself; outside a checkout, serve the directory manually as in 1)"
+            "   (it knows the engine checkout from publish time; set RUSTLUA_ROOT= if the bundle moved)",
+            "6) Without the engine checkout nearby, test-webgl.bat falls back to: python -m http.server 8137 --directory ""<this dir>"""
         ) | Set-Content (Join-Path $distRoot "run.txt") -Encoding UTF8
     }
     else {

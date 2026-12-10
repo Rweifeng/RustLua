@@ -578,6 +578,15 @@
                 throw "WebGL platform plugin is missing: plugins\webgl\test-webgl.bat"
             }
             Copy-Item -LiteralPath $testBatTemplate -Destination (Join-Path $distRoot "test-webgl.bat") -Force
+            # 把**构建机上的仓库根**烧进双击壳：游戏工程常放在引擎仓库之外（如
+            # D:\GitHub\Helios9 + D:\GitHub\RustLua），此时"从产物目录向上找仓库根"永远找不到，
+            # 双击壳会以 3 退出。烧入绝对路径后本机可直接验证并起服务；换机器/换目录时
+            # 脚本仍会退回 RUSTLUA_ROOT、向上查找与同级扫描，最后保底用静态服务器。
+            # 注意 .bat 规则：ASCII、无 BOM、CRLF。路径里的 `%` 在批处理里要写成 `%%`。
+            $testBatPath = Join-Path $distRoot "test-webgl.bat"
+            $testBatText = [IO.File]::ReadAllText($testBatPath)
+            $testBatText = $testBatText.Replace('__RUSTLUA_ROOT__', ($workspaceRoot -replace '%', '%%'))
+            [IO.File]::WriteAllText($testBatPath, $testBatText, (New-Object Text.UTF8Encoding($false)))
         }
     }
     else {

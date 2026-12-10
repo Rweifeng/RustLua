@@ -65,6 +65,7 @@ pub(super) fn font_weight_for(root: &Path, relative_font: &str) -> f32 {
 }
 
 /// 预热分批粒度：够小到每批耗时/内存读数有分辨力，够大到日志条数可控（1558 字 ⇒ 7 条）。
+#[cfg(not(target_arch = "wasm32"))]
 const PREWARM_CHUNK_CHARS: usize = 256;
 
 /// 阶段遥测的线性内存读数（docs/65 P0：300MB 峰值归因）。wasm 上取 64KB 页数×页大小；
@@ -104,7 +105,7 @@ pub fn load_project_font_atlas(project_root: Option<&Path>) -> Option<Arc<Mutex<
     let font_weight = font_weight_for(root, &project_font::primary_path(root));
     let decode_ms = started.elapsed().as_secs_f64() * 1000.0;
     let build_started = web_time::Instant::now();
-    let mut atlas = match FontAtlas::load_with_fallback_and_weight(
+    let atlas = match FontAtlas::load_with_fallback_and_weight(
         &primary_bytes,
         fallback_bytes.as_deref(),
         font_weight,
@@ -130,7 +131,15 @@ pub fn load_project_font_atlas(project_root: Option<&Path>) -> Option<Arc<Mutex<
         "[render] font atlas ready"
     );
     // 首包预热：把打包时收集的字符清单（chars.txt）预生成进图集，首帧文字不卡。
-    prewarm_font_atlas(root, &mut atlas);
+    // Web(wgpu) 上 569 字 MSDF 光栅化要数秒，会拖慢启动；wasm 侧先跳过预热，
+    // 让字形按需生成（后续可改成首帧后的分帧预热）。
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut atlas = atlas;
+        prewarm_font_atlas(root, &mut atlas);
+        Some(Arc::new(Mutex::new(atlas)))
+    }
+    #[cfg(target_arch = "wasm32")]
     Some(Arc::new(Mutex::new(atlas)))
 }
 
@@ -141,6 +150,7 @@ pub fn load_project_font_atlas(project_root: Option<&Path>) -> Option<Arc<Mutex<
 /// 分批只改变**驻留时长**与日志粒度，不改变字形内容与顺序（`prewarm` 按 chars 顺序
 /// 去重、跳过已缓存、打包布局逐批接续）。docs/65 P0 的峰值归因要靠每批落一条
 /// 耗时+线性内存读数，而不是事后猜"300MB 是不是字体"。
+#[cfg(not(target_arch = "wasm32"))]
 fn prewarm_font_atlas(root: &Path, atlas: &mut FontAtlas) {
     let Some(bytes) = read_project_bytes(&root.join("chars.txt")) else {
         return;
