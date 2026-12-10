@@ -1,6 +1,6 @@
 # Lua 模块 `render`
 
-> 运行期 API 面基线里本模块有 23 个函数。本页由 `scripts/docgen/gen-lua-api-docs.js` 生成：
+> 运行期 API 面基线里本模块有 25 个函数。本页由 `scripts/docgen/gen-lua-api-docs.js` 生成：
 > **函数清单与标题里的签名**不要手改；在每个小节里把
 > `TODO(文档桩)` 换成真实说明即可，再生成会保留已补的内容。
 
@@ -23,9 +23,22 @@
   预设不存在或参数名写错时宿主记错误日志、画面表现为"没有特效"。
 - 示例：`render.play_effect("assets/fx/flame_blade_slash.prefab")`
 
+## `render.post_effects()`
+
+> 绑定：`engine/crates/rustlua-scripting/src/script/api/render_tuning.rs:228`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+读取 `render.set_post_effects` 已显式设置的后处理开关。只有被脚本写过的键会出现在返回 table 中；
+缺失键表示“脚本没表态”，由宿主画质档/场景环境决定。
+
+- 参数：无。
+- 返回：table，键为 `ssao/ssr/contact_shadows/bloom/god_rays/point_shadows`，值为布尔。
+- 失败：无。
+- 示例：`local fx = render.post_effects(); if fx.ssao == false then ... end`。
+- 边界：当前仅桌面 `GameApp` 每帧消费这些覆盖；Web/微信宿主尚未接线，调用返回成功但画面不生效。
+
 ## `render.set_clip_cap(depth: f32)`
 
-> 绑定：`engine/crates/rustlua-scripting/src/script/api/render_tuning.rs:230`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-scripting/src/script/api/render_tuning.rs:331`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -36,7 +49,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `render.set_clip_cap_both_sides(on: Value)`
 
-> 绑定：`engine/crates/rustlua-scripting/src/script/api/render_tuning.rs:245`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-scripting/src/script/api/render_tuning.rs:346`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -156,6 +169,20 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 - 失败：任一非有限或越界。
 - 示例：`render.set_fog_color(0.52, 0.60, 0.70)`（雨天冷灰）。
 
+## `render.set_post_effects(options: mlua::Table)`
+
+> 绑定：`engine/crates/rustlua-scripting/src/script/api/render_tuning.rs:166`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+逐项覆盖后处理开关。只更新传入的键，未传入的键保持原值；显式 `false` 也会保留为 `Some(false)`，
+用于关闭宿主默认开启的效果。当前没有“清回 None”的 API，若要恢复宿主默认只能重建运行时/场景。
+
+- 参数：table，允许键 `ssao/ssr/contact_shadows/bloom/god_rays/point_shadows`，值必须为布尔。
+- 返回：`(ok, reason)`。
+- 失败：未知键或非布尔值；失败时不修改任何已写过的开关。
+- 示例：`render.set_post_effects{ssao=false, bloom=true}`。
+- 优先级：在 `render.set_quality` 与环境默认值之后应用，并持续覆盖它们。
+- 边界：当前仅桌面 `GameApp` 生效；Web/微信宿主尚未消费。
+
 ## `render.set_post_fx(vignette: f32, grain: f32)`
 
 设置暗角/颗粒强度（各 0..1）：暗角在 Tonemap 后按屏幕径向压暗，
@@ -170,6 +197,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 运行期画质档（1=低、2=中、3=高）。低档关 SSAO/SSR/接触阴影/泛光/点光阴影；
 中档开这些但关神光；高档全开。宿主每帧只在档位变化时重建 `RenderSettings`。
+`render.set_post_effects` 的逐项覆盖在档位之后应用，因此会持续压住档位默认值。
 
 - 参数：`level` 1..=3。
 - 返回：`(ok, reason)`。

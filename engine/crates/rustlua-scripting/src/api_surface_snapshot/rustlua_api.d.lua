@@ -1,7 +1,7 @@
 ---@meta
 -- 生成物，请勿手改：`node scripts/docgen/gen-lua-api-docs.js`（与 `doc/*.md` 文档桩同源、同一次运行）。
 -- 事实源：同目录 `lua_api_surface.json`——运行期 `_G` 探针导出的 API 面基线，由快照门钉住。
--- 参数名与类型来自绑定源码的签名推断；推断不到的（未定位到绑定点、或签名形状解析不出）发成 `---@param ... any`，本文件 6 个；另有 70 个真的不收参数。两种声明不合并（合并 = 假诊断）。
+-- 参数名与类型来自绑定源码的签名推断；推断不到的（未定位到绑定点、或签名形状解析不出）发成 `---@param ... any`，本文件 6 个；另有 71 个真的不收参数。两种声明不合并（合并 = 假诊断）。
 -- 返回类型在绑定源码里没有事实可依据，一律 `any`：不拿"没有信息"冒充"返回 nil"，否则
 -- `local h = audio.play(x)` 会被 LuaLS 判成拿到 nil。
 -- 装进工程：编辑器菜单「项目 → 导出 Lua 类型提示（LuaLS）」会把这份写到工程根 `.cache/`，
@@ -1514,7 +1514,7 @@ function quad.get(id) end
 ---@return any
 function quad.set(id, component) end
 
---- render：运行期 API 面基线里的 23 个函数
+--- render：运行期 API 面基线里的 25 个函数
 render = {}
 
 --- 按 `.prefab` **特效预设**加载并播放一层特效。预设里写好了引用哪张 `.sgraph`、以及
@@ -1522,6 +1522,10 @@ render = {}
 ---@param name string?
 ---@return any
 function render.play_effect(prefab, name) end
+
+--- 读取 `render.set_post_effects` 已显式设置的后处理开关。只有被脚本写过的键会出现在返回 table 中；
+---@return any
+function render.post_effects() end
 
 ---@param depth number
 ---@return any
@@ -1592,6 +1596,11 @@ function render.set_fog(density) end
 ---@param b number
 ---@return any
 function render.set_fog_color(r, g, b) end
+
+--- 逐项覆盖后处理开关。只更新传入的键，未传入的键保持原值；显式 `false` 也会保留为 `Some(false)`，
+---@param options table
+---@return any
+function render.set_post_effects(options) end
 
 --- 设置暗角/颗粒强度（各 0..1）：暗角在 Tonemap 后按屏幕径向压暗，
 ---@param vignette number

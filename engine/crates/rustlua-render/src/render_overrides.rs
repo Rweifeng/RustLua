@@ -58,6 +58,18 @@ pub struct RenderOverrides {
     pub water_tint: Option<[f32; 4]>,
     /// 画质档位（0..=N，宿主映射到具体管线开关）。
     pub quality: Option<u8>,
+    /// 屏幕空间环境光遮蔽开关（None = 宿主默认）。
+    pub ssao: Option<bool>,
+    /// 屏幕空间反射开关（None = 宿主默认）。
+    pub ssr: Option<bool>,
+    /// 屏幕空间接触阴影开关（None = 宿主默认）。
+    pub contact_shadows: Option<bool>,
+    /// 泛光开关（None = 宿主默认）。
+    pub bloom: Option<bool>,
+    /// 屏幕空间神光开关（None = 宿主默认）。
+    pub god_rays: Option<bool>,
+    /// 点光源阴影开关（None = 宿主默认）。
+    pub point_shadows: Option<bool>,
     /// 地表覆盖（草/雪等两参数混合）。
     pub surface_cover: Option<[f32; 2]>,
     /// 曝光（EV 补偿）。

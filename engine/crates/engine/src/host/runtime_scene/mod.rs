@@ -970,6 +970,37 @@ impl RuntimeScene {
     }
 
     /// 脚本画质档（1=低，2=中，3=高）。
+    /// `render.set_post_effects` 写下的 SSAO 开关（`None` = 没表态）。
+    pub fn render_post_ssao(&self) -> Option<bool> {
+        self.render_overrides.with(|o| o.ssao)
+    }
+
+    /// `render.set_post_effects` 写下的 SSR 开关。
+    pub fn render_post_ssr(&self) -> Option<bool> {
+        self.render_overrides.with(|o| o.ssr)
+    }
+
+    /// `render.set_post_effects` 写下的接触阴影开关。
+    pub fn render_post_contact_shadows(&self) -> Option<bool> {
+        self.render_overrides.with(|o| o.contact_shadows)
+    }
+
+    /// `render.set_post_effects` 写下的泛光开关。
+    pub fn render_post_bloom(&self) -> Option<bool> {
+        self.render_overrides.with(|o| o.bloom)
+    }
+
+    /// `render.set_post_effects` 写下的神光开关。
+    pub fn render_post_god_rays(&self) -> Option<bool> {
+        self.render_overrides.with(|o| o.god_rays)
+    }
+
+    /// `render.set_post_effects` 写下的点光阴影开关。
+    pub fn render_post_point_shadows(&self) -> Option<bool> {
+        self.render_overrides.with(|o| o.point_shadows)
+    }
+
+    /// 画质档位：`render.set_quality` 的当前值（0..=3）。
     pub fn render_quality(&self) -> Option<u8> {
         self.render_overrides.with(|o| o.quality)
     }

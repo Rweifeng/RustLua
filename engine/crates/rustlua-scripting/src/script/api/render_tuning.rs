@@ -162,6 +162,107 @@ pub(super) fn register(lua: &Lua, state: Rc<RefCell<ScriptState>>) -> LuaResult<
     )?;
     #[cfg(feature = "3d")]
     {
+        let effects_state = state.clone();
+        table.set(
+            "set_post_effects",
+            lua.create_function(move |_, options: mlua::Table| {
+                let mut ssao = None;
+                let mut ssr = None;
+                let mut contact = None;
+                let mut bloom = None;
+                let mut god = None;
+                let mut point = None;
+                for pair in options.pairs::<String, mlua::Value>() {
+                    let (key, value) = pair?;
+                    let flag = match value {
+                        mlua::Value::Boolean(flag) => flag,
+                        other => {
+                            return Ok((
+                                false,
+                                format!(
+                                    "post effect {key} must be boolean, got {}",
+                                    other.type_name()
+                                ),
+                            ));
+                        }
+                    };
+                    match key.as_str() {
+                        "ssao" => ssao = Some(flag),
+                        "ssr" => ssr = Some(flag),
+                        "contact_shadows" => contact = Some(flag),
+                        "bloom" => bloom = Some(flag),
+                        "god_rays" => god = Some(flag),
+                        "point_shadows" => point = Some(flag),
+                        other => {
+                            return Ok((false, format!("unknown post effect: {other}")));
+                        }
+                    }
+                }
+                overrides_mut(&effects_state, |overrides| {
+                    if let Some(value) = ssao {
+                        overrides.ssao = Some(value);
+                    }
+                    if let Some(value) = ssr {
+                        overrides.ssr = Some(value);
+                    }
+                    if let Some(value) = contact {
+                        overrides.contact_shadows = Some(value);
+                    }
+                    if let Some(value) = bloom {
+                        overrides.bloom = Some(value);
+                    }
+                    if let Some(value) = god {
+                        overrides.god_rays = Some(value);
+                    }
+                    if let Some(value) = point {
+                        overrides.point_shadows = Some(value);
+                    }
+                });
+                Ok((true, String::new()))
+            })?,
+        )?;
+    }
+    #[cfg(feature = "3d")]
+    {
+        let read_state = state.clone();
+        table.set(
+            "post_effects",
+            lua.create_function(move |lua, ()| {
+                let values = read_state.borrow().render_overrides.with(|o| {
+                    (
+                        o.ssao,
+                        o.ssr,
+                        o.contact_shadows,
+                        o.bloom,
+                        o.god_rays,
+                        o.point_shadows,
+                    )
+                });
+                let table = lua.create_table()?;
+                if let Some(value) = values.0 {
+                    table.set("ssao", value)?;
+                }
+                if let Some(value) = values.1 {
+                    table.set("ssr", value)?;
+                }
+                if let Some(value) = values.2 {
+                    table.set("contact_shadows", value)?;
+                }
+                if let Some(value) = values.3 {
+                    table.set("bloom", value)?;
+                }
+                if let Some(value) = values.4 {
+                    table.set("god_rays", value)?;
+                }
+                if let Some(value) = values.5 {
+                    table.set("point_shadows", value)?;
+                }
+                Ok(table)
+            })?,
+        )?;
+    }
+    #[cfg(feature = "3d")]
+    {
         let cover_state = state.clone();
         table.set(
             "set_surface_cover",

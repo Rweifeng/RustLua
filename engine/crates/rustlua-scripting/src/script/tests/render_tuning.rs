@@ -106,6 +106,46 @@ fn render_fog_round_trips_and_rejects_invalid_density() {
     let _ = fs::remove_file(path);
 }
 
+#[cfg(feature = "3d")]
+#[test]
+fn post_effects_round_trip_and_reject_invalid_values() {
+    let mut runtime = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
+    let path = script(
+        "local ok, reason = render.set_post_effects{ssao=true, ssr=false, contact_shadows=true, bloom=false, god_rays=true, point_shadows=false}\n\
+         assert(ok, reason)\n\
+         local values = render.post_effects()\n\
+         assert(values.ssao == true and values.ssr == false, 'round trip')\n\
+         assert(values.contact_shadows == true and values.bloom == false, 'round trip')\n\
+         assert(values.god_rays == true and values.point_shadows == false, 'round trip')\n\
+         assert(render.set_post_effects{ssao='on'} == false, 'non-boolean rejected')\n\
+         assert(render.set_post_effects{unknown=true} == false, 'unknown key rejected')\n\
+         function update() end",
+    );
+    runtime.execute_project_script(&path).unwrap();
+    let values = runtime.state.borrow().render_overrides.with(|o| {
+        (
+            o.ssao,
+            o.ssr,
+            o.contact_shadows,
+            o.bloom,
+            o.god_rays,
+            o.point_shadows,
+        )
+    });
+    assert_eq!(
+        values,
+        (
+            Some(true),
+            Some(false),
+            Some(true),
+            Some(false),
+            Some(true),
+            Some(false)
+        )
+    );
+    let _ = fs::remove_file(path);
+}
+
 /// M96：`render.play_effect` / `render.stop_effect` 只做形状与路径校验，把意图写进
 /// `RenderOverrides`；真正的加载与挂层在宿主侧（`game_app::apply_effect_command`）。
 ///

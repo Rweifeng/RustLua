@@ -416,6 +416,14 @@ reset_render_fields = function()
     render.set_ripple(0.0, 0.0)
     render.set_surface_cover(0.0, 0.0)
     render.set_post_fx(0.0, 0.0)
+    render.set_post_effects({
+        ssao = false,
+        ssr = false,
+        contact_shadows = false,
+        bloom = false,
+        god_rays = false,
+        point_shadows = false,
+    })
     render.set_water_tint(1.0, 1.0, 1.0, 0.0)
     render.set_cloud_coverage(0.4)
     render.set_cloud_speed(0.3)
@@ -559,12 +567,14 @@ local steps = {
             "render.set_flash",
             "render.set_ripple",
             "render.set_post_fx",
+            "render.set_post_effects",
+            "render.post_effects",
             "render.set_water_refract_steps",
             "render.set_shadow_caster_distance",
             "render.set_quality",
             "render.stats",
         },
-        code = "render.set_fog(0.004); render.set_cloud_coverage(0.55); render.set_exposure(0.4); render.set_quality(2); s = render.stats()",
+        code = "render.set_fog(0.004); render.set_cloud_coverage(0.55); render.set_exposure(0.4); render.set_quality(2); render.set_post_effects({ bloom = true }); s = render.stats()",
         enter = function()
             reset_world()
             ensure_landscape()
@@ -603,6 +613,7 @@ local steps = {
                 { render.set_flash, { 0.08 } },
                 { render.set_ripple, { 0.5, 0.5 } },
                 { render.set_post_fx, { 0.25, 0.08 } },
+                { render.set_post_effects, { { bloom = true } } },
                 { render.set_water_refract_steps, { 8 } },
                 { render.set_shadow_caster_distance, { 80 } },
             }
@@ -630,6 +641,10 @@ local steps = {
             t:ok(type(stats) == "table", "render.stats returns a table")
             t:ok((stats.draw_calls or -1) >= 0, "draw_calls is a non-negative count")
             t:ok((stats.triangles or -1) >= 0, "triangles is a non-negative count")
+            -- 逐项开关读回：set_post_effects 只覆盖传进来的键，post_effects 给出当前覆盖表。
+            local flags = render.post_effects()
+            t:ok(type(flags) == "table", "post_effects returns a table")
+            t:ok(flags.bloom == true, "post_effects echoes the bloom override")
             -- 本步会持续生效的项回到中性值，保证同一次自检里后面的步骤不受影响。
             reset_render_fields()
         end,

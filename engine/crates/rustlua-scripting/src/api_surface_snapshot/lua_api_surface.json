@@ -444,6 +444,7 @@
     {
       "funcs": [
         "play_effect",
+        "post_effects",
         "set_clip_cap",
         "set_clip_cap_both_sides",
         "set_cloud_base",
@@ -457,6 +458,7 @@
         "set_flash",
         "set_fog",
         "set_fog_color",
+        "set_post_effects",
         "set_post_fx",
         "set_quality",
         "set_ripple",

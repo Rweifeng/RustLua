@@ -1469,6 +1469,32 @@ impl GameApp {
                 renderer.set_render_settings(desired);
             }
         }
+        // 脚本逐项后处理开关（画质设置面板）：在环境/画质档之后应用。
+        if let Some(scene) = self.runtime_scene.as_ref() {
+            let settings = renderer.render_settings();
+            let mut desired = settings;
+            if let Some(value) = scene.render_post_ssao() {
+                desired.ssao = value;
+            }
+            if let Some(value) = scene.render_post_ssr() {
+                desired.ssr = value;
+            }
+            if let Some(value) = scene.render_post_contact_shadows() {
+                desired.contact_shadows = value;
+            }
+            if let Some(value) = scene.render_post_bloom() {
+                desired.bloom = value;
+            }
+            if let Some(value) = scene.render_post_god_rays() {
+                desired.god_rays = value;
+            }
+            if let Some(value) = scene.render_post_point_shadows() {
+                desired.point_shadows = value;
+            }
+            if desired != settings {
+                renderer.set_render_settings(desired);
+            }
+        }
         if let Some(cover) = self
             .runtime_scene
             .as_ref()
