@@ -27,12 +27,32 @@ function Assert-Contains([string]$rel, [string]$needle, [int]$min = 1) {
     }
 }
 
+# 同一条留痕可能分布在「主文件 + 它的子模块目录」里：按目录合计出现次数，不钉死在某个文件。
+# 来历（2026-12-10）：render_passes 按 pass 拆分后，下面两条留痕随 ScreenUI 通道搬进了
+# passes/screen.rs；门若还钉着 passes.rs 这个文件名，重构当轮就会假红。
+function Assert-ContainsInTree([string]$fileRel, [string]$dirRel, [string]$needle, [int]$min = 1) {
+    $script:checks++
+    $files = @()
+    $filePath = Join-Path $root $fileRel
+    if (Test-Path -LiteralPath $filePath -PathType Leaf) { $files += $filePath }
+    $dirPath = Join-Path $root $dirRel
+    if (Test-Path -LiteralPath $dirPath -PathType Container) {
+        $files += Get-ChildItem -LiteralPath $dirPath -Recurse -Filter *.rs -File | ForEach-Object { $_.FullName }
+    }
+    $count = 0
+    foreach ($f in $files) { $count += ([regex]::Matches([System.IO.File]::ReadAllText($f), [regex]::Escape($needle))).Count }
+    if ($count -lt $min) {
+        Write-Host ("FAIL {0} + {1}/**: 找不到 `"{2}`"（合计 {3} 次，要求 >= {4}）——留痕被删了？" -f $fileRel, $dirRel, $needle, $count, $min) -ForegroundColor Red
+        $script:fail++
+    }
+}
+
 # 1) draw 级丢弃记账：两条 2D 通道 + 世界精灵（渲染器）
-Assert-Contains 'engine/crates/rustlua-gpu/src/renderer/passes.rs' 'record_dropped_draw(&mut metrics);' 2
+Assert-ContainsInTree 'engine/crates/rustlua-gpu/src/renderer/passes.rs' 'engine/crates/rustlua-gpu/src/renderer/passes' 'record_dropped_draw(&mut metrics);' 2
 Assert-Contains 'engine/crates/rustlua-gpu/src/renderer/world_sprite.rs' 'record_dropped_draw(metrics);' 1
 Assert-Contains 'engine/crates/rustlua-gpu/src/renderer/mod.rs' 'pub dropped_draws: u64,' 1
 # 2) 三条静默链的根因告警：字体图集上传失败 / 矢量文字字形缺失 / 自定义字体快照锁中毒
-Assert-Contains 'engine/crates/rustlua-gpu/src/renderer/passes.rs' 'font atlas upload failed' 1
+Assert-ContainsInTree 'engine/crates/rustlua-gpu/src/renderer/passes.rs' 'engine/crates/rustlua-gpu/src/renderer/passes' 'font atlas upload failed' 1
 Assert-Contains 'engine/crates/engine/src/host/runtime_scene/text.rs' 'glyph missing from atlas' 1
 Assert-Contains 'engine/crates/engine/src/host/runtime_scene/text.rs' 'custom font atlas lock poisoned' 1
 Assert-Contains 'engine/crates/engine/src/host/runtime_scene/text.rs' 'hinted atlas lock poisoned' 1

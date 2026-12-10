@@ -66,6 +66,14 @@ if ($wasmCells.Count -eq 0) {
 
 # --- 2) verify.ps1 里真正跑的 wasm 命令 -----------------------------------------
 $verifyText = [IO.File]::ReadAllText($verifyPath)
+# 2026-12-10：verify.ps1 拆成「入口 + scripts/verify/verify/*.ps1 阶段文件」（同一作用域、按顺序点源），
+# 命令可能落在任一阶段文件里。把入口与全部阶段拼起来再找，等价于拆分前的单文件。
+$verifyStageRoot = Join-Path $projectRoot "scripts\verify\verify"
+if (Test-Path -LiteralPath $verifyStageRoot -PathType Container) {
+    foreach ($stage in Get-ChildItem -LiteralPath $verifyStageRoot -Filter "*.ps1" -File | Sort-Object Name) {
+        $verifyText += "`n" + [IO.File]::ReadAllText($stage.FullName)
+    }
+}
 $localCommands = @()
 foreach ($match in [regex]::Matches($verifyText, 'Invoke-Checked\s+cargo\s+@\((?<args>[^)]*)\)')) {
     $tokens = @([regex]::Matches($match.Groups['args'].Value, '"([^"]*)"') | ForEach-Object { $_.Groups[1].Value })

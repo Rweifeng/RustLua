@@ -57,7 +57,9 @@
 
 | 脚本 | 作用 |
 |---|---|
-| `verify.ps1` | **唯一总门**：文档门、cargo 三件套、`game --check`/`editor --check`、headless 回归、发布闭包回归、微信产物静态验收、Web/基准门 |
+| `verify.ps1` | **唯一总门**：文档门、cargo 三件套、`game --check`/`editor --check`、headless 回归、发布闭包回归、微信产物静态验收、Web/基准门。入口只留参数、模式开关、编排骨架与结论行收口 |
+| `verify/verify/*.ps1` | `verify.ps1` 的阶段文件（`00-context` … `89-metrics`，顺序即语义）：由入口按顺序点源、同一作用域；每个文件是「完整语句的顺序表」，不写 `exit`、不用 `$PSScriptRoot`（点源语义下会悄悄变义，见入口头部） |
+| `check-verify-stages.ps1` | 阶段结构守卫 + 结论行自测（`verify.ps1` 预检第一步调用）：阶段文件可单独解析、无 `exit`/`$PSScriptRoot`/`param()`；入口点源齐全有序；`Write-VerifyResult` 的格式、单次输出、受限原因与日志落盘 |
 | `verify-webgl.ps1` | WebGL 浏览器集成回归 |
 | `verify-webgl-bundle.ps1` | 验证真实发布出来的 WebGL 包能启动并跑通场景切换（含 grouped 产物的容器内容闭包） |
 | `verify-webgl-eh.ps1` | wasm 异常处理（EH）探针门 |
@@ -170,6 +172,9 @@
 ## 调用关系
 
 - `verify/verify.ps1` 是唯一总门，CI 的 `quality.yml`、`test/test.ps1` 都从它进入。
+- `verify/verify.ps1` 点源 `verify/verify/*.ps1`（00-context … 89-metrics，顺序即语义；入口只留 `param()`、
+  模式开关、编排骨架与结论行收口），并在预检之前调用 `verify/check-verify-stages.ps1` 守住这套结构
+  （阶段文件不写 `exit`、不用 `$PSScriptRoot`；形态与结论行字段见 [docs/34](../docs/34-质量门与发布清单.md) §3.6）。
 - `build/package.ps1` 点源 `build/package/*.ps1`（00-context … 90-selftest 共 15 个阶段文件，顺序即语义；
   入口只留 `param()` 与编排），这些阶段再点源 `build/release-atomic.ps1`、`build/zig-toolchain.ps1`、
   `build/wasm-bindgen.ps1`、`build/minify-toolchain.ps1` 与 `lib/project-image-key.ps1`。
