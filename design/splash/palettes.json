@@ -1,0 +1,47 @@
+{
+  "01_nocturne": {
+    "background": "#17120F -> #060505",
+    "icon_tile": "#2B1C13 -> #180F0A",
+    "icon_rim": "#C07A4C",
+    "display_type": "BodoniModa",
+    "wordmark": "#F2E8D9",
+    "accent": "#C07A4C",
+    "subtitle": "#A4937F"
+  },
+  "02_alabaster": {
+    "background": "#FAF5EC -> #E7DCCB",
+    "icon_tile": "#3A2A20 -> #271C15",
+    "icon_rim": "#D9B892",
+    "display_type": "BodoniModa",
+    "wordmark": "#211B15",
+    "accent": "#B76B40",
+    "subtitle": "#7B6856"
+  },
+  "03_verdigris": {
+    "background": "#18271F -> #070E0B",
+    "icon_tile": "#18342A -> #0C1D17",
+    "icon_rim": "#C38B59",
+    "display_type": "CormorantGaramond",
+    "wordmark": "#EDE3D1",
+    "accent": "#C38B59",
+    "subtitle": "#91A195"
+  },
+  "04_graphite": {
+    "background": "#1B2024 -> #090B0D",
+    "icon_tile": "#22282D -> #121619",
+    "icon_rim": "#A7B2B8",
+    "display_type": "Manrope",
+    "wordmark": "#F2F2EE",
+    "accent": "#C9875D",
+    "subtitle": "#90999F"
+  },
+  "05_bordeaux": {
+    "background": "#2A171B -> #10090B",
+    "icon_tile": "#301519 -> #190A0D",
+    "icon_rim": "#C48A58",
+    "display_type": "Cinzel",
+    "wordmark": "#EBDCCA",
+    "accent": "#C48A58",
+    "subtitle": "#B19A8A"
+  }
+}

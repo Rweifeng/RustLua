@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Deterministic, stdlib-only RustLua icons and startup splash.
+"""Deterministic, stdlib-only RustLua icons.
 
-Midnight tile, copper six-tooth gear, ivory crescent and orbiting dot.
-Analytic shapes are supersampled; lettering uses bundled vector glyphs.
-Run normally to generate all four assets, or --check to compare every byte.
+Nocturne tobacco tile, copper six-tooth gear, ivory crescent and orbiting dot.
+Analytic shapes are supersampled. Run normally to generate the PNG/ICO/preview,
+or --check to compare every byte. Startup splashes are a separate brand asset
+pipeline: design/splash/make_engine_splash.py.
 ICO sizes 16/24/32/48 use BGRA DIB + zero AND masks for resource compiler
 compatibility; 256 uses PNG. Preview columns: 256/128/64/32/16 on light/dark.
 """
@@ -25,11 +26,11 @@ ICO_SIZES = (16, 24, 32, 48, 256)
 ICO_PNG_SIZES = (256,)
 
 PALETTE = {
-    "tile": (15, 25, 43),
-    "rim": (39, 54, 75),
+    "tile_top": (43, 28, 19),
+    "tile_bottom": (24, 15, 10),
+    "rim": (192, 122, 76),
     "gear": (218, 132, 79),
     "ivory": (247, 239, 217),
-    "muted": (150, 166, 184),
 }
 TILE_HALF = 0.485
 TILE_RADIUS = 0.150
@@ -44,9 +45,7 @@ GEAR_PHASE = math.pi / 2
 MOON = (0.475, 0.515, 0.163)
 MOON_CUT = (0.545, 0.465, 0.145)
 ORBIT = (0.605, 0.395, 0.043)
-SPLASH_SIZE = (1280, 720)
-SPLASH_MARK_SIZE = 180
-DARK_BG = PALETTE["tile"]
+DARK_BG = (11, 9, 8)
 LIGHT_BG = (242, 242, 242)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -54,7 +53,6 @@ ASSETS_DIR = os.path.join(os.path.dirname(HERE), "assets")
 ICON_PATH = os.path.join(ASSETS_DIR, "engine_icon.png")
 ICO_PATH = os.path.join(ASSETS_DIR, "engine_icon.ico")
 PREVIEW_PATH = os.path.join(ASSETS_DIR, "engine_icon_preview.png")
-SPLASH_PATH = os.path.join(ASSETS_DIR, "engine_splash.png")
 
 
 # --- SDF 基元 -------------------------------------------------------------------
@@ -104,6 +102,15 @@ def sd_moon(x, y):
                sd_circle(x, y, ORBIT))
 
 
+def tile_color(y):
+    """Vertical Nocturne gradient across the rounded tile."""
+    top = 0.5 - TILE_HALF
+    span = TILE_HALF * 2.0
+    t = max(0.0, min(1.0, (y - top) / span))
+    return tuple(round(PALETTE["tile_top"][i] * (1 - t)
+                       + PALETTE["tile_bottom"][i] * t) for i in range(3))
+
+
 def paint(x, y):
     """Straight RGBA at normalized coordinates; None outside the tile."""
     tile = sd_round_rect(x, y, TILE_HALF, TILE_RADIUS)
@@ -113,9 +120,13 @@ def paint(x, y):
         return PALETTE["ivory"] + (255,)
     if sd_gear(x, y) <= 0.0:
         return PALETTE["gear"] + (255,)
+    base = tile_color(y)
     if tile > -TILE_RIM:
-        return PALETTE["rim"] + (255,)
-    return PALETTE["tile"] + (255,)
+        # Copper rim-light, strongest along the top and fading down the sides.
+        strength = 0.12 + 0.60 * max(0.0, 1.0 - y / 0.62)
+        return tuple(round(base[i] * (1 - strength)
+                           + PALETTE["rim"][i] * strength) for i in range(3)) + (255,)
+    return base + (255,)
 
 
 def render_master():
@@ -265,83 +276,8 @@ def build_preview(rows):
     return encode_png(width, height, canvas)
 
 
-# Monoline vector capitals on a 4 x 6 grid, with clipped geometric corners.
-LETTER_PATHS = {
-    "R": (((0, 6), (0, 0), (3, 0), (4, 1), (4, 2), (3, 3), (0, 3)),
-          ((2, 3), (4, 6))),
-    "U": (((0, 0), (0, 5), (1, 6), (3, 6), (4, 5), (4, 0)),),
-    "S": (((4, 0), (1, 0), (0, 1), (0, 2), (1, 3), (3, 3),
-           (4, 4), (4, 5), (3, 6), (0, 6)),),
-    "T": (((0, 0), (4, 0)), ((2, 0), (2, 6))),
-    "L": (((0, 0), (0, 6), (4, 6)),),
-    "A": (((0, 6), (0, 2), (2, 0), (4, 2), (4, 6)), ((0, 3.5), (4, 3.5))),
-    "G": (((4, 0), (1, 0), (0, 1), (0, 5), (1, 6), (4, 6), (4, 3), (2, 3)),),
-    "M": (((0, 6), (0, 0), (2, 3), (4, 0), (4, 6)),),
-    "E": (((4, 0), (0, 0), (0, 6), (4, 6)), ((0, 3), (3, 3))),
-    "N": (((0, 6), (0, 0), (4, 6), (4, 0)),),
-    "I": (((2, 0), (2, 6)),),
-}
-
-
-def draw_lettering(canvas, text, top, scale, tracking, stroke, color):
-    """Centered vector text, antialiased by analytic stroke coverage."""
-    width, height = SPLASH_SIZE
-    advance = 4 * scale + tracking
-    left = (width - (len(text) * advance - tracking)) / 2
-    for index, letter in enumerate(text):
-        if letter == " ":
-            continue
-        origin = left + index * advance
-        for path in LETTER_PATHS[letter]:
-            for (ax, ay), (bx, by) in zip(path, path[1:]):
-                ax, ay = origin + ax * scale, top + ay * scale
-                bx, by = origin + bx * scale, top + by * scale
-                dx, dy = bx - ax, by - ay
-                radius = stroke / 2
-                for y in range(max(0, int(min(ay, by) - radius - 1)),
-                               min(height, int(max(ay, by) + radius + 2))):
-                    for x in range(max(0, int(min(ax, bx) - radius - 1)),
-                                   min(width, int(max(ax, bx) + radius + 2))):
-                        t = max(0, min(1, ((x + .5 - ax) * dx + (y + .5 - ay) * dy)
-                                       / (dx * dx + dy * dy)))
-                        distance = math.hypot(x + .5 - ax - t * dx, y + .5 - ay - t * dy)
-                        coverage = max(0, min(1, radius + .5 - distance))
-                        offset = (y * width + x) * 4
-                        for channel in range(3):
-                            # Max coverage at joins avoids dark seams or double blending.
-                            value = round(DARK_BG[channel] * (1 - coverage) + color[channel] * coverage)
-                            canvas[offset + channel] = max(canvas[offset + channel], value)
-
-
-def build_splash():
-    """Opaque 1280x720 navy splash; centered 180px mark and custom lettering."""
-    width, height = SPLASH_SIZE
-    canvas = bytearray(bytes(DARK_BG + (255,)) * (width * height))
-    size = SPLASH_MARK_SIZE
-    left, top = (width - size) // 2, 218
-    samples = 4
-    for y in range(size):
-        for x in range(size):
-            total = [0, 0, 0]
-            for sy in range(samples):
-                for sx in range(samples):
-                    color = paint((x + (sx + .5) / samples) / size,
-                                  (y + (sy + .5) / samples) / size)
-                    for channel in range(3):
-                        total[channel] += color[channel] if color else DARK_BG[channel]
-            offset = ((top + y) * width + left + x) * 4
-            canvas[offset:offset + 3] = bytes(round(c / (samples * samples)) for c in total)
-    draw_lettering(canvas, "RUSTLUA", 440, 6, 16, 3.2, PALETTE["ivory"])
-    for y in range(501, 503):
-        for x in range(609, 671):
-            offset = (y * width + x) * 4
-            canvas[offset:offset + 3] = bytes(PALETTE["gear"])
-    draw_lettering(canvas, "GAME ENGINE", 528, 2, 6, 1.3, PALETTE["muted"])
-    return encode_png(width, height, canvas)
-
-
 def spec_digest():
-    """Fingerprint the full generator, including layout and vector glyphs."""
+    """Fingerprint the icon generator."""
     with open(os.path.abspath(__file__), "rb") as handle:
         source = handle.read().replace(b"\r\n", b"\n")
     return hashlib.sha256(source).hexdigest()[:12]
@@ -365,7 +301,6 @@ def main():
 
     rows = render_master()
     artifacts = (
-        (SPLASH_PATH, build_splash()),
         (ICON_PATH, encode_png(OUT_SIZE, OUT_SIZE, downsample(rows, OUT_SIZE))),
         (ICO_PATH, encode_ico(rows)),
         (PREVIEW_PATH, build_preview(rows)),

@@ -61,3 +61,15 @@ engine/*.png
 
 # 局部门复验用的旁路快照目录（如 .tmp_m66_verify/），一次性、不入库
 /.tmp_*/
+
+# 启动图设计稿：脚本、字体与最终 01B 母版入库；其它预览/备选/评审板均可重建。
+/design/splash/out/*
+!/design/splash/out/type/
+/design/splash/out/type/*
+!/design/splash/out/type/01b_cormorant.png
+/design/splash/preview/
+/design/splash/board.png
+/design/splash/icons-tinted.png
+/design/splash/01-type-options.png
+/design/splash/engine-splash-preview.png
+/design/splash/splash-source.png
