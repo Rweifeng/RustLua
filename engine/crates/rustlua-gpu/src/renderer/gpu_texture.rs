@@ -130,8 +130,9 @@ impl Renderer {
         // 宿主手写 `SceneMesh` 时没有身份（`path_handles` 为空/短），此时回退到按路径线性扫描，
         // 行为与收敛前完全一致。
         if let Some(handle) = handles.get(texture as usize - 1).copied() {
-            if let Some(slot) = self.texture_slots.get(&handle).copied()
-                && let Some(entry) = self.textures.get(slot)
+            if let Some((slot, mapped_path)) = self.texture_slots.get(&handle)
+                && mapped_path.as_str() == path.as_str()
+                && let Some(entry) = self.textures.get(*slot)
             {
                 self.texture_identity_hits += 1;
                 return Some(entry.bind_group.clone());
@@ -141,7 +142,7 @@ impl Renderer {
         // P0-③：按路径查缓存走 HashMap（O(1)）。`textures` 只追加，索引恒有效。
         if let Some(&slot) = self.texture_paths.get(path.as_str()) {
             if let Some(handle) = handles.get(texture as usize - 1).copied() {
-                self.texture_slots.insert(handle, slot);
+                self.texture_slots.insert(handle, (slot, path.to_owned()));
             }
             return Some(self.textures[slot].bind_group.clone());
         }
@@ -160,7 +161,7 @@ impl Renderer {
         }
         if let Some(&slot) = self.texture_paths.get(path.as_str()) {
             if let Some(handle) = handles.get(texture as usize - 1).copied() {
-                self.texture_slots.insert(handle, slot);
+                self.texture_slots.insert(handle, (slot, path.to_owned()));
             }
             return Some(self.textures[slot].bind_group.clone());
         }

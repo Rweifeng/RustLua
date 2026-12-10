@@ -200,6 +200,50 @@ fn texture_identity_cache_is_hit_on_the_second_frame() {
     assert_eq!(renderer.loaded_texture_count(), 1);
 }
 
+/// 回归：句柄只在**同一个** `RuntimeScene` 的 `AssetStore` 里唯一。编辑器重建运行时会从
+/// `(0, 1)` 重新发号，而渲染器寿命更长；贴图身份缓存必须像网格缓存一样核对路径，
+/// 否则新场景会沿用旧场景的 bind group。
+#[test]
+fn texture_identity_rejects_reused_handle_from_another_runtime() {
+    let Some((device, queue)) = super::texture_upload::request_gpu() else {
+        return gpu_skipped("request_adapter");
+    };
+    let mut renderer =
+        Renderer::new_offscreen(device, queue, None, false, false).expect("offscreen renderer");
+    let old_path = "probe://old-runtime-texture";
+    let new_path = "probe://new-runtime-texture";
+    renderer
+        .upload_texture_rgba8(old_path, 1, 1, &[255, 0, 0, 255])
+        .expect("上传旧运行时贴图");
+    renderer
+        .upload_texture_rgba8(new_path, 1, 1, &[0, 255, 0, 255])
+        .expect("上传新运行时贴图");
+
+    let reused = AssetHandle::new(0, 1);
+    assert!(
+        renderer
+            .bind_group_for(1, &[old_path.to_owned()], &[reused])
+            .is_some(),
+        "旧运行时贴图必须能解析"
+    );
+    assert!(
+        renderer
+            .bind_group_for(1, &[new_path.to_owned()], &[reused])
+            .is_some(),
+        "重号句柄的新路径必须能解析"
+    );
+    assert_eq!(
+        renderer.texture_identity_stats(),
+        (0, 2),
+        "同一句柄换路径必须记为未命中，不能命中旧贴图"
+    );
+    assert_eq!(
+        renderer.loaded_texture_count(),
+        2,
+        "两条路径各保留一份贴图缓存"
+    );
+}
+
 /// docs/54 §4.4：网格解析同样走**资源身份**——同一句柄第二帧命中缓存（O(1)），同一网格只
 /// 解析一次；宿主没给身份（编辑器预览/测试夹具）时按路径解析，行为与收敛前一致。
 #[test]

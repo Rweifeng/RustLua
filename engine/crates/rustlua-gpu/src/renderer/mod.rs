@@ -1042,9 +1042,10 @@ pub struct Renderer {
     /// P0-③：纹理路径 → `textures` 下标。`textures` 只追加不删除，因此索引恒有效，
     /// 按路径查找从 O(n) 线性扫描变为 O(1)。
     texture_paths: HashMap<String, usize>,
-    /// docs/54 §4.4：资源身份 → `textures` 下标。句柄由运行时保证"同路径恒同句柄"，因此这张表
-    /// 一旦建立就不会指错资源；命中即 O(1) 取 bind group（此前是每 draw 一次线性路径扫描）。
-    texture_slots: HashMap<AssetHandle, usize>,
+    /// docs/54 §4.4：资源身份 → (`textures` 下标, 登记路径)。句柄只在同一个 `RuntimeScene`
+    /// 的 `AssetStore` 里唯一；编辑器重建运行时会从 `(0, 1)` 重新发号，而渲染器寿命更长。
+    /// 因此命中前必须核对路径，不能把旧贴图当成新贴图（与 `mesh_slots` 同口径）。
+    texture_slots: HashMap<AssetHandle, (usize, String)>,
     /// 身份缓存命中/未命中次数（诊断/验收用：证明身份这条路真的被走到了）。
     texture_identity_hits: u64,
     texture_identity_misses: u64,
@@ -2732,6 +2733,7 @@ impl Renderer {
         // `textures` 是按索引被材质引用的，清空后索引全失效——材质缓存已经一起清了，
         // 下一次绘制会按路径重新注册，索引从头分配。
         self.textures.clear();
+        self.texture_paths.clear();
         self.texture_slots.clear();
         self.albedo_textures.clear();
         self.custom_fonts.clear();

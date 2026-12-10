@@ -204,6 +204,35 @@ fn invalid_uploads_are_rejected_without_touching_the_cache() {
     assert_eq!(renderer.loaded_texture_count(), 0, "被拒的上传不许留下槽位");
 }
 
+/// 回归：释放缓存必须同时清掉 `texture_paths`。否则释放后再次上传同一个 key 会命中
+/// 已经失效的旧槽位并索引空 `textures`；编辑器“创建空白场景 → 释放缓存 → 再画 2D”
+/// 走的正是这条路径。
+#[test]
+fn release_cached_resources_allows_reuploading_the_same_texture_key() {
+    let Some((device, queue)) = request_gpu() else {
+        return gpu_skipped("request_adapter");
+    };
+    let mut renderer =
+        Renderer::new_offscreen(device, queue, None, false, false).expect("offscreen renderer");
+    let key = "probe://release-reupload";
+    renderer
+        .upload_texture_rgba8(key, 1, 1, &[255, 0, 0, 255])
+        .expect("首次上传");
+    assert_eq!(renderer.loaded_texture_count(), 1);
+
+    assert!(renderer.release_cached_resources() > 0, "必须报告释放字节");
+    assert_eq!(renderer.loaded_texture_count(), 0, "释放后贴图缓存必须为空");
+
+    renderer
+        .upload_texture_rgba8(key, 1, 1, &[0, 255, 0, 255])
+        .expect("释放后同 key 重新上传必须按新槽位注册");
+    assert_eq!(
+        renderer.loaded_texture_count(),
+        1,
+        "重新上传只应注册一份贴图"
+    );
+}
+
 /// 内嵌材质贴图（带 mip 链）的 **level 0** 必须原样保留：地形细节图集靠这条路径。
 /// 只上传 8×8 四色棋盘，回读 level 0；如果 mip 写错层/行距错，这里会立刻红。
 #[test]

@@ -217,6 +217,102 @@ fn entity_script_component_drives_its_own_entity() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// 回归：切场景会替换 World 并从 `(0, 1)` 重新发号。旧世界的 `on_spawn` 记录与错误预算
+/// 不能泄漏到同槽位的新实体，否则新场景的脚本不会初始化，或继续沿用旧场景的停用结论。
+#[test]
+fn scene_transition_rearms_entity_spawn_for_reused_slots() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "rustlua-entity-scene-transition-{}-{nonce}",
+        std::process::id()
+    ));
+    let scripts = root.join("scripts");
+    let scenes = root.join("scenes");
+    fs::create_dir_all(&scripts).unwrap();
+    fs::create_dir_all(&scenes).unwrap();
+    fs::write(
+        scripts.join("probe.lua"),
+        "spawn_count = 0\nfunction on_spawn(id) spawn_count = spawn_count + 1 end\n",
+    )
+    .unwrap();
+
+    let make_scene = |name: &str| {
+        let mut scene = rustlua_scene::scene::Scene::new(name);
+        let id = rustlua_scene::scene::SceneEntityId(1);
+        scene.add_entity(id, "Walker", None).unwrap();
+        scene
+            .entities
+            .get_mut(&id)
+            .unwrap()
+            .components
+            .insert("Script".into(), "file=scripts/probe.lua".into());
+        scene
+    };
+    let first = make_scene("first");
+    let second = make_scene("second");
+    first.save(scenes.join("first.scene")).unwrap();
+    second.save(scenes.join("second.scene")).unwrap();
+
+    let mut runtime = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
+    runtime.set_project_root(root.clone());
+    runtime.instantiate_scene(&first).unwrap();
+    assert_eq!(runtime.call_entity_scripts(0.0).unwrap(), 1);
+
+    let runtime_entity = |runtime: &LuaRuntime| {
+        *runtime
+            .state
+            .borrow()
+            .entity_state
+            .with(|entities| entities.scene_entities.clone())
+            .get(&rustlua_scene::scene::SceneEntityId(1))
+            .expect("Walker 的运行时实体")
+    };
+    let first_id = runtime_entity(&runtime);
+    runtime.guard.borrow_mut().set_error_limit(1);
+    let _ = runtime
+        .guard
+        .borrow_mut()
+        .record_error(BudgetSlot::Entity(first_id, EntityHook::Update));
+    assert!(
+        runtime
+            .guard
+            .borrow()
+            .is_disabled(BudgetSlot::Entity(first_id, EntityHook::Update)),
+        "先制造一条旧实体的停用预算"
+    );
+
+    runtime.state.borrow_mut().scene_pending_load = Some("second".to_owned());
+    runtime.process_scene_transition().unwrap();
+    let second_id = runtime_entity(&runtime);
+    assert_eq!(first_id, second_id, "夹具必须复用同一个实体句柄槽位");
+    assert!(
+        !runtime
+            .guard
+            .borrow()
+            .is_disabled(BudgetSlot::Entity(second_id, EntityHook::Update)),
+        "新实体不能继承旧实体的停用预算"
+    );
+    assert_eq!(
+        runtime.call_entity_scripts(0.0).unwrap(),
+        1,
+        "新场景同槽位实体必须重新 on_spawn"
+    );
+    let spawn_count: u64 = runtime
+        .entity_scripts
+        .get("scripts/probe.lua")
+        .expect("实体脚本已加载")
+        .lua
+        .globals()
+        .get("spawn_count")
+        .expect("读取 spawn_count");
+    assert_eq!(spawn_count, 2, "两个场景应各触发一次 on_spawn");
+
+    let _ = fs::remove_dir_all(root);
+}
+
 /// 脚本文件不存在必须**在加载期报错**（而不是悄悄少跑一个脚本）：这是"场景声明了脚本"
 /// 与"脚本真的在跑"之间唯一的防线。
 #[test]

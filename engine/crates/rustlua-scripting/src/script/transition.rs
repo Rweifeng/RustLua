@@ -88,6 +88,13 @@ impl LuaRuntime {
                 renderable.clear_for_scene_transition();
             }
         }
+        // 新 World 会从 index 0 / generation 1 重新发号，旧世界的实体句柄因此可能与新场景
+        // 完全重合。若保留 spawned 集合与请求缓存，新实体会被误判为“已经 on_spawn”，
+        // 同槽位的旧错误预算也会继续停用新实体。场景切换必须重置这两类逐实体状态。
+        self.entity_scripts_spawned.clear();
+        self.entity_script_requests.clear();
+        self.entity_script_requests_revision = u64::MAX;
+        self.guard.borrow_mut().prune_entities(std::iter::empty());
         // 领域清理钩子（组合根登记）：时机固定在"世界已换、实体尚未实例化"之间，与上面那批
         // 内建单元的清理是同一时刻。钩子不借 `ScriptState`，所以放在借用块**外面**。
         for hook in self.scene_transition_hooks.borrow().iter() {
