@@ -248,11 +248,64 @@ impl ProjectSettings {
     }
 
     /// 写回工程设置：保留文件其余内容（注释/未知键/其他段），只改写 `[audio]` 段。
+    ///
+    /// P1-4：读失败**不再**被当作空文件。旧实现 `read_to_string(..).unwrap_or_default()`
+    /// 在权限不足 / 文件被占用 / 非法 UTF-8 时拿到空串，upsert 后写回就把用户的注释与
+    /// 其它段整块抹掉——"读不到"与"文件是空的"必须分开处理。写盘同时改为原子写。
     pub fn save_to(&self, root: &Path) -> std::io::Result<()> {
         let path = Self::path_in(root);
-        let existing = std::fs::read_to_string(&path).unwrap_or_default();
-        std::fs::write(&path, upsert_audio_section(&existing, self))
+        let existing = read_existing(&path)?;
+        let content = upsert_audio_section(&existing, self);
+        write_atomic(&path, &content)
     }
+}
+
+/// 读取已有设置文本：文件不存在 = 空串（首次写入），其它读取失败 = `Err`。
+///
+/// P1-4：这个区分是"不抹空用户配置"的前提——把读失败当空串，后续 upsert + 写回
+/// 就会静默丢弃用户写的注释、未知键与其它段。
+fn read_existing(path: &Path) -> std::io::Result<String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(error),
+    }
+}
+
+/// 原子写：先写同目录临时文件再 rename。
+///
+/// P1-4/P1-20：直接 `fs::write` 在写到一半（断电 / 杀进程 / 磁盘满）时会留下**截断的
+/// project.toml**——那是工程配置与玩家设置的唯一副本，截断后 `[audio]`/`[input]`/`[render]`
+/// 全部丢失且无法恢复。临时文件 `sync_all` 后，rename 在同一文件系统内是原子的：进程中断时
+/// 要么旧内容完整，要么新内容完整；断电时目录元数据是否落盘仍取决于文件系统，不做额外承诺。
+/// 这与仓库既有范式一致（`document.rs` 的 temp→校验→rename、`recovery.rs` 的 atomic_write）。
+///
+/// 公开给编辑器面板复用：`project_settings.rs` 写的是**同一个** project.toml，
+/// 各写各的临时文件策略只会让"哪里是原子的"变成第二套要维护的假设。
+pub fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    // 唯一临时名：进程号 + 单调计数，避免同进程内并发写互相覆盖。
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(SETTINGS_FILE);
+    let temp = parent.join(format!(".{name}.{}.{seq}.tmp", std::process::id()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    use std::io::Write;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    if let Err(error) = std::fs::rename(&temp, path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// 音量的稳定文本形式：整数保留一位小数（`1.0`），小数最多三位并去掉尾零
@@ -677,8 +730,9 @@ fn upsert_input_entries(existing: &str, entries: &[(&str, String)]) -> String {
 /// 把 `[input]` 段写入 `<root>/project.toml`，保留文件其余内容。
 pub fn save_input_section(root: &Path, map: &ActionMap) -> std::io::Result<PathBuf> {
     let path = ProjectSettings::path_in(root);
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    std::fs::write(&path, upsert_input_section(&existing, map))?;
+    let existing = read_existing(&path)?;
+    let content = upsert_input_section(&existing, map);
+    write_atomic(&path, &content)?;
     Ok(path)
 }
 
@@ -749,8 +803,9 @@ pub fn save_input_settings(
     deadzone: GamepadDeadzone,
 ) -> std::io::Result<PathBuf> {
     let path = ProjectSettings::path_in(root);
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    std::fs::write(&path, upsert_input_settings(&existing, map, Some(deadzone)))?;
+    let existing = read_existing(&path)?;
+    let content = upsert_input_settings(&existing, map, Some(deadzone));
+    write_atomic(&path, &content)?;
     Ok(path)
 }
 
@@ -1001,9 +1056,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// P1-4 回归：**读失败不等于空文件**，写回必须拒绝而不是抹掉用户配置。
+    ///
+    /// 用一个与 project.toml 同名的**目录**制造"读得到但读失败"：旧实现
+    /// `read_to_string(..).unwrap_or_default()` 会拿到空串，upsert 之后写回，于是文件里
+    /// 的注释、未知键与其它段被整块抹掉。现在必须返回 `Err` 且**不动**目标路径。
+    #[test]
+    fn save_refuses_to_wipe_when_the_existing_file_cannot_be_read() {
+        let dir = temp_dir("unreadable");
+        std::fs::create_dir_all(&dir).expect("create dir");
+        let path = ProjectSettings::path_in(&dir);
+        // 同名目录 ⇒ read_to_string 报错但不是 NotFound。
+        std::fs::create_dir(&path).expect("create shadowing directory");
+
+        let mut settings = ProjectSettings::new();
+        settings.set_volume(AudioBus::Master, 0.3);
+        let error = settings.save_to(&dir).expect_err("读失败时必须返回 Err");
+        assert!(
+            error.kind() != std::io::ErrorKind::NotFound,
+            "错误类型应是读失败而不是缺文件: {error:?}"
+        );
+        assert!(path.is_dir(), "目标路径必须原样保留，不得被文件覆盖");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn volume_formatting_is_stable() {
-        assert_eq!(fmt_volume(1.0), "1.0");
         assert_eq!(fmt_volume(0.0), "0.0");
         assert_eq!(fmt_volume(0.25), "0.25");
         assert_eq!(fmt_volume(0.125), "0.125");

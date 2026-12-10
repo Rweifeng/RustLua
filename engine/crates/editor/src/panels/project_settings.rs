@@ -686,7 +686,7 @@ impl EditorApp {
             ),
         ];
         let content = upsert_project_toml(&previous, &edits);
-        if let Err(error) = std::fs::write(&path, content) {
+        if let Err(error) = rustlua_gameplay::settings::write_atomic(&path, &content) {
             self.project_settings.message = format!("保存 {} 失败：{error}", path.display());
             return;
         }
