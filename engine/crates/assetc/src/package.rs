@@ -168,7 +168,7 @@ pub fn benchmark_compression(project: &Path) -> anyhow::Result<Vec<CompressionBe
 }
 
 /// 打包时复制到输出目录的项目数据子目录。
-const PACKAGE_SOURCE_DIRS: &[&str] = &["scenes", "scripts", "assets"];
+const PACKAGE_SOURCE_DIRS: &[&str] = &["scenes", "scripts", "assets", "data"];
 
 /// 校验发布输出目录与项目目录的关系。
 ///
@@ -281,7 +281,7 @@ fn copy_declared_images(project: &Path, out: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 生成发布资源包：复制 `project.toml`、`scenes/`、`scripts/`、`assets/`
+/// 生成发布资源包：复制 `project.toml`、`scenes/`、`scripts/`、`assets/`、`data/`
 /// 到 `out`，并写入 `manifest.txt`（路径、大小、校验和）。
 /// 此外还按 `project.toml` 的 `splash_image` / `icon_image` 把**声明的**工程图带进包
 /// （它们可以不在 `assets/` 下，见 `copy_declared_images`）。
@@ -335,6 +335,14 @@ pub fn package(
         compress,
         false,
         is_compressible_asset,
+        never_encode,
+    )?;
+    copy_dir_encoded(
+        &project.join("data"),
+        &out.join("data"),
+        false,
+        false,
+        never_encode,
         never_encode,
     )?;
     copy_declared_images(project, out)?;
@@ -1022,7 +1030,7 @@ fn finalize_container_pack(
             fs::remove_file(path)?;
         }
     }
-    for dir in ["scenes", "scripts", "assets"] {
+    for dir in ["scenes", "scripts", "assets", "data"] {
         remove_dir_if_empty(&out.join(dir))?;
     }
     prune_empty_dirs(out, 0)?;

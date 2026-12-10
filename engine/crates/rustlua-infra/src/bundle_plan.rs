@@ -225,6 +225,7 @@ impl BundleConfig {
                         RESOURCE_META_FILE,
                         "scripts/",
                         "scenes/",
+                        "data/",
                         "assets/prefabs/",
                         "assets/fonts/",
                     ],
@@ -269,6 +270,7 @@ impl BundleConfig {
                         RESOURCE_META_FILE,
                         "scripts/",
                         "scenes/",
+                        "data/",
                         "assets/prefabs/",
                         "assets/fonts/",
                     ],
@@ -681,7 +683,7 @@ pub fn sanitize(name: &str) -> String {
 /// 扫描工程里"会被发布"的文件（**未 cook 预估**：不含图集页、字体子集、生成清单）。
 ///
 /// 与 `assetc::package` 的输入集合保持一致：`project.toml` + `scenes/` + `scripts/` +
-/// `assets/`，外加发布器声明的 `splash/` / `branding/`。以 `_` 开头的文件是生成物
+/// `assets/` + `data/`，外加发布器声明的 `splash/` / `branding/`。以 `_` 开头的文件是生成物
 /// （`assetc` 也按同一约定排除），不计入。
 pub fn scan_project_entries(root: &Path) -> anyhow::Result<Vec<(String, u64)>> {
     let mut found = Vec::new();
@@ -696,7 +698,7 @@ pub fn scan_project_entries(root: &Path) -> anyhow::Result<Vec<(String, u64)>> {
     };
     top_file("project.toml", &mut found);
     top_file("settings.toml", &mut found);
-    for dir in ["scenes", "scripts", "assets", "splash", "branding"] {
+    for dir in ["scenes", "scripts", "assets", "data", "splash", "branding"] {
         let base = root.join(dir);
         if !base.is_dir() {
             continue;
@@ -1034,10 +1036,12 @@ mod tests {
         std::fs::create_dir_all(root.join("scenes")).unwrap();
         std::fs::create_dir_all(root.join("assets/art/ui")).unwrap();
         std::fs::create_dir_all(root.join("assets/art/ui/builds")).unwrap();
+        std::fs::create_dir_all(root.join("data")).unwrap();
         std::fs::write(root.join("project.toml"), "name = \"t\"\n").unwrap();
         std::fs::write(root.join("scripts/main.lua"), "return 1\n").unwrap();
         std::fs::write(root.join("scenes/main.scene"), "scene_version=2\n").unwrap();
         std::fs::write(root.join("assets/art/ui/a.png"), b"png").unwrap();
+        std::fs::write(root.join("data/items.json"), b"{}").unwrap();
         std::fs::write(root.join("assets/art/ui/_preview.png"), b"png").unwrap();
         std::fs::write(root.join("assets/art/ui/builds/x.png"), b"png").unwrap();
 
@@ -1045,6 +1049,7 @@ mod tests {
         let paths: Vec<&str> = entries.iter().map(|(path, _)| path.as_str()).collect();
         assert!(paths.contains(&"project.toml"));
         assert!(paths.contains(&"assets/art/ui/a.png"));
+        assert!(paths.contains(&"data/items.json"), "data/ 必须进入发布扫描");
         assert!(!paths.iter().any(|path| path.contains("_preview")));
         assert!(!paths.iter().any(|path| path.contains("/builds/")));
         let _ = std::fs::remove_dir_all(&root);

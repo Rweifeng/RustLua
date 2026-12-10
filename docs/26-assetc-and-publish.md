@@ -57,7 +57,7 @@ wechat_appid = "wx0123456789abcdef"   # 微信小游戏 appid（编辑器发布�
 
 ### 扫描范围
 
-`scan` 覆盖 `project.toml`、`scenes/`、`scripts/`、`assets/`；跳过本地工作目录 `.cache`、`.temp`、`.git`、`target`。资源族统一为 `ResourceKind`（[resource_kind.rs](../engine/crates/rustlua-assets/src/resource_kind.rs)）。
+`scan` 覆盖 `project.toml`、`scenes/`、`scripts/`、`assets/`、`data/`；跳过本地工作目录 `.cache`、`.temp`、`.git`、`target`。`data/` 是随包发布的只读工程数据（玩家存档仍写用户数据目录）。资源族统一为 `ResourceKind`（[resource_kind.rs](../engine/crates/rustlua-assets/src/resource_kind.rs)）。
 
 ### 打包内容（`package`）
 
@@ -69,6 +69,7 @@ out/
 ├── scenes/        # .scene，encrypt 时编码
 ├── scripts/       # .lua，encrypt 时编码
 ├── assets/        # compress 时压缩；子集化后的主字体落在 assets/fonts/…（工程里的 font 路径被原样保留）
+├── data/          # 随包复制的只读工程数据，供 data.load 使用
 ├── chars.txt      # 收集到的项目用字字符清单
 └── manifest.txt   # 路径、大小、校验和清单
 ```

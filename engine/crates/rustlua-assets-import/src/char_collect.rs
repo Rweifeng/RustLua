@@ -50,6 +50,14 @@ pub fn collect_project_chars(root: &Path) -> String {
             chars.push_str(&lua_string_literals(&text));
         }
     }
+    // 数据驱动文本：章节/任务/资源/建筑名都来自 JSON，Lua 运行期按字段取值，
+    // 静态扫描 Lua 字面量抓不到这些字符（实测 WebGL 主菜单整片缺字：字体子集里没有
+    // chapters.json 的汉字，运行期字形缓存只能画占位框）。发布期把 JSON 文本也纳入子集。
+    for path in walk_files(root, &["scripts", "assets", "data"], &["json"]) {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            chars.push_str(&text);
+        }
+    }
     dedup(&chars)
 }
 
@@ -283,6 +291,27 @@ mod tests {
                 && chars.contains('戏')
         );
         assert!(chars.contains('暂') && chars.contains('停'));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn collects_data_json_text() {
+        let root = temp_dir();
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::write(
+            root.join("data/chapters.json"),
+            r#"{"title":"章节任务","items":["终章"]}"#,
+        )
+        .unwrap();
+        let chars = collect_project_chars(&root);
+        assert!(
+            chars.contains('章')
+                && chars.contains('节')
+                && chars.contains('任')
+                && chars.contains('务')
+                && chars.contains('终'),
+            "data/ JSON 驱动文本必须进字体子集"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

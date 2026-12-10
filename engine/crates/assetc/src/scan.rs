@@ -167,7 +167,7 @@ pub fn collect_data_files(project: &Path) -> anyhow::Result<Vec<(PathBuf, u64)>>
         let modified = modified_nanos(&manifest)?;
         paths.push((manifest, modified));
     }
-    for sub in ["scenes", "scripts", "assets"] {
+    for sub in ["scenes", "scripts", "assets", "data"] {
         let dir = project.join(sub);
         if dir.is_dir() {
             collect_files(&dir, &mut paths)?;
@@ -243,7 +243,7 @@ pub fn scan(project: &Path) -> anyhow::Result<Vec<ScanEntry>> {
         }
     }
     let mut scan_roots = Vec::new();
-    for sub in ["scenes", "scripts", "assets"] {
+    for sub in ["scenes", "scripts", "assets", "data"] {
         if project.join(sub).is_dir() {
             scan_roots.push(PathBuf::from(sub));
         }

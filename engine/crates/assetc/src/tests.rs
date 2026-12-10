@@ -190,6 +190,7 @@ fn copy_sample_project(label: &str) -> Option<PathBuf> {
     copy_dir(&source.join("scripts"), &root.join("scripts")).unwrap();
     copy_dir(&source.join("scenes"), &root.join("scenes")).unwrap();
     copy_dir(&source.join("assets"), &root.join("assets")).unwrap();
+    copy_dir(&source.join("data"), &root.join("data")).unwrap();
     Some(root)
 }
 
@@ -223,6 +224,27 @@ fn scan_registers_supported_and_marks_unsupported() {
     assert!(entries.iter().any(|e| e.path.ends_with("red-1x1.png")));
     assert!(entries.iter().any(|e| e.path.ends_with("main.lua")));
     cleanup(&root);
+}
+
+#[test]
+fn package_copies_data_directory_into_release_output() {
+    let root = temp_project("data-package");
+    fs::create_dir_all(root.join("data")).unwrap();
+    fs::write(root.join("data/cache_demo.json"), "{\"version\":1}\n").unwrap();
+    let out = temp_out("data-package");
+    package(&root, &out, false, false, false).unwrap();
+    assert_eq!(
+        fs::read_to_string(out.join("data/cache_demo.json")).unwrap(),
+        "{\"version\":1}\n"
+    );
+    let manifest = fs::read_to_string(out.join("manifest.txt")).unwrap();
+    assert!(
+        manifest
+            .lines()
+            .any(|line| line.starts_with("data/cache_demo.json\t"))
+    );
+    cleanup(&root);
+    cleanup(&out);
 }
 
 #[test]
@@ -812,7 +834,7 @@ fn package_rejects_output_inside_data_dirs_or_equal_to_project() {
     let error = package(&root, &root, false, false, false).expect_err("输出=项目 必须被拒绝");
     assert!(error.to_string().contains("相同"), "{error}");
 
-    for sub in ["assets", "scripts", "scenes"] {
+    for sub in ["assets", "scripts", "scenes", "data"] {
         let nested = root.join(sub).join("dist");
         let error = package(&root, &nested, false, false, false)
             .expect_err("输出位于项目数据目录内部 必须被拒绝");
@@ -829,7 +851,7 @@ fn package_rejects_output_inside_data_dirs_or_equal_to_project() {
 
 /// 发布脚本的真实布局（`<project>/builds/<platform>/.staging-*/pack`）
 /// 必须**允许**：`scan`/`collect_data_files` 只遍历 `project.toml` 与
-/// `scenes/`/`scripts/`/`assets/`，因此 `builds/` 下的产物不会被当成项目数据。
+/// `scenes/`/`scripts/`/`assets/`/`data/`，因此 `builds/` 下的产物不会被当成项目数据。
 /// 回归背景：更严格的「输出不能位于项目内部」规则曾让 `package.ps1 -SelfTest`
 /// 直接失败（`assetc error: 输出目录不能位于项目目录内部`）。
 #[test]
@@ -1430,9 +1452,11 @@ fn bundle_package_is_deterministic() {
 /// 报告里的数字必须与容器本身对得上（否则体积报告就是装饰）。
 #[test]
 fn bundle_report_matches_container() {
-    use rustlua_infra::bundle::BundleIndex;
+    use rustlua_infra::bundle::{BundleIndex, BundleReader, MemSource};
 
     let root = bundle_project("bundle-report");
+    fs::create_dir_all(root.join("data")).unwrap();
+    fs::write(root.join("data/cache_demo.json"), "{\"version\":1}\n").unwrap();
     let out = std::env::temp_dir().join(format!(
         "rustlua-assetc-bundle-report-{}-{}",
         std::process::id(),
@@ -1456,6 +1480,12 @@ fn bundle_report_matches_container() {
         rustlua_infra::bundle::checksum(&bytes) as u32
     );
     assert_eq!(report.bundle_path, expected_name);
+    let mut reader = BundleReader::new(index, MemSource::new(bytes));
+    assert_eq!(
+        reader.read("data/cache_demo.json").unwrap(),
+        Some(b"{\"version\":1}\n".to_vec()),
+        "data 文件必须进入容器并可按路径读取"
+    );
 
     // 报告自身可被读回（发布面板/CI 依赖这份 JSON）。
     let text = fs::read_to_string(out.join(PACKAGE_REPORT_FILE)).unwrap();
