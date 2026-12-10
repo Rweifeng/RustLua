@@ -94,6 +94,11 @@ p95 毫秒预算门、GUI smoke、发布隔离自测（`-Mvp`；jhyt 的 81 项 
 advisory DB，默认不进全量门；用 `verify.ps1 -Security` 或 CI 的 `security` job 跑，缺工具/网络失败时
 明确打印 BLOCKED 并以 3 退出，绝不写成通过。
 
+总门自 2026-12-10 起是「入口 + 阶段文件」：`scripts/verify/verify.ps1` 只留参数、模式开关、编排骨架与结论行收口，
+各阶段在 `scripts/verify/verify/*.ps1`（按顺序点源，同一作用域，范式同 `package.ps1`）。每次运行以一行机器可读的
+结论收尾——`verify_result verdict=pass|partial|evidence|blocked|fail exit=0|1|3 …`——控制台与质量日志各一份，
+事后翻日志能直接回答"这次到底是 pass 还是 blocked"；阶段结构与字段含义见 [docs/34](docs/34-质量门与发布清单.md) §3.6。
+
 ## 文档入口
 
 - 项目章程与协作规则：[docs/00-project-charter.md](docs/00-project-charter.md)（含路径换算：历史文档里的旧检出路径等价于当前 `E:\Codex\RustLua`）

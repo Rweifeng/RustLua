@@ -101,3 +101,7 @@
 - `render_passes` 的拆分与另一会话的后处理路由逻辑改动落在同一提交（`cd4a2c77`）里，提交粒度上没有单独成一笔。
 - wasm32 `cargo check` 现多 3 条 `field … is never read` 警告（`renderer/mod.rs` 对这几个构造产物的读取被加上
   `#[cfg(not(target_arch = "wasm32"))]`）；不是本拆分引入，登记备查。
+
+## 归档记录
+
+- 2026-12-10：verify 阶段化与 GPU pass 拆分均已提交；真实 Quick 门输出 `verdict=partial exit=0`，移入 `tasks/done/`。全量 GPU 套件未重跑，继续在 M90-02 可靠性任务中跟踪。
