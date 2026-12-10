@@ -358,6 +358,25 @@ impl RuntimeSeries {
         }
     }
 
+    pub(crate) const fn unit(self) -> &'static str {
+        match self {
+            Self::Fps => "FPS",
+            Self::FrameMs | Self::RenderCpuMs | Self::RenderGpuMs => "ms",
+            Self::MemoryMib => "MiB",
+            Self::DrawCalls | Self::SetPassCalls | Self::Triangles | Self::Vertices => "",
+        }
+    }
+
+    /// 参考线只表达面板预算，不作为回归判定阈值。
+    pub(crate) const fn target(self) -> Option<f32> {
+        match self {
+            Self::Fps => Some(60.0),
+            Self::FrameMs => Some(20.0),
+            Self::RenderCpuMs => Some(16.7),
+            _ => None,
+        }
+    }
+
     pub(crate) fn value(self, sample: &RuntimePerfSample) -> Option<f32> {
         match self {
             Self::Fps => Some(sample.fps),
@@ -418,11 +437,14 @@ impl RuntimePerfHistory {
         self.capacity
     }
 
-    /// 某条序列在窗口内的取值（跳过缺失项，例如没有 GPU 时间戳的帧）。
-    pub(crate) fn series(&self, series: RuntimeSeries) -> Vec<f32> {
+    /// 某条序列在窗口内的取值，保留缺失帧的位置（例如没有 GPU 时间戳的帧）。
+    ///
+    /// 折线图依赖这些空槽维持真实时间间距；若把缺失项压缩掉，GPU 样本会被错误地
+    /// 画成连续帧。
+    pub(crate) fn series_slots(&self, series: RuntimeSeries) -> Vec<Option<f32>> {
         self.samples
             .iter()
-            .filter_map(|sample| series.value(sample))
+            .map(|sample| series.value(sample))
             .collect()
     }
 }
@@ -917,7 +939,7 @@ mod tests {
     }
 
     #[test]
-    fn series_values_skip_missing_samples() {
+    fn series_values_skip_missing_samples_but_slots_preserve_them() {
         let mut history = RuntimePerfHistory::new(4);
         let mut with_gpu = snapshot(1);
         with_gpu.render_gpu_ms = Some(4.0);
@@ -926,9 +948,15 @@ mod tests {
         without_gpu.process_memory_mib = None;
         history.push(RuntimePerfSample::from_snapshot(&with_gpu));
         history.push(RuntimePerfSample::from_snapshot(&without_gpu));
-        assert_eq!(history.series(RuntimeSeries::RenderGpuMs), vec![4.0]);
-        assert_eq!(history.series(RuntimeSeries::MemoryMib).len(), 1);
-        assert_eq!(history.series(RuntimeSeries::DrawCalls), vec![42.0, 42.0]);
+        assert_eq!(
+            history.series_slots(RuntimeSeries::RenderGpuMs),
+            vec![Some(4.0), None]
+        );
+        assert_eq!(history.series_slots(RuntimeSeries::MemoryMib).len(), 2);
+        assert_eq!(
+            history.series_slots(RuntimeSeries::DrawCalls),
+            vec![Some(42.0), Some(42.0)]
+        );
     }
 
     #[test]

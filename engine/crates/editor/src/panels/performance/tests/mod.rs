@@ -1006,6 +1006,22 @@ fn hovering_a_timeline_bar_replaces_the_caption_with_its_hint() {
 }
 
 #[test]
+fn sparkline_data_keeps_missing_samples_as_disconnected_segments() {
+    let segments = sparkline_segments(&[
+        Some(1.0),
+        Some(2.0),
+        None,
+        Some(3.0),
+        Some(f32::NAN),
+        Some(4.0),
+    ]);
+    assert_eq!(segments.len(), 3);
+    assert_eq!(segments[0], vec![(0, 1.0), (1, 2.0)]);
+    assert_eq!(segments[1], vec![(3, 3.0)]);
+    assert_eq!(segments[2], vec![(5, 4.0)]);
+}
+
+#[test]
 fn an_empty_capture_draws_no_timeline_but_says_so() {
     use crate::trace_timeline as tl;
 
