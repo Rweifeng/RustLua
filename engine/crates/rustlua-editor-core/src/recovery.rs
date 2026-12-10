@@ -295,15 +295,33 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
+/// 单个 ASCII 十六进制字符 → 半字节。非 ASCII 数字一律 `None`。
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// 解码十六进制负载。
+///
+/// 在**字节**上配对而不是 `&text[index..index + 2]`：按 str 切片时，非 ASCII 文本会让
+/// 切片边界落在多字节 UTF-8 字符内部而 panic。恢复文件的 `scan()` 在编辑器**启动时**
+/// 调用，损坏/被改写过的 .bak 里出现一个中文就足以让编辑器打不开——这是用户可达的
+/// panic，不是理论边界。非 ASCII 输入现在只会返回 `Err`。
 fn hex_decode(text: &str) -> Result<Vec<u8>, String> {
-    if !text.len().is_multiple_of(2) {
+    let bytes = text.as_bytes();
+    if !bytes.len().is_multiple_of(2) {
         return Err("十六进制负载长度为奇数".into());
     }
-    (0..text.len())
-        .step_by(2)
-        .map(|index| {
-            u8::from_str_radix(&text[index..index + 2], 16)
-                .map_err(|_| "十六进制负载无效".to_owned())
+    bytes
+        .chunks_exact(2)
+        .map(|pair| {
+            let high = hex_nibble(pair[0]).ok_or_else(|| "十六进制负载无效".to_owned())?;
+            let low = hex_nibble(pair[1]).ok_or_else(|| "十六进制负载无效".to_owned())?;
+            Ok((high << 4) | low)
         })
         .collect()
 }
@@ -341,6 +359,27 @@ mod tests {
             .add_entity(SceneEntityId(1), "Player", None)
             .unwrap();
         document
+    }
+
+    #[test]
+    fn hex_decode_rejects_non_ascii_without_panicking() {
+        // P0 回归：旧实现按 `&text[index..index + 2]` 在 **str** 上切片。含多字节 UTF-8 的
+        // 恢复文件会让切片边界落在字符内部而 panic，而 `scan()` 在编辑器启动时调用 ⇒
+        // 一个被改写/损坏的 .bak 就能让编辑器打不开。现在这类输入一律返回 Err。
+        for input in ["中文", "é", "a中b", "０１", "zz", "0g"] {
+            assert!(
+                hex_decode(input).is_err(),
+                "非十六进制输入必须返回 Err 而不是 panic: {input:?}"
+            );
+        }
+        // 正常负载仍然可往返，大小写都认。
+        assert_eq!(
+            hex_decode("deadBEEF").unwrap(),
+            vec![0xde, 0xad, 0xbe, 0xef]
+        );
+        assert_eq!(hex_decode("").unwrap(), Vec::<u8>::new());
+        let encoded = hex_encode(b"\x00\x7f\xff");
+        assert_eq!(hex_decode(&encoded).unwrap(), b"\x00\x7f\xff");
     }
 
     #[test]
