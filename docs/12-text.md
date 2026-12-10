@@ -166,3 +166,20 @@ ttf-parser 改用 gvar 的幻影点算 advance；单测拿子集与源字体在 
 
 验收：`cargo test -p rustlua-render --lib font_subset`（子集在 `wght=400` 的轮廓/advance
 与源字体逐点一致；`FontAtlas` 按 `font_weight` 取到不同字重的度量）。
+
+## 首包字体图集的光栅尺度
+
+平滑字体默认使用 `RASTER_SCALE=64px/em`：在 4096² 图集内能容纳更多 CJK 字形，适合发布包的
+首包字符子集；代价是同等字号下比 96px/em 略软。像素字体仍按自己的设计像素高度栅格化，不受
+这个常量影响。Web 宿主当前跳过启动期全量预热，字形按需生成，避免 MSDF 光栅化拖慢 wasm 启动。
+
+可复跑的视觉探针会把一段中英文混排文本光栅化到图集并保存 PNG：
+
+```powershell
+cargo run -p rustlua-render --example font_scale_probe
+```
+
+产物位于 `artifacts/font-atlas-64.png`。2026-12-10 的本机目验中，64px/em 的中英文、数字与标点
+均清晰可辨；与 96px/em 对照图相比，96 更锐利但占用更大图集。回归门
+`raster_scale_defaults_to_64_for_font_subset_capacity` 钉住默认尺度与样例字符入图集，
+`glyph_cache_and_pixels_stay_bounded_after_atlas_full` 继续守住图集满后的有界行为。

@@ -15,10 +15,9 @@ use bymsdfgen_core::{
 };
 use std::collections::{HashMap, HashSet};
 
-/// Rasterize scale in device pixels（px/em）。96px/em 在 4096² 打包图集内可容纳
-/// ~1300 个 CJK 字形，锐利度约为旧 64px/em 的 1.5×；如需更锐可上调，但 CJK
-/// 容量会相应下降（128px/em 约 ~900）。
-pub const RASTER_SCALE: f32 = 96.0;
+/// Rasterize scale in device pixels（px/em）。64px/em 在 4096² 打包图集内可容纳更多
+/// CJK 字形，适合首包字体子集；如需更锐可上调，但图集容量会相应下降。
+pub const RASTER_SCALE: f32 = 64.0;
 /// Default variable-font weight used when a project does not configure one.
 /// Many CJK variable fonts default to Thin, which becomes sub-pixel at UI sizes.
 pub const DEFAULT_FONT_WEIGHT: f32 = 400.0;
@@ -1364,6 +1363,19 @@ mod tests {
     }
 
     #[test]
+    fn raster_scale_defaults_to_64_for_font_subset_capacity() {
+        assert_eq!(RASTER_SCALE, 64.0, "首包字体子集默认使用 64px/em");
+        let mut atlas = FontAtlas::load(&test_font()).unwrap();
+        assert_eq!(atlas.raster_scale(), 64.0);
+        for character in "RustLua字体游戏引擎".chars() {
+            assert!(
+                atlas.try_glyph_metrics(character).is_ok(),
+                "样例字符 {character:?} 必须能进入图集"
+            );
+        }
+    }
+
+    #[test]
     fn probe_covers_chars_and_matches_atlas_advance() {
         let bytes = test_font();
         let probe = FontProbe::load(&bytes).unwrap();
@@ -1743,7 +1755,7 @@ mod tests {
         let mut atlas = FontAtlas::load(&bytes).unwrap();
         // 用不同 Unicode 字形填满打包图集（增长到 4096² 后报满），记录首个失败字形。
         let mut full = None;
-        for index in 0..(MAX_ATLAS_SIZE / 2) {
+        for index in 0..(MAX_ATLAS_SIZE * 4) {
             let character = char::from_u32(0x1000 + index).unwrap();
             if atlas.try_glyph_metrics(character).is_err() {
                 full = Some(character);
@@ -1772,7 +1784,7 @@ mod tests {
     fn glyph_cache_and_pixels_stay_bounded_after_atlas_full() {
         let bytes = test_font();
         let mut atlas = FontAtlas::load(&bytes).unwrap();
-        for index in 0..(MAX_ATLAS_SIZE / 2) {
+        for index in 0..(MAX_ATLAS_SIZE * 4) {
             let character = char::from_u32(0x1000 + index).unwrap();
             if atlas.try_glyph_metrics(character).is_err() {
                 break;
