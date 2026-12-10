@@ -175,11 +175,26 @@ impl EditorApp {
             egui::pos2(right_edge - width - 4.0, rect.top() + 32.0),
             egui::vec2(width, 26.0),
         );
-        self.scene_overlay_bottom_offset = self.scene_overlay_bottom_offset.max(58.0);
+        let picker_width = 300.0_f32.min(rect.width().max(120.0));
+        let picker_rect = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 6.0, rect.top() + 6.0),
+            egui::pos2(rect.left() + 6.0 + picker_width, rect.top() + 190.0),
+        );
+        let options_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 6.0, rect.top() + 198.0),
+            egui::vec2(picker_width, 30.0),
+        );
+        self.tilemap.tools_rect = tile_tools_rect;
+        self.tilemap.picker_rect = picker_rect;
+        self.tilemap.options_rect = options_rect;
+        // 工具行、tileset 选择器与当前刷子选项都占用画布顶部。
+        self.scene_overlay_bottom_offset = self.scene_overlay_bottom_offset.max(232.0);
         ui.scope_builder(egui::UiBuilder::new().max_rect(tile_tools_rect), |ui| {
             ui.horizontal(|ui| {
                 for mode in [
                     TileEditMode::Point,
+                    TileEditMode::Stamp,
+                    TileEditMode::BucketFill,
                     TileEditMode::RectFill,
                     TileEditMode::RegionCopy,
                     TileEditMode::RegionPaste,
@@ -193,17 +208,263 @@ impl EditorApp {
                     }
                 }
                 let clipboard = self.tilemap.clipboard.as_ref().map_or_else(
-                    || "剪贴板：空".to_owned(),
-                    |region| format!("剪贴板：{}", region.label()),
+                    || "图章：空".to_owned(),
+                    |region| format!("图章：{}", region.label()),
                 );
                 ui.label(egui::RichText::new(clipboard).size(11.0));
                 let has_clipboard = self.tilemap.clipboard.is_some();
                 if ui
                     .add_enabled(has_clipboard, egui::Button::new("×"))
-                    .on_hover_text("清空瓦片剪贴板")
+                    .on_hover_text("清空复制的图章")
                     .clicked()
                 {
                     self.tilemap.clipboard = None;
+                }
+            });
+        });
+        self.draw_tileset_picker(ui, picker_rect);
+        self.draw_tilemap_canvas_options(ui, options_rect);
+    }
+
+    /// 在 Scene View 画布内显示 tileset 网格，点击图格切换当前笔刷。
+    fn draw_tileset_picker(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let painter = ui.painter();
+        painter.rect_filled(
+            rect,
+            4.0,
+            egui::Color32::from_rgba_unmultiplied(18, 22, 29, 235),
+        );
+        painter.rect_stroke(
+            rect,
+            4.0,
+            egui::Stroke::new(1.0_f32, egui::Color32::from_gray(100)),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            rect.left_top() + egui::vec2(8.0, 6.0),
+            egui::Align2::LEFT_TOP,
+            "Tileset · 点击选瓦片 / 拖拽框选后 Ctrl+C 复制图章",
+            egui::FontId::proportional(11.0),
+            egui::Color32::LIGHT_GRAY,
+        );
+
+        let texture_path = self.tilemap.map.texture.trim().to_owned();
+        if texture_path.is_empty() {
+            painter.text(
+                rect.left_top() + egui::vec2(8.0, 30.0),
+                egui::Align2::LEFT_TOP,
+                "先在 Inspector 的 Tilemap 配置纹理路径",
+                egui::FontId::proportional(11.0),
+                egui::Color32::YELLOW,
+            );
+            return;
+        }
+        if self.tilemap.tileset_texture_key.as_deref() != Some(texture_path.as_str()) {
+            let path = self.project.root.join(&texture_path);
+            match rustlua_render::texture::TextureAsset::load_png(
+                &path,
+                rustlua_render::texture::TextureColorSpace::Srgb,
+            ) {
+                Ok(asset) => {
+                    let width = asset.width() as usize;
+                    let height = asset.height() as usize;
+                    let image =
+                        egui::ColorImage::from_rgba_unmultiplied([width, height], asset.pixels());
+                    self.tilemap.tileset_alpha = asset
+                        .pixels()
+                        .chunks_exact(4)
+                        .map(|pixel| pixel[3])
+                        .collect();
+                    self.tilemap.tileset_pixel_size = [width, height];
+                    self.tilemap.tileset_texture = Some(ui.ctx().load_texture(
+                        format!("tilemap-tileset:{texture_path}"),
+                        image,
+                        egui::TextureOptions::NEAREST,
+                    ));
+                    self.tilemap.tileset_texture_key = Some(texture_path.clone());
+                }
+                Err(error) => {
+                    self.tilemap.tileset_alpha.clear();
+                    self.tilemap.tileset_pixel_size = [0, 0];
+                    self.tilemap.tileset_texture = None;
+                    self.tilemap.tileset_texture_key = Some(texture_path.clone());
+                    painter.text(
+                        rect.left_top() + egui::vec2(8.0, 30.0),
+                        egui::Align2::LEFT_TOP,
+                        format!("Tileset 加载失败：{error}"),
+                        egui::FontId::proportional(11.0),
+                        egui::Color32::LIGHT_RED,
+                    );
+                    return;
+                }
+            }
+        }
+        let Some(texture) = self.tilemap.tileset_texture.as_ref() else {
+            return;
+        };
+        let cols = self.tilemap.map.atlas_cols.max(1);
+        let rows = self.tilemap.map.atlas_rows.max(1);
+        let tex_size = texture.size_vec2();
+        let cell_w = tex_size.x / cols as f32;
+        let cell_h = tex_size.y / rows as f32;
+        if cell_w <= 0.0 || cell_h <= 0.0 {
+            return;
+        }
+        let grid_origin = rect.left_top() + egui::vec2(8.0, 26.0);
+        let scale = ((rect.width() - 16.0) / tex_size.x)
+            .min((rect.height() - 34.0) / tex_size.y)
+            .clamp(0.05, 1.0);
+        let image_size = tex_size * scale;
+        let image_rect = egui::Rect::from_min_size(grid_origin, image_size);
+        let visible_rect = image_rect.intersect(rect.shrink2(egui::vec2(4.0, 24.0)));
+        painter.image(
+            texture.id(),
+            visible_rect,
+            egui::Rect::from_min_max(
+                egui::pos2(
+                    (visible_rect.left() - image_rect.left()) / image_rect.width(),
+                    (visible_rect.top() - image_rect.top()) / image_rect.height(),
+                ),
+                egui::pos2(
+                    (visible_rect.right() - image_rect.left()) / image_rect.width(),
+                    (visible_rect.bottom() - image_rect.top()) / image_rect.height(),
+                ),
+            ),
+            egui::Color32::WHITE,
+        );
+        let grid_stroke = egui::Stroke::new(
+            0.7_f32,
+            egui::Color32::from_rgba_unmultiplied(230, 230, 240, 150),
+        );
+        for col in 0..=cols {
+            let x = image_rect.left() + col as f32 * cell_w * scale;
+            painter.line_segment(
+                [
+                    egui::pos2(x, image_rect.top()),
+                    egui::pos2(x, image_rect.bottom()),
+                ],
+                grid_stroke,
+            );
+        }
+        for row in 0..=rows {
+            let y = image_rect.top() + row as f32 * cell_h * scale;
+            painter.line_segment(
+                [
+                    egui::pos2(image_rect.left(), y),
+                    egui::pos2(image_rect.right(), y),
+                ],
+                grid_stroke,
+            );
+        }
+        let logical = self.tilemap.map.autotile || self.tilemap.map.variant_count > 1;
+        if !logical && self.tilemap.brush > 0 {
+            let entry = self.tilemap.brush as usize - 1;
+            let col = entry % cols;
+            let row = entry / cols;
+            let tile_rect = egui::Rect::from_min_size(
+                egui::pos2(
+                    image_rect.left() + col as f32 * cell_w * scale,
+                    image_rect.top() + row as f32 * cell_h * scale,
+                ),
+                egui::vec2(cell_w * scale, cell_h * scale),
+            );
+            painter.rect_stroke(
+                tile_rect,
+                0.0,
+                egui::Stroke::new(2.0_f32, egui::Color32::YELLOW),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let response = ui.interact(
+            rect,
+            ui.id().with("tileset_picker"),
+            egui::Sense::click_and_drag(),
+        );
+        if let Some(pos) = response.interact_pointer_pos()
+            && image_rect.contains(pos)
+        {
+            let local_x = ((pos.x - image_rect.left()) / scale / cell_w).floor() as usize;
+            let local_y = ((pos.y - image_rect.top()) / scale / cell_h).floor() as usize;
+            let index = local_y
+                .saturating_mul(cols)
+                .saturating_add(local_x)
+                .saturating_add(1);
+            let max = crate::panels::tilemap_tools::max_brush(&self.tilemap.map) as usize;
+            if !logical && index <= max {
+                if response.clicked() {
+                    self.tilemap.brush = index as u8;
+                }
+                if response.drag_started() {
+                    self.tilemap.tileset_drag_anchor = Some((local_x, local_y));
+                    self.tilemap.tileset_drag_current = Some((local_x, local_y));
+                } else if response.dragged()
+                    && let Some(anchor) = self.tilemap.tileset_drag_anchor
+                {
+                    self.tilemap.tileset_drag_current = Some((local_x, local_y));
+                    let rect = CellRect::normalize(anchor, (local_x, local_y));
+                    let stroke = egui::Stroke::new(2.0_f32, egui::Color32::LIGHT_BLUE);
+                    for y in rect.min_y..=rect.max_y {
+                        for x in rect.min_x..=rect.max_x {
+                            let selection_cell = egui::Rect::from_min_size(
+                                egui::pos2(
+                                    image_rect.left() + x as f32 * cell_w * scale,
+                                    image_rect.top() + y as f32 * cell_h * scale,
+                                ),
+                                egui::vec2(cell_w * scale, cell_h * scale),
+                            );
+                            painter.rect_stroke(
+                                selection_cell,
+                                0.0,
+                                stroke,
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                    }
+                }
+                if response.drag_stopped() {
+                    if let (Some(anchor), Some(current)) = (
+                        self.tilemap.tileset_drag_anchor,
+                        self.tilemap.tileset_drag_current,
+                    ) {
+                        let selected = CellRect::normalize(anchor, current);
+                        self.tilemap.clipboard = tileset_region_with_alpha(
+                            cols,
+                            rows,
+                            selected,
+                            &self.tilemap.tileset_alpha,
+                            self.tilemap.tileset_pixel_size[0],
+                            self.tilemap.tileset_pixel_size[1],
+                        );
+                        if let Some(region) = self.tilemap.clipboard.as_ref() {
+                            self.status = format!("已从 Tileset 复制图章 {}", region.label());
+                            self.tilemap.mode = TileEditMode::Stamp;
+                        }
+                    }
+                    self.tilemap.tileset_drag_anchor = None;
+                    self.tilemap.tileset_drag_current = None;
+                }
+            }
+        }
+    }
+
+    fn draw_tilemap_canvas_options(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.tilemap.paint_collision, "编辑碰撞层");
+                ui.checkbox(&mut self.tilemap.preview_collision, "显示碰撞");
+                if self.tilemap.map.autotile || self.tilemap.map.variant_count > 1 {
+                    ui.label("选逻辑瓦：");
+                    let max = crate::panels::tilemap_tools::max_brush(&self.tilemap.map);
+                    for kind in 1..=max.min(12) {
+                        if ui
+                            .selectable_label(self.tilemap.brush == kind, format!("瓦 {kind}"))
+                            .clicked()
+                        {
+                            self.tilemap.brush = kind;
+                        }
+                    }
+                } else {
+                    ui.label(format!("笔刷 {}", self.tilemap.brush));
                 }
             });
         });

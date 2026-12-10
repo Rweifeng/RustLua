@@ -2,7 +2,6 @@
 
 use crate::ComponentClipboard;
 use crate::EditorApp;
-use crate::panels::tilemap_tools;
 use crate::util::{component_display_name, strip_verbatim_prefix};
 use editor::{Collider3dFields, ContainerPreset, InspectorError, InspectorState};
 use eframe::egui;

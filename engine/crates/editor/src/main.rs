@@ -824,17 +824,28 @@ struct EditorApp {
     ai_policy: rustlua_editor_ai::GatePolicy,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct TilemapEditorState {
     map: Tilemap,
     brush: u8,
     paint_collision: bool,
     /// RustLua-②a：碰撞层预览开关（默认开，保持历史行为；关闭时 solid 覆盖不绘制）。
     preview_collision: bool,
-    /// M19-03 Tile 编辑模式：单格画笔 / 矩形填充 / 区域复制 / 区域粘贴。
+    /// Tile 编辑模式：单格画笔 / 图章刷 / 桶填充 / 矩形填充 / 区域复制 / 区域粘贴。
     mode: TileEditMode,
     /// 区域复制剪贴板（tile 值 + solid 位；编辑期状态，与文档无关，不产生历史）。
     clipboard: Option<crate::panels::tilemap_tools::TileRegion>,
+    /// Scene View 内嵌 Tileset 选择器的纹理缓存。
+    tileset_texture: Option<egui::TextureHandle>,
+    tileset_alpha: Vec<u8>,
+    tileset_pixel_size: [usize; 2],
+    tileset_texture_key: Option<String>,
+    tileset_drag_anchor: Option<(usize, usize)>,
+    tileset_drag_current: Option<(usize, usize)>,
+    /// Scene View 内嵌 Tile 控件区域，避免点击工具/选图误触发画布绘制。
+    tools_rect: egui::Rect,
+    picker_rect: egui::Rect,
+    options_rect: egui::Rect,
 }
 
 /// M19-03 Tilemap 生产工具模式。
@@ -843,6 +854,10 @@ enum TileEditMode {
     /// 原有单格画笔（左键画、右键擦）。
     #[default]
     Point,
+    /// 从 Tile 剪贴板连续盖印多格图章（一次拖拽 = 单条 Undo）。
+    Stamp,
+    /// 单击填充四邻接且与起点同值的区域（单条 Undo）。
+    BucketFill,
     /// 拖拽框选 → 一次矩形填充（单条 Undo）。
     RectFill,
     /// 拖拽框选 → 复制区域到剪贴板。
@@ -856,6 +871,8 @@ impl TileEditMode {
     fn label(self) -> &'static str {
         match self {
             Self::Point => "单格画笔",
+            Self::Stamp => "图章刷",
+            Self::BucketFill => "桶填充",
             Self::RectFill => "矩形填充",
             Self::RegionCopy => "区域复制",
             Self::RegionPaste => "区域粘贴",
@@ -873,6 +890,15 @@ impl Default for TilemapEditorState {
             preview_collision: true,
             mode: TileEditMode::default(),
             clipboard: None,
+            tileset_texture: None,
+            tileset_alpha: Vec::new(),
+            tileset_pixel_size: [0, 0],
+            tileset_texture_key: None,
+            tileset_drag_anchor: None,
+            tileset_drag_current: None,
+            tools_rect: egui::Rect::NOTHING,
+            picker_rect: egui::Rect::NOTHING,
+            options_rect: egui::Rect::NOTHING,
         }
     }
 }
@@ -1175,6 +1201,8 @@ struct SceneEditorState {
     hidden: std::collections::BTreeSet<SceneEntityId>,
     locked: std::collections::BTreeSet<SceneEntityId>,
     tile_paint_active: bool,
+    /// 当前笔触是否真正改过地图；图章刷只在松手时据此写一条 Undo。
+    tile_paint_changed: bool,
     tile_paint_last_cell: Option<(usize, usize, bool)>,
     /// M19-03 矩形工具拖拽起点/当前格（TilePaint 的矩形填充与区域复制共用）。
     tile_rect_anchor: Option<(usize, usize)>,

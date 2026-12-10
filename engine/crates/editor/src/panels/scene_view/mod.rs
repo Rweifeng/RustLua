@@ -10,7 +10,8 @@ use crate::geometry::{
     parse_transform, polygon_intersects_rect, rotated_contains, rotated_corners,
 };
 use crate::panels::tilemap_tools::{
-    CellRect, TileFill, clamp_brush, copy_region, fill_rect, paste_region,
+    CellRect, TileFill, clamp_brush, copy_region, fill_connected, fill_rect, paste_region,
+    tileset_region_with_alpha, visible_stamp_cell_count,
 };
 use crate::play_sync::{game_screen_texture, panel_scene_document};
 use crate::preview_session::PreviewSession;

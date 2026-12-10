@@ -1,4 +1,4 @@
-//! M19-03 Tilemap 生产工具的纯逻辑：矩形填充与区域复制/粘贴。
+//! Tilemap 生产工具的纯逻辑：矩形/连通区域填充与区域复制/粘贴。
 //!
 //! 本模块**不依赖 egui**，只负责矩形归一化、越界裁剪与数据生成，便于单元
 //! 测试；真正的写回由 `scene_view` 走 `CommandHistory`（一次操作 = 单条 Undo）。
@@ -84,55 +84,6 @@ pub(crate) fn clamp_brush(tilemap: &Tilemap, value: u8) -> u8 {
     value.min(max_brush(tilemap))
 }
 
-/// 槽位给美术看的标签。逻辑瓦模式必须说清「这是 kind，不是图集格子」——否则美术会
-/// 以为自己在选第 N 个子图，转而手工摆变体（M72-02 §风险 3）。
-#[must_use]
-pub(crate) fn brush_label(tilemap: &Tilemap, value: u8) -> String {
-    if value == 0 {
-        return "×".to_owned();
-    }
-    if tilemap.autotile || tilemap.variant_count > 1 {
-        format!("瓦 {value}")
-    } else {
-        // 直接寻址：告诉美术这一格落在图集的第几列第几行（0-index，与图集绘制一致）。
-        let entry = value as usize - 1;
-        format!(
-            "{value}·{}:{}",
-            entry % tilemap.atlas_cols,
-            entry / tilemap.atlas_cols
-        )
-    }
-}
-
-/// 没有 tileset 可显示时的调试色（槽位 > 6 走确定性色相，不再退回旧代码的「一律 6 号色」）。
-#[must_use]
-pub(crate) fn debug_swatch(value: u8) -> [f32; 4] {
-    let index = value as usize;
-    if index >= 1 && index <= rustlua_ecs::tilemap::TILE_PALETTE.len() {
-        return rustlua_ecs::tilemap::TILE_PALETTE[index - 1];
-    }
-    // 黄金角色相轮：相邻槽位色差最大，肉眼可分；alpha 恒 1（贴图缺失时才用）。
-    let hue = (index as f32 * 0.618_034) % 1.0;
-    let (r, g, b) = hsv_to_rgb(hue, 0.55, 0.85);
-    [r, g, b, 1.0]
-}
-
-fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (f32, f32, f32) {
-    let i = (h * 6.0) as usize;
-    let f = h * 6.0 - i as f32;
-    let p = v * (1.0 - s);
-    let q = v * (1.0 - f * s);
-    let t = v * (1.0 - (1.0 - f) * s);
-    match i % 6 {
-        0 => (v, t, p),
-        1 => (q, v, p),
-        2 => (p, v, t),
-        3 => (p, q, v),
-        4 => (t, p, v),
-        _ => (v, p, q),
-    }
-}
-
 /// 矩形填充：把裁剪后的矩形内所有格写成目标值。
 ///
 /// 返回是否产生**净改动**（`false` = 越界/空矩形/全部已是目标值），调用方据此
@@ -144,20 +95,84 @@ pub(crate) fn fill_rect(tilemap: &mut Tilemap, rect: CellRect, fill: TileFill) -
     let mut changed = false;
     for y in rect.min_y..=rect.max_y {
         for x in rect.min_x..=rect.max_x {
-            let index = y * tilemap.width + x;
-            if let Some(value) = fill.value
-                && tilemap.tiles[index] != value
-            {
-                tilemap.tiles[index] = value;
-                changed = true;
-            }
-            if let Some(solid) = fill.solid
-                && tilemap.solid[index] != solid
-            {
-                tilemap.solid[index] = solid;
-                changed = true;
-            }
+            changed |= apply_fill_at(tilemap, x, y, fill);
         }
+    }
+    changed
+}
+
+/// 按四邻接规则填充与起点同值的连通区域。
+///
+/// 视觉层与碰撞层可以独立填充：`fill.value` / `fill.solid` 为 `None` 的通道既不参与
+/// 连通性判定，也不被写入。这样在「画碰撞层」模式下，材质变化不会把一个连续的
+/// 碰撞区域切碎；反过来，视觉桶填充也不会受碰撞位影响。
+pub(crate) fn fill_connected(
+    tilemap: &mut Tilemap,
+    origin: (usize, usize),
+    fill: TileFill,
+) -> usize {
+    if origin.0 >= tilemap.width
+        || origin.1 >= tilemap.height
+        || (fill.value.is_none() && fill.solid.is_none())
+    {
+        return 0;
+    }
+
+    let origin_index = origin.1 * tilemap.width + origin.0;
+    let source_value = fill.value.map(|_| tilemap.tiles[origin_index]);
+    let source_solid = fill.solid.map(|_| tilemap.solid[origin_index]);
+    if source_value == fill.value && source_solid == fill.solid {
+        return 0;
+    }
+
+    let mut stack = vec![origin];
+    let mut visited = vec![false; tilemap.width * tilemap.height];
+    let mut changed = 0;
+    while let Some((x, y)) = stack.pop() {
+        let index = y * tilemap.width + x;
+        if visited[index] {
+            continue;
+        }
+        visited[index] = true;
+        if source_value.is_some_and(|value| tilemap.tiles[index] != value)
+            || source_solid.is_some_and(|solid| tilemap.solid[index] != solid)
+        {
+            continue;
+        }
+
+        if apply_fill_at(tilemap, x, y, fill) {
+            changed += 1;
+        }
+        if x > 0 {
+            stack.push((x - 1, y));
+        }
+        if x + 1 < tilemap.width {
+            stack.push((x + 1, y));
+        }
+        if y > 0 {
+            stack.push((x, y - 1));
+        }
+        if y + 1 < tilemap.height {
+            stack.push((x, y + 1));
+        }
+    }
+    changed
+}
+
+fn apply_fill_at(tilemap: &mut Tilemap, x: usize, y: usize, fill: TileFill) -> bool {
+    let index = y * tilemap.width + x;
+    let mut changed = false;
+    if let Some(value) = fill.value
+        && tilemap.tiles[index] != value
+    {
+        tilemap.tiles[index] = value;
+        changed = true;
+    }
+    if let Some(solid) = fill.solid
+        && tilemap.solid[index] != solid
+    {
+        tilemap.solid[index] = solid;
+        changed = true;
     }
     changed
 }
@@ -196,6 +211,95 @@ pub(crate) fn copy_region(tilemap: &Tilemap, rect: CellRect) -> Option<TileRegio
         height,
         tiles,
         solid,
+    })
+}
+
+/// 从 Tileset 网格选区提取图章。alpha 是 tileset 每个像素的不透明度。
+pub(crate) fn tileset_region_with_alpha(
+    atlas_cols: usize,
+    atlas_rows: usize,
+    rect: CellRect,
+    alpha: &[u8],
+    pixel_width: usize,
+    pixel_height: usize,
+) -> Option<TileRegion> {
+    if pixel_width == 0
+        || pixel_height == 0
+        || alpha.len() != pixel_width.checked_mul(pixel_height)?
+    {
+        return None;
+    }
+    let mut region = tileset_stamp_region(atlas_cols, atlas_rows, rect)?;
+    let clipped = rect.clipped(atlas_cols, atlas_rows)?;
+    let cell_width = pixel_width as f32 / atlas_cols as f32;
+    let cell_height = pixel_height as f32 / atlas_rows as f32;
+    for y in 0..region.height {
+        for x in 0..region.width {
+            let atlas_col = clipped.min_x + x;
+            let atlas_row = clipped.max_y - y;
+            let left = (atlas_col as f32 * cell_width).floor() as usize;
+            let right = (((atlas_col + 1) as f32 * cell_width).ceil() as usize).min(pixel_width);
+            let top = (atlas_row as f32 * cell_height).floor() as usize;
+            let bottom = (((atlas_row + 1) as f32 * cell_height).ceil() as usize).min(pixel_height);
+            let mut alpha_sum = 0_u64;
+            let mut samples = 0_u64;
+            for py in top..bottom {
+                for px in left..right {
+                    alpha_sum += u64::from(alpha[py * pixel_width + px]);
+                    samples += 1;
+                }
+            }
+            if samples > 0 && alpha_sum == 0 {
+                region.tiles[y * region.width + x] = 0;
+            }
+        }
+    }
+    Some(region)
+}
+
+/// 计算图章从 `origin` 开始实际能落入地图的格数。
+///
+/// Scene View 的悬停预览用这条语义显示裁剪后的覆盖范围；粘贴仍以自身循环为权威写入路径。
+#[must_use]
+pub(crate) fn visible_stamp_cell_count(
+    tilemap: &Tilemap,
+    region: &TileRegion,
+    origin: (usize, usize),
+) -> usize {
+    if origin.0 >= tilemap.width || origin.1 >= tilemap.height {
+        return 0;
+    }
+    let width = region.width.min(tilemap.width - origin.0);
+    let height = region.height.min(tilemap.height - origin.1);
+    width * height
+}
+
+/// 从 Tileset 网格选区生成图章。Tileset 视觉行从上到下，而 Tilemap 的存储 y 从下到上，
+/// 因此复制时反转行序，保证图章落在画布后的上下朝向与源 Tileset 一致。
+pub(crate) fn tileset_stamp_region(
+    atlas_cols: usize,
+    atlas_rows: usize,
+    rect: CellRect,
+) -> Option<TileRegion> {
+    let rect = rect.clipped(atlas_cols, atlas_rows)?;
+    let width = rect.width();
+    let height = rect.height();
+    let mut tiles = Vec::with_capacity(width * height);
+    for map_y in 0..height {
+        let atlas_y = rect.max_y - map_y;
+        for atlas_x in rect.min_x..=rect.max_x {
+            let entry = atlas_y
+                .checked_mul(atlas_cols)?
+                .checked_add(atlas_x)?
+                .checked_add(1)?;
+            tiles.push(u8::try_from(entry).ok()?);
+        }
+    }
+    Some(TileRegion {
+        width,
+        height,
+        tiles,
+        solid: vec![false; width * height],
     })
 }
 
@@ -340,6 +444,70 @@ mod tests {
     }
 
     #[test]
+    fn connected_fill_only_crosses_matching_four_neighbors() {
+        let mut tilemap = map(5, 4);
+        let width = tilemap.width;
+        let index = |x: usize, y: usize| y * width + x;
+        // 2x2 的 1 号岛与右侧单格岛被 2 号墙隔开；对角相邻不算连通。
+        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1), (3, 2)] {
+            tilemap.tiles[index(x, y)] = 1;
+        }
+        tilemap.tiles[index(2, 0)] = 2;
+        tilemap.tiles[index(2, 1)] = 2;
+        assert_eq!(
+            fill_connected(
+                &mut tilemap,
+                (0, 0),
+                TileFill {
+                    value: Some(7),
+                    solid: None,
+                },
+            ),
+            4
+        );
+        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            assert_eq!(tilemap.tiles[index(x, y)], 7);
+        }
+        assert_eq!(tilemap.tiles[index(3, 2)], 1, "对角或隔墙区域不得被填充");
+        assert_eq!(tilemap.tiles[index(2, 0)], 2);
+        assert_eq!(
+            fill_connected(
+                &mut tilemap,
+                (0, 0),
+                TileFill {
+                    value: Some(7),
+                    solid: None,
+                },
+            ),
+            0,
+            "同值填充不得产生空 Undo"
+        );
+    }
+
+    #[test]
+    fn connected_fill_keeps_visual_and_collision_layers_independent() {
+        let mut tilemap = map(3, 2);
+        let width = tilemap.width;
+        let index = |x: usize, y: usize| y * width + x;
+        tilemap.tiles.fill(4);
+        tilemap.solid[index(1, 0)] = true;
+        tilemap.solid[index(1, 1)] = true;
+        assert_eq!(
+            fill_connected(
+                &mut tilemap,
+                (1, 0),
+                TileFill {
+                    value: None,
+                    solid: Some(false),
+                },
+            ),
+            2
+        );
+        assert!(tilemap.solid.iter().all(|solid| !solid));
+        assert!(tilemap.tiles.iter().all(|tile| *tile == 4));
+    }
+
+    #[test]
     fn copy_region_reads_values_and_solid_bits() {
         let mut tilemap = map(4, 4);
         fill_rect(
@@ -396,6 +564,66 @@ mod tests {
         // 完全越界 → 无改动。
         assert!(!paste_region(&mut negative, &region, 9, 9));
         assert!(!paste_region(&mut negative, &region, -9, -9));
+    }
+
+    #[test]
+    fn tileset_selection_preserves_atlas_ids_and_transparent_cells() {
+        let mut alpha = vec![255; 16];
+        for y in 0..2 {
+            for x in 0..2 {
+                alpha[y * 4 + x] = 0;
+            }
+        }
+        let region =
+            tileset_region_with_alpha(2, 2, CellRect::normalize((0, 0), (1, 1)), &alpha, 4, 4)
+                .expect("tileset selection");
+        assert_eq!((region.width, region.height), (2, 2));
+        assert_eq!(region.tiles, vec![3, 4, 0, 2]);
+        assert_eq!(region.solid, vec![false; 4]);
+    }
+
+    #[test]
+    fn stamp_preview_count_matches_the_paste_clipping_boundary() {
+        let map = map(5, 3);
+        let stamp = TileRegion {
+            width: 3,
+            height: 2,
+            tiles: vec![1; 6],
+            solid: vec![false; 6],
+        };
+        assert_eq!(visible_stamp_cell_count(&map, &stamp, (0, 0)), 6);
+        assert_eq!(visible_stamp_cell_count(&map, &stamp, (3, 2)), 2);
+        assert_eq!(visible_stamp_cell_count(&map, &stamp, (4, 2)), 1);
+        assert_eq!(visible_stamp_cell_count(&map, &stamp, (5, 0)), 0);
+        assert_eq!(visible_stamp_cell_count(&map, &stamp, (0, 3)), 0);
+    }
+
+    #[test]
+    fn repeated_stamp_pastes_can_overlap_without_corrupting_the_pattern() {
+        let mut source = map(2, 2);
+        source.tiles = vec![1, 2, 3, 4];
+        source.solid = vec![false, true, true, false];
+        let stamp = copy_region(&source, CellRect::normalize((0, 0), (1, 1))).expect("stamp");
+
+        let mut target = map(5, 3);
+        assert!(paste_region(&mut target, &stamp, 0, 0));
+        assert!(paste_region(&mut target, &stamp, 1, 0));
+        let index = |x: usize, y: usize| y * target.width + x;
+        assert_eq!(
+            [
+                target.tiles[index(0, 0)],
+                target.tiles[index(1, 0)],
+                target.tiles[index(2, 0)],
+                target.tiles[index(0, 1)],
+                target.tiles[index(1, 1)],
+                target.tiles[index(2, 1)],
+            ],
+            [1, 1, 2, 3, 3, 4],
+            "后一次图章只覆盖重叠列，保留两个完整图案的边界"
+        );
+        assert!(!target.solid[index(1, 0)], "重叠列应由后一次图章的左列覆盖");
+        assert!(target.solid[index(2, 0)], "第二枚图章的右上碰撞位必须保留");
+        assert!(target.solid[index(1, 1)], "第二枚图章的左下碰撞位必须保留");
     }
 
     #[test]
@@ -461,40 +689,5 @@ mod tests {
         assert_eq!(clamp_brush(&tilemap, 12), 5);
         // 越界 kind 写不进地图（引擎侧同一道上界）。
         assert!(tilemap.set_cell(0, 0, 6).is_err());
-    }
-
-    #[test]
-    fn brush_labels_distinguish_kind_from_atlas_entry() {
-        let mut direct = map(2, 2);
-        direct.atlas_cols = 12;
-        direct.atlas_rows = 8;
-        // 直接寻址：标签带上图集列/行，美术能对回贴图里的位置（0-index）。
-        assert_eq!(brush_label(&direct, 1), "1·0:0");
-        assert_eq!(brush_label(&direct, 13), "13·0:1");
-        assert_eq!(brush_label(&direct, 0), "×");
-
-        let mut logical = map(2, 2);
-        logical.atlas_cols = 16;
-        logical.atlas_rows = 4;
-        logical.tile_kinds = 3;
-        logical.autotile = true;
-        logical.validate_layout().expect("layout");
-        assert_eq!(brush_label(&logical, 2), "瓦 2");
-    }
-
-    #[test]
-    fn debug_swatch_covers_slots_beyond_the_legacy_palette() {
-        // 前 6 槽仍是 TILE_PALETTE 的旧色（迁移后的老图在编辑器里颜色不变）。
-        assert_eq!(debug_swatch(1), rustlua_ecs::tilemap::TILE_PALETTE[0]);
-        assert_eq!(debug_swatch(6), rustlua_ecs::tilemap::TILE_PALETTE[5]);
-        // 第 7 槽起不再是"一律 6 号色"：相邻槽位必须给出可区分的颜色。
-        assert_ne!(debug_swatch(7), debug_swatch(8));
-        for slot in [0_u8, 7, 42, 96, 255] {
-            let color = debug_swatch(slot);
-            assert!(
-                color.iter().all(|value| (0.0..=1.0).contains(value)),
-                "槽位 {slot} 的颜色分量越界：{color:?}"
-            );
-        }
     }
 }

@@ -1,4 +1,4 @@
-//! 瓦片绘制：叠加显示、笔刷/矩形/粘贴三种落笔方式、格子与屏幕坐标互换。
+//! 瓦片绘制：叠加显示、笔刷/桶填充/矩形/粘贴、格子与屏幕坐标互换。
 
 use super::*;
 
@@ -93,6 +93,54 @@ impl EditorApp {
                 painter.rect_stroke(screen_rect, 0.0, stroke, egui::StrokeKind::Inside);
             }
         }
+        // 图章刷预览：只显示实际能落到地图内的格子，和 `paste_region` 的越界裁剪一致。
+        if self.tilemap.mode == TileEditMode::Stamp
+            && let (Some((origin_x, origin_y)), Some(stamp)) =
+                (hovered, self.tilemap.clipboard.as_ref())
+        {
+            let tile_fill = egui::Color32::from_rgba_unmultiplied(80, 205, 170, 82);
+            let solid_fill = egui::Color32::from_rgba_unmultiplied(235, 105, 95, 95);
+            let stroke = egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(100, 240, 200));
+            let visible_cells =
+                visible_stamp_cell_count(&self.tilemap.map, stamp, (origin_x, origin_y));
+            for source_y in 0..stamp.height {
+                let target_y = origin_y + source_y;
+                if target_y >= self.tilemap.map.height {
+                    break;
+                }
+                for source_x in 0..stamp.width {
+                    let target_x = origin_x + source_x;
+                    if target_x >= self.tilemap.map.width {
+                        break;
+                    }
+                    let source = source_y * stamp.width + source_x;
+                    let screen_rect = tilemap_cell_screen_rect(
+                        rect,
+                        self.scene_state.pan,
+                        self.scene_zoom,
+                        ppp,
+                        context.transform,
+                        &self.tilemap.map,
+                        target_x,
+                        target_y,
+                    );
+                    if stamp.tiles[source] != 0 {
+                        painter.rect_filled(screen_rect.shrink(1.0), 0.0, tile_fill);
+                    }
+                    if stamp.solid[source] && self.tilemap.preview_collision {
+                        painter.rect_filled(screen_rect.shrink(3.0), 0.0, solid_fill);
+                    }
+                    painter.rect_stroke(screen_rect, 0.0, stroke, egui::StrokeKind::Inside);
+                }
+            }
+            painter.text(
+                rect.left_top() + egui::vec2(12.0, 34.0),
+                egui::Align2::LEFT_TOP,
+                format!("图章刷 · {}（预览 {} 格）", stamp.label(), visible_cells),
+                egui::FontId::proportional(12.0),
+                egui::Color32::from_rgb(100, 240, 200),
+            );
+        }
         // M19-03：矩形工具的拖拽预览（矩形填充/区域复制的待选区）。
         if let Some(pending) = pending_rect {
             let fill = match self.tilemap.mode {
@@ -134,6 +182,8 @@ impl EditorApp {
 
     /// M19-03：Tilemap 编辑的鼠标处理，按 `TileEditMode` 分派：
     /// - `Point`：原有单格画笔（左键画 / 右键擦，拖拽连续画）；
+    /// - `Stamp`：从 Tile 剪贴板连续盖印多格图章（整次拖拽单条 Undo）；
+    /// - `BucketFill`：单击填充与起点同值的四邻接区域（单条 Undo）；
     /// - `RectFill`：拖拽框选 → 释放时**一次**矩形填充（单条 Undo）；
     /// - `RegionCopy`：拖拽框选 → 释放时把区域复制到编辑器剪贴板（不写文档）；
     /// - `RegionPaste`：单击 → 把剪贴板粘贴到该格（越界裁剪，单条 Undo）。
@@ -144,11 +194,19 @@ impl EditorApp {
         context: &TilemapPaintContext,
     ) {
         let ppp = response.ctx.pixels_per_point().max(1.0e-3);
-        let pointer = response.interact_pointer_pos();
+        let mut pointer = response.interact_pointer_pos();
+        if pointer.is_some_and(|pos| {
+            self.tilemap.tools_rect.contains(pos)
+                || self.tilemap.picker_rect.contains(pos)
+                || self.tilemap.options_rect.contains(pos)
+        }) {
+            pointer = None;
+        }
         let mode = self.tilemap.mode;
         let cell_at = |app: &Self, pos: egui::Pos2| app.tilemap_cell_at(rect, ppp, pos, context);
         if response.drag_started_by(egui::PointerButton::Primary) {
             self.scene_state.tile_paint_active = true;
+            self.scene_state.tile_paint_changed = false;
             self.scene_state.tile_paint_last_cell = None;
             if matches!(mode, TileEditMode::RectFill | TileEditMode::RegionCopy) {
                 let anchor = pointer.and_then(|pos| cell_at(self, pos));
@@ -185,8 +243,19 @@ impl EditorApp {
                             cell: [x as i32, y as i32],
                         });
                         self.apply_tile_paint_cell(x, y, erase);
+                        self.scene_state.tile_paint_changed = true;
                         self.scene_state.tile_paint_last_cell = Some((x, y, erase));
                     }
+                }
+            }
+            TileEditMode::Stamp => {
+                self.handle_tilemap_stamp_stroke(response, pointer, rect, ppp, context);
+            }
+            TileEditMode::BucketFill => {
+                if response.clicked_by(egui::PointerButton::Primary)
+                    && let Some(cell) = pointer.and_then(|pos| cell_at(self, pos))
+                {
+                    self.fill_tilemap_connected_region(context.entity, cell);
                 }
             }
             TileEditMode::RectFill | TileEditMode::RegionCopy => {
@@ -226,14 +295,91 @@ impl EditorApp {
         if response.drag_stopped_by(egui::PointerButton::Primary)
             || response.drag_stopped_by(egui::PointerButton::Secondary)
         {
-            if mode == TileEditMode::Point && self.scene_state.tile_paint_active {
-                self.commit_tilemap_paint(context.entity);
+            if matches!(mode, TileEditMode::Point | TileEditMode::Stamp)
+                && self.scene_state.tile_paint_active
+                && self.scene_state.tile_paint_changed
+            {
+                let label = if mode == TileEditMode::Stamp {
+                    "Tilemap 图章绘制"
+                } else {
+                    "瓦片绘制"
+                };
+                self.commit_tilemap_paint_labelled(context.entity, label);
             }
             self.scene_state.tile_paint_active = false;
+            self.scene_state.tile_paint_changed = false;
             self.scene_state.tile_paint_last_cell = None;
             self.scene_state.tile_rect_anchor = None;
             self.scene_state.tile_rect_current = None;
         }
+    }
+
+    /// 从剪贴板盖印图章：单击立即提交，拖拽在松手时合并成一条 Undo。
+    fn handle_tilemap_stamp_stroke(
+        &mut self,
+        response: &egui::Response,
+        pointer: Option<egui::Pos2>,
+        rect: egui::Rect,
+        pixels_per_point: f32,
+        context: &TilemapPaintContext,
+    ) {
+        let cell_at = |app: &Self, pos| app.tilemap_cell_at(rect, pixels_per_point, pos, context);
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && let Some((x, y)) = pointer.and_then(|pos| cell_at(self, pos))
+        {
+            if self.apply_tilemap_stamp((x, y)) {
+                self.scene_state.tile_paint_changed = true;
+            }
+            self.scene_state.tile_paint_last_cell = Some((x, y, false));
+            return;
+        }
+        if response.clicked_by(egui::PointerButton::Primary)
+            && let Some(cell) = pointer.and_then(|pos| cell_at(self, pos))
+        {
+            if self.apply_tilemap_stamp(cell) {
+                self.status = format!(
+                    "盖印 {} 到 ({}, {})",
+                    self.tilemap_stamp_label(),
+                    cell.0,
+                    cell.1
+                );
+                self.commit_tilemap_paint_labelled(context.entity, "Tilemap 图章绘制");
+            }
+            self.scene_state.tile_paint_last_cell = None;
+            return;
+        }
+        if response.dragged_by(egui::PointerButton::Primary)
+            && let Some((x, y)) = pointer.and_then(|pos| cell_at(self, pos))
+            && self.scene_state.tile_paint_last_cell != Some((x, y, false))
+        {
+            self.interaction.handle(InteractionEvent::TileStroke {
+                cell: [x as i32, y as i32],
+            });
+            if self.apply_tilemap_stamp((x, y)) {
+                self.scene_state.tile_paint_changed = true;
+            }
+            self.scene_state.tile_paint_last_cell = Some((x, y, false));
+        }
+    }
+
+    fn apply_tilemap_stamp(&mut self, cell: (usize, usize)) -> bool {
+        let Some(region) = self.tilemap.clipboard.clone() else {
+            self.status = "瓦片剪贴板为空：先用「区域复制」框选图章".to_owned();
+            return false;
+        };
+        paste_region(
+            &mut self.tilemap.map,
+            &region,
+            cell.0 as isize,
+            cell.1 as isize,
+        )
+    }
+
+    fn tilemap_stamp_label(&self) -> String {
+        self.tilemap
+            .clipboard
+            .as_ref()
+            .map_or_else(|| "空图章".to_owned(), |region| region.label())
     }
 
     /// 指针 → 当前 tilemap 格（越界/旋转返回 `None`）。
@@ -253,6 +399,51 @@ impl EditorApp {
             context.transform,
             &self.tilemap.map,
         )
+    }
+
+    /// 填充四邻接且与起点同值的区域；视觉层和碰撞层的边界各自独立。
+    pub(crate) fn fill_tilemap_connected_region(
+        &mut self,
+        entity_id: SceneEntityId,
+        cell: (usize, usize),
+    ) {
+        let fill = if self.tilemap.paint_collision {
+            TileFill {
+                value: None,
+                solid: Some(true),
+            }
+        } else {
+            TileFill {
+                value: Some(clamp_brush(&self.tilemap.map, self.tilemap.brush)),
+                solid: None,
+            }
+        };
+        let changed = fill_connected(&mut self.tilemap.map, cell, fill);
+        if changed == 0 {
+            self.status = "桶填充无变化（起点区域已是目标值）".to_owned();
+            return;
+        }
+        self.status = format!(
+            "桶填充 {} 格（{}）",
+            changed,
+            if self.tilemap.paint_collision {
+                "solid"
+            } else {
+                "tile"
+            }
+        );
+        self.commit_tilemap_paint_labelled(
+            entity_id,
+            &format!(
+                "Tilemap 桶填充 {}（{} 格）",
+                if self.tilemap.paint_collision {
+                    "solid"
+                } else {
+                    "tile"
+                },
+                changed
+            ),
+        );
     }
 
     /// M19-03：矩形填充或区域复制（一次操作 = 单条 Undo / 只更新剪贴板）。

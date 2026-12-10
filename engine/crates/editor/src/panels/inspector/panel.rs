@@ -8,7 +8,7 @@ impl EditorApp {
         // 不提交不落盘）；收敛成一条历史/保存则交给帧末提交边界（本面板内释放、
         // 顶层 release/Enter/Escape 兜底）。面板绘制前不 mark：控件尚未改动缓冲，
         // 净差异必然为空。
-        ui.set_min_width(340.0);
+        ui.set_min_width(crate::dock::INSPECTOR_MIN_WIDTH);
         // 内容超出面板高度时可滚动。
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -758,117 +758,7 @@ impl EditorApp {
                                         .color(egui::Color32::from_rgb(240, 130, 90)),
                                 );
                             }
-                            // RustLua-②a + M72-01/02：Tile Palette——槽位数随布局走，
-                            // 不再是写死的 6 色。逻辑瓦模式下槽位是 kind（见 brush_label），
-                            // 让美术刷的是"草地"而不是"图集第 3 格"，autotile 才不会被绕过。
-                            let brush_max = tilemap_tools::max_brush(&self.tilemap.map);
-                            if self.tilemap.brush > brush_max {
-                                self.tilemap.brush = brush_max;
-                            }
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label("调色板");
-                                for tile in 0..=brush_max {
-                                    let [r, g, b, _] = tilemap_tools::debug_swatch(tile);
-                                    let color = if tile == 0 {
-                                        egui::Color32::from_gray(42)
-                                    } else {
-                                        egui::Color32::from_rgba_unmultiplied(
-                                            (r * 255.0) as u8,
-                                            (g * 255.0) as u8,
-                                            (b * 255.0) as u8,
-                                            255,
-                                        )
-                                    };
-                                    let selected = self.tilemap.brush == tile;
-                                    let swatch = egui::Button::new(
-                                        egui::RichText::new(
-                                            tilemap_tools::brush_label(&self.tilemap.map, tile),
-                                        )
-                                        .size(10.0)
-                                        .color(egui::Color32::from_gray(220)),
-                                    )
-                                    .fill(color)
-                                    .min_size(egui::vec2(30.0, 22.0))
-                                    .stroke(if selected {
-                                        egui::Stroke::new(2.0_f32, egui::Color32::WHITE)
-                                    } else {
-                                        egui::Stroke::new(1.0_f32, egui::Color32::from_gray(90))
-                                    });
-                                    if ui.add(swatch).clicked() {
-                                        self.tilemap.brush = tile;
-                                    }
-                                }
-                                ui.add(
-                                    egui::DragValue::new(&mut self.tilemap.brush)
-                                        .range(0..=brush_max),
-                                );
-                            });
-                            ui.horizontal(|ui| {
-                                ui.checkbox(&mut self.tilemap.paint_collision, "画碰撞层");
-                                if ui.button("预览碰撞层").clicked() {
-                                    self.tilemap.preview_collision = !self.tilemap.preview_collision;
-                                }
-                                if self.tilemap.preview_collision {
-                                    ui.label("（碰撞层半透明覆盖）");
-                                }
-                            });
-                            ui.label("点击下方网格可直接编辑视觉层或碰撞层。");
-                            let preview_width = self.tilemap.map.width.min(24);
-                            let preview_height = self.tilemap.map.height.min(24);
-                            egui::ScrollArea::both().max_height(260.0).show(ui, |ui| {
-                                egui::Grid::new("tilemap_grid")
-                                    .spacing(egui::vec2(2.0, 2.0))
-                                    .show(ui, |ui| {
-                                        for y in 0..preview_height {
-                                            for x in 0..preview_width {
-                                                let index = y * self.tilemap.map.width + x;
-                                                let value = self.tilemap.map.tiles[index];
-                                                let solid = self.tilemap.map.solid[index];
-                                                // 悬停说明"存的是什么 → 画的是图集第几格"：
-                                                // autotile/变体下这两个数不同，不写清楚美术
-                                                // 没法判断边界瓦摆得对不对（M72-02 §设计要点 1）。
-                                                let resolved =
-                                                    self.tilemap.map.resolve_atlas_index(x, y);
-                                                let label = if self.tilemap.paint_collision {
-                                                    if solid { "■".to_owned() } else { "·".to_owned() }
-                                                } else if value == 0 {
-                                                    "·".to_owned()
-                                                } else {
-                                                    value.to_string()
-                                                };
-                                                let cell = ui.add_sized(
-                                                    [18.0, 18.0],
-                                                    egui::Button::new(label),
-                                                );
-                                                // `on_hover_text` 吃掉 Response，先拿到
-                                                // 点击用的那一份。
-                                                let cell = if value != 0 {
-                                                    cell.on_hover_text(format!(
-                                                        "格 ({x},{y})：存 {value} → 图集条目 {resolved}"
-                                                    ))
-                                                } else {
-                                                    cell
-                                                };
-                                                if cell.clicked() {
-                                                    if self.tilemap.paint_collision {
-                                                        self.tilemap.map.solid[index] =
-                                                            !self.tilemap.map.solid[index];
-                                                    } else {
-                                                        self.tilemap.map.tiles[index] =
-                                                            tilemap_tools::clamp_brush(
-                                                                &self.tilemap.map,
-                                                                self.tilemap.brush,
-                                                            );
-                                                    }
-                                                    // E08：连续点击/按住连画只在帧内直写文档，
-                                                    // 松手由帧尾提交边界收敛为一条 Undo。
-                                                    self.mark_inspector_edit();
-                                                }
-                                            }
-                                            ui.end_row();
-                                        }
-                                    });
-                            });
+                            ui.label("逐格绘制已移至 Scene View：选中瓦片地图后，点击右上角 ▦ Tile 画笔，在画布内选瓦片并绘制。");
                             if ui.button("移除瓦片地图").clicked()
                                 && let Err(error) = self.remove_component(selected, "Tilemap")
                             {
