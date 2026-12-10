@@ -15,6 +15,25 @@ use winit::event_loop::EventLoop;
 use cli::{find_project_root, parse_arguments, resolve_window_title, verify_project};
 use game_app::GameApp;
 
+/// 创建 winit 事件循环。
+///
+/// Windows 上运行器跑在 `main.rs` 自建的 64 MiB 栈线程上（主线程默认 1 MiB 栈会被 wgpu 的
+/// 初始化递归打穿）。winit 0.30 默认拒绝"非主线程创建 EventLoop"，必须显式声明
+/// `with_any_thread(true)`；其它平台保持原路径（macOS/iOS/Android 本来就必须在主线程）。
+fn build_event_loop() -> Result<EventLoop<()>, Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    {
+        use winit::platform::windows::EventLoopBuilderExtWindows;
+        let mut builder = EventLoop::builder();
+        builder.with_any_thread(true);
+        Ok(builder.build()?)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(EventLoop::new()?)
+    }
+}
+
 pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
     let arguments = parse_arguments().map_err(|error| format!("argument error: {error}"))?;
     let project = arguments.project.or_else(find_project_root);
@@ -123,7 +142,7 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
     // GameApp only initializes the runtime after a successful splash present.
     let deferred_verify = project.is_some();
 
-    let event_loop = EventLoop::new()?;
+    let event_loop = build_event_loop()?;
     let window_title = resolve_window_title(project.as_deref(), arguments.title);
     // 项目级渲染质量：`--xxx` 显式项 > `project.toml` 的 `[render]` 段 > 内置默认；
     // `--quality` 预设最后套用（与 R204 起"预设覆盖同名单项"的语义一致）。
