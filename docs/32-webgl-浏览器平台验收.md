@@ -1,7 +1,11 @@
 # WebGL / 浏览器平台验收（M20-04）
 
-本文记录 `game_web`（WASM 入口）与 `game_jhyt` 在浏览器上的构建方式、验收流程、
+本文记录 `game_web`（WASM 入口）与当前唯一示例工程 `examples/game_api` 在浏览器上的构建方式、验收流程、
 已实测证据与已知限制。
+
+> **历史边界**：`examples/game_jhyt` 已迁出。文中的 `game_jhyt`、`-DriveJhyt`、`JHYT_EXITS`
+> 以及 `ClashRoyale` 外部工程读数均为历史证据，**不是当前验收门**；当前命令与默认工程统一使用
+> `examples/game_api`。
 
 ## 1. 组成
 
@@ -13,7 +17,7 @@
 | 浏览器契约检查 | `scripts/verify/webgl-contract/{index.html,web-check.js}` | 在真实浏览器中验证 WebGL 集成依赖的平台契约 |
 | 验收脚本 | `scripts/verify/verify-webgl.ps1` | 组装 web 包 → 本地静态服务器 → 无头浏览器断言 → 记录日志 |
 
-契约检查页是**仓库的测试资产，不是游戏内容**：它原先放在 `examples/game_jhyt/web/`，
+契约检查页是**仓库的测试资产，不是游戏内容**：它原先放在 `examples/game_jhyt/web/`（历史路径，该工程已迁出），
 于是（a）游戏工程目录下多出一个不属于任何游戏子系统的目录，（b）`verify-webgl.ps1`
 换一个 `-ProjectRoot` 就找不到页面（源路径跟着工程走）。现在它与门放在一起
 （`scripts/verify/webgl-contract/`），由 `verify-webgl.ps1` 按 `$PSScriptRoot` 拷进检查包根目录。
@@ -36,7 +40,7 @@ WASM 入口读取的资源路径（契约，改动需同步 `web-check.js`）：
 #   * wasm32 目标 —— 装到真正编 wasm 的那个 toolchain（1.88.0）上，见下方"工具链口径"
 #   * wasm-bindgen CLI —— 版本取自 Cargo.lock 的 wasm-bindgen 条目，不匹配就
 #              cargo install 精确版本到 engine\.tools\wasm-bindgen（scripts/build/wasm-bindgen.ps1）
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build/package.ps1 -ProjectRoot examples/game_jhyt -Platform webgl
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build/package.ps1 -ProjectRoot examples/game_api -Platform webgl
 
 # 浏览器集成回归（日志与 DOM 快照写到 artifacts/logs/webgl/）
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify/verify-webgl.ps1
@@ -47,13 +51,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify/verify-webgl-
 
 # 显式指定产物（本机有多个合格产物，或想验证某个特定包）
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify/verify-webgl-bundle.ps1 `
-    -BundleRoot examples/game_jhyt/builds/webgl
+    -BundleRoot examples/game_api/builds/webgl
 
 # 一条命令试玩：定位产物 → 产物层验收 → 起本地服务（Ctrl-C 退出）
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test/test-bundle.ps1
 
 # 本地静态服务（发布目录必须经 HTTP 提供，不能 file:// 打开：浏览器会拦 WASM/资源请求）
-node scripts/dev/serve-static.js examples/game_jhyt/builds/webgl/<name> 8000
+node scripts/dev/serve-static.js examples/game_api/builds/webgl/<name> 8000
 ```
 
 ## 2.1 工具链口径（三条都踩过坑，写在明面上）
@@ -113,14 +117,16 @@ node scripts/dev/serve-static.js examples/game_jhyt/builds/webgl/<name> 8000
    （`--remote-debugging-port` + `scripts/lib/webgl-cdp-wait.js`）等页面状态落定后再 dump DOM，
    常规模式等 `boot` 落定即 dump——停在启动场景是正常的（玩家要按键才进玩法地图）。
    有牙的那一组断言在 `scripts/verify/wechat-minigame-harness.js --drive-new-game
-   --expect-runtime-spawns --drive-move` 里，以及 `-DriveJhyt` 的**完整玩法剧本门**
-   （§3 证据块：M1 新局 → M2 移动 → M3 背包 → M4 任务 → M5/M6 山庄↔村庄切图，
-   `data-rustlua-drive=done`）——两个 web 平台共用同一份 `web-runtime.js`，
+   --expect-runtime-spawns --drive-move` 里；`-DriveJhyt` 的**完整玩法剧本门**是
+   `game_jhyt` 迁出前的历史门（§3 证据块：M1 新局 → M2 移动 → M3 背包 → M4 任务 → M5/M6 山庄↔村庄切图，
+   `data-rustlua-drive=done`），**不是当前门**。两个 web 平台共用同一份 `web-runtime.js`，
    字段含义一致，可以直接对照。
 
 同一套退出码由 `test-bundle.ps1` 原样透传（它另外用 4 表示默认的 8138…8147 这些端口都不可用）。
 
-## 3. 已实测证据（本机 Edge 153.0.4234.32，无头）
+## 3. 历史实测证据（game_jhyt 已迁出，非当前验收门）
+
+以下读数保留用于追溯 WebGL 平台演进；当前可复跑入口以 §2 的 `examples/game_api` 命令为准。
 
 `powershell -File scripts/verify/verify-webgl.ps1` → `webgl_browser_ok`：
 
@@ -139,7 +145,7 @@ node scripts/dev/serve-static.js examples/game_jhyt/builds/webgl/<name> 8000
 `powershell -File scripts/verify/verify-webgl-bundle.ps1` → **`webgl_bundle_boot_failed`（exit 1）**：
 
 - 好消息：wasm 模块**真实加载**，页面**进入了 Lua 执行**（`scripts/main.lua` 已被加载执行）；
-- 坏消息：`game_jhyt` 的脚本在一个 WebGL 运行时没有实现的宿主 API 上失败——
+- 坏消息（历史）：`game_jhyt` 的脚本在一个 WebGL 运行时没有实现的宿主 API 上失败——
   `[string "scripts/main.lua"]:6545: attempt to index a nil value (global 'item')`，
   失败时页面标记 `data-rustlua-boot="failed"` 并给出缺失清单：
 
@@ -150,9 +156,9 @@ node scripts/dev/serve-static.js examples/game_jhyt/builds/webgl/<name> 8000
 transform3d/tilemap/health/physics/physics3d/animation/animation3d/audio/ui/save/particles/
 camera/mesh`），与桌面引擎注册的 36 个顶层全局并不等价。桌面发行（PC）不受影响。
 
-**完整玩法剧本门（2026-10-02 新增）**：`verify-webgl-bundle.ps1 -DriveJhyt`（URL
-`?rustlua-drive=jhyt`）在真实浏览器里驱动 `game_jhyt` 跑完整玩法链路，里程碑逐段落定，
-写 `data-rustlua-drive=done`（失败写 `failed` + 卡点 detail）。实测 3.6 秒跑完：
+**历史完整玩法剧本门（2026-10-02 新增，game_jhyt 迁出后停用）**：`verify-webgl-bundle.ps1 -DriveJhyt`（URL
+`?rustlua-drive=jhyt`）曾在真实浏览器里驱动 `game_jhyt` 跑完整玩法链路，里程碑逐段落定，
+写 `data-rustlua-drive=done`（失败写 `failed` + 卡点 detail）。该门**不是当前验收门**。历史实测 3.6 秒跑完：
 
 - M1 新游戏：标题确认 → 进入 `manor`（33 实体，玩法 HUD 54 UI 元素）
 - M2 移动：按 w 位移非零（528,112 → 528,138）
@@ -163,7 +169,8 @@ camera/mesh`），与桌面引擎注册的 36 个顶层全局并不等价。桌�
 
 动线依赖 `data/maps.lua` 的出口表（山庄出口 cell(16,1)→world(528,48)，村庄出口
 cell(19,1)→world(624,48)，world=(cell+0.5)×32），改动线必须与 `web-runtime.js` 的
-`JHYT_EXITS` 两边同步。剧本门已挂进 `verify.ps1` 总门（`webgl_playthrough_ok`）。
+`JHYT_EXITS` 两边同步。该剧本门当时曾挂进 `verify.ps1` 总门（`webgl_playthrough_ok`）；
+随 `game_jhyt` 迁出，它只保留为历史证据，不再是当前门。
 
 **音频后端读数（2026-10-03 新增，只记录不断言）**：`verify-webgl-bundle.ps1` 的常规那一轮
 现在多输出一行 `audio:`，来自运行时写进 DOM 的 `data-rustlua-audio`：
@@ -183,7 +190,7 @@ audio: kind=browser created=1 played=1 gated=0 music_played=1 music=pack/assets/
   报成产品问题。要断言得先解决这条，与 docs/51 的"web 时间基缺口"同段。
 * 浏览器侧还多一个 `window.__RUSTLUA_AUDIO.musicProbe()`，返回 `currentTime/paused/volume/
   readyState/src`：`currentTime` 随墙钟前进才等于"真的在放"（人工实测 1.5 s 前进 1.53 s），
-  `play()` resolve 只等于"开始了"。手工复现：`node scripts/dev/serve-static.js examples/game_jhyt/builds/webgl 8765`
+  `play()` resolve 只等于"开始了"。手工复现：`node scripts/dev/serve-static.js examples/game_api/builds/webgl 8765`
   → 浏览器开 `http://127.0.0.1:8765/index.html` → 控制台读这两个接缝。
 * 完整剧本那一轮（`-DriveJhyt`，同一份运行时）的音频读数：
   `audio: kind=browser created=9 played=9 gated=0 music_played=4 music=pack/assets/audio/bgm_manor.mp3`
@@ -268,8 +275,8 @@ CDP 轮询真实时钟等状态落定再 dump（常规 bundle 等 `boot`、scene
 - **宿主 API 子集**（原"M31/P3 实测未解决"一条已推进，2026-09-19 复测）：真发布包在无头 Edge 里
   `missing_host_api=0`、`boot=running`、canvas 有 15,987 个非背景采样点、世界自报
   `scene=17 map=main alive=17`，即**启动路径不再因缺失全局停下**。这只证明"启动 + 进入 Lua +
-  画出画面"，**不等于**"WASM 跑通完整剧本"——后者 2026-10-02 起由**完整玩法剧本门**覆盖
-  （见 §3 的"完整玩法剧本门"证据块），不再是开放项。
+  画出画面"，**不等于**"WASM 跑通完整剧本"。`game_jhyt` 迁出前曾由完整玩法剧本门覆盖后者
+  （见 §3 历史证据块）；该门已停用，当前浏览器回归只承诺平台契约、产物启动与场景切换机制。
   真正"浏览器内可玩"的两条路仍是：
   1. 把宿主 API 编译进 wasm（引擎侧 `core/script.rs` 的 Lua 桥 + `user_dir`/`save`/`input` 的
      wasm 实现，渲染走 wgpu 的 WebGL2 后端）——工作量最大，但能力与桌面一致；
@@ -285,9 +292,9 @@ CDP 轮询真实时钟等状态落定再 dump（常规 bundle 等 `boot`、scene
   Phase 1（批次 A：`app/clock/calendar/day`）已实现：`engine/crates/game_web/src/host_api.rs` +
   桥 + index.html 接线；缺失清单 17 → 13（eager `missingHostGlobals()`，运行门禁 boot 正常）。
   批次 B/C 见工作包文档。
-- **浏览器回归验证的是平台契约 + 产物启动 + 完整玩法剧本**：常规 `verify-webgl-bundle.ps1`
-  断言启动与场景切换机制（scene-verify）；`-DriveJhyt` 把真实玩法内容（移动/背包/任务/切图）
-  跑成机器门（2026-10-02 起挂总门，见 §3）；微信真机 harness 覆盖摇杆链路。
+- **浏览器回归验证的是平台契约 + 产物启动 + 场景切换机制**：常规 `verify-webgl-bundle.ps1`
+  断言启动与场景切换机制（scene-verify）；`game_jhyt` 迁出前的 `-DriveJhyt` 完整玩法门只保留为历史证据，
+  不是当前门；微信真机 harness 覆盖摇杆链路。
 - **Lua VM 随包分发、不依赖 CDN**：`index.html` 引 `./pkg/game_web.js`（wasm-bindgen 胶水）并实例化
   `./pkg/game_web_bg.wasm`——**Lua 就在那份 wasm 里**（mlua + vendored Lua 5.4），离线/纯内网可运行。
   fengari 回退已随 WP10 移除：低于新 EH 门槛的引擎现在连模块都编译不过，页面在下载 wasm 前
