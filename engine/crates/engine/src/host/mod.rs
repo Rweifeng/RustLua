@@ -10,6 +10,9 @@
 pub mod frame_profile;
 /// 手柄设备轮询适配层（M20-06）。
 pub mod gamepad;
+/// Helios-9 外部工程 12 章主线冒烟测试（仅在 `RUSTLUA_HELIOS_PROJECT` 指向工程根时运行）。
+#[cfg(test)]
+mod helios_smoke;
 /// 平台事件 → 引擎物理键身份的唯一转换层（M22/W1）。
 pub mod keymap;
 /// P3-E06-4：可复现的性能采集包、重放对比与差分（场景/输入/读数/状态指纹）。
