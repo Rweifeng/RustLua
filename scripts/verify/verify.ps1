@@ -160,6 +160,7 @@ $env:RAYON_NUM_THREADS = "$MaxJobs"
 $env:RUST_TEST_THREADS = "2"
 
 New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
+. (Join-Path $PSScriptRoot "write-verify-log.ps1")
 
 function Write-Step([string]$Message) {
     Write-Host "`n==> $Message" -ForegroundColor Cyan
@@ -179,15 +180,17 @@ function Invoke-Checked([string]$File, [string[]]$Arguments, [switch]$QuietOutpu
     # 倒的是整份 workspace JSON，几十 KB 机器可读噪音，人读质量日志时只会把真正的红淹掉）。
     # 判红时照样把捕获到的输出原样打出来：不能出现"失败了却看不到原因"。
     if ($QuietOutput -and $exitCode -eq 0) {
-        Add-Content -Path $logPath -Value "> $command (ok; $($output.Count) 行输出按 -QuietOutput 抑制)" -Encoding UTF8
+        Write-VerifyLog -Path $logPath -Lines @("> $command (ok; $($output.Count) 行输出按 -QuietOutput 抑制)")
         return
     }
 
+    $logLines = @()
     $output | ForEach-Object {
         $line = $_.ToString()
         Write-Host $line
-        Add-Content -Path $logPath -Value $line -Encoding UTF8
+        $logLines += $line
     }
+    Write-VerifyLog -Path $logPath -Lines $logLines
 
     if ($exitCode -ne 0) {
         throw "Command failed (exit code $exitCode): $command"
@@ -231,11 +234,13 @@ function Invoke-PackageSelfTest([string]$ProjectRootPath) {
     $exitCode = $LASTEXITCODE
     $ErrorActionPreference = $previousPreference
 
+    $logLines = @()
     $output | ForEach-Object {
         $line = $_.ToString()
         Write-Host $line
-        Add-Content -Path $logPath -Value $line -Encoding UTF8
+        $logLines += $line
     }
+    Write-VerifyLog -Path $logPath -Lines $logLines
 
     if ($exitCode -ne 0) {
         throw "Package self test failed (exit code $exitCode): $packageScript -ProjectRoot $ProjectRootPath -SelfTest"
@@ -569,6 +574,9 @@ try {
     Write-Step "Rust formatting"
     Invoke-Checked cargo @("fmt", "--all", "--", "--check")
 
+    Write-Step "Verify log writer self-test"
+    Invoke-Checked powershell @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $projectRoot "scripts/test/test-verify-log-writer.ps1"))
+
     # 优化项 10：Lua API 文档桩的再生成一致性。事实源是**运行期 API 面基线**
     # （`engine/crates/rustlua-scripting/src/api_surface_snapshot/lua_api_surface.json`），所以这一步查的是
     # 「文档桩与真正暴露给脚本的那 275 个函数是否还是同一份清单」，外加「待补桩数没有变多」。
@@ -631,8 +639,14 @@ try {
         #      永远绿下去。登记文件 `metrics/web-evidence.json` 给它到期日：过期仍 blocked ⇒ 判 2。
         Write-Step "Web evidence blocked-policy (expiry)"
         Invoke-Checked node @((Join-Path $projectRoot "scripts/verify/check-web-evidence-policy.mjs"), "--check")
+        #   ⑧ 硬件运行时证据链（M90-02）：WebGL2 沿用上面的登记，微信/Android 真机证据
+        #      登记在 metrics/mobile-evidence.json。status=ok 必须给齐 required_evidence；
+        #      blocked 必须带到日期，过期仍 blocked 判红。
+        Write-Step "Hardware evidence policy (WebGL2 / WeChat / Android)"
+        Invoke-Checked node @((Join-Path $projectRoot "scripts/verify/check-hardware-evidence-policy.mjs"), "--check")
+        Invoke-Checked node @((Join-Path $projectRoot "scripts/verify/check-hardware-evidence-policy.mjs"), "--self-test")
     } else {
-        Write-Host "  [SKIP] 未找到 node：Lua API 文档桩门、微信资源路由门、wasm 兜底通道门、固定时间步门、输入键表门、flaky skip 账本门与 Web 证据受限登记门未运行（不是通过）" -ForegroundColor Yellow
+        Write-Host "  [SKIP] 未找到 node：Lua API 文档桩门、微信资源路由门、wasm 兜底通道门、固定时间步门、输入键表门、flaky skip 账本门、Web 证据受限登记门与硬件证据链门未运行（不是通过）" -ForegroundColor Yellow
     }
 
     # ---------- 发布闭包（容器内容）：此前没有任何自动化入口 ----------
@@ -831,11 +845,13 @@ try {
         $hookGateOutput = & powershell -NoProfile -ExecutionPolicy Bypass -File $hookGateScript 2>&1
         $hookGateCode = $LASTEXITCODE
         $ErrorActionPreference = $previousPreference
+        $hookLogLines = @()
         $hookGateOutput | ForEach-Object {
             $line = $_.ToString()
             Write-Host $line
-            Add-Content -Path $logPath -Value $line -Encoding UTF8
+            $hookLogLines += $line
         }
+        Write-VerifyLog -Path $logPath -Lines $hookLogLines
         if ($hookGateCode -eq 3) {
             Write-Host "git_hooks_skipped reason=environment_limited exit=3（缺 git/cargo/sh；见上面一行原因）" -ForegroundColor Yellow
         }
@@ -1076,7 +1092,7 @@ try {
             param([string]$Message)
             $line = "web evidence: $Message"
             Write-Host $line
-            try { Add-Content -LiteralPath $webPhaseLog -Value ("{0} {1}" -f (Get-Date -Format "HH:mm:ss"), $Message) -Encoding UTF8 } catch { }
+            try { Write-VerifyLog -Path $webPhaseLog -Lines @("{0} web evidence: {1}" -f (Get-Date -Format "HH:mm:ss"), $Message) } catch { }
             if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::warning::$line" }
         }
         $publishLimitMin = 75
@@ -1166,7 +1182,7 @@ try {
                     }
                 }
             }
-            $lines | ForEach-Object { Add-Content -Path $logPath -Value $_ -Encoding UTF8 }
+            Write-VerifyLog -Path $logPath -Lines @($lines | ForEach-Object { $_.ToString() })
             if (Test-Path -LiteralPath "$logFile.err") {
                 $errLines = Get-Content -LiteralPath "$logFile.err" -ErrorAction SilentlyContinue
                 if ($errLines) {
@@ -1174,10 +1190,8 @@ try {
                     # WinPS 按 GBK 解码后把字符串终止符吃掉"→ 解析失败、stdout 空、若只看退出码与
                     # 目录里最新摘要，就会读到上一轮的陈旧证据。
                     Write-Host "web evidence '$Label' stderr:" -ForegroundColor Yellow
-                    $errLines | Select-Object -First 8 | ForEach-Object {
-                        Write-Host "  $_"
-                        Add-Content -Path $logPath -Value "  $_" -Encoding UTF8
-                    }
+                    $errLines | Select-Object -First 8 | ForEach-Object { Write-Host "  $_" }
+                    Write-VerifyLog -Path $logPath -Lines @($errLines | Select-Object -First 8 | ForEach-Object { "  $_" })
                 }
             }
             # 退出码**只**认子进程自己写的状态文件：`Start-Process -PassThru -RedirectStandardOutput`
@@ -2733,15 +2747,13 @@ if ($WasmLua) {
     }
     $lines = if (Test-Path -LiteralPath $logFile) { Get-Content -LiteralPath $logFile } else { @() }
     $lines | Select-Object -Last 20 | ForEach-Object { Write-Host $_ }
-    $lines | ForEach-Object { Add-Content -Path $logPath -Value $_ -Encoding UTF8 }
+    Write-VerifyLog -Path $logPath -Lines @($lines | ForEach-Object { $_.ToString() })
     if (Test-Path -LiteralPath "$logFile.err") {
         $errLines = Get-Content -LiteralPath "$logFile.err" -ErrorAction SilentlyContinue
         if ($errLines) {
             Write-Host "wasm-lua evidence stderr:" -ForegroundColor Yellow
-            $errLines | Select-Object -First 12 | ForEach-Object {
-                Write-Host "  $_"
-                Add-Content -Path $logPath -Value "  $_" -Encoding UTF8
-            }
+            $errLines | Select-Object -First 12 | ForEach-Object { Write-Host "  $_" }
+            Write-VerifyLog -Path $logPath -Lines @($errLines | Select-Object -First 12 | ForEach-Object { "  $_" })
         }
     }
     $exitCode = 1
