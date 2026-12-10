@@ -340,14 +340,14 @@ enabled=true;sorting_layer=default;order=0`。`.spine` 清单引用 `.skel` 骨�
 （原计划排在 P2，P2 实际只做了渲染完整性；见下方支持范围表）。
 切场景时未取走的事件随旧世界一起作废，与 `animation.events()` 同语义。
 
-**支持范围（2026-11-26 核对；导入期与运行时各管一段）**：
+**支持范围（2026-12-10 核对；导入期与运行时各管一段）**：
 
 | 能力 | 状态 |
 | --- | --- |
 | Spine 4.3.x JSON / `.skel` 解析、slot draw order、多页图集、动画/皮肤/倍率/循环 | **支持**；版本冻结 4.3.x，不承诺 4.4/5.x |
 | 姿态烘焙 `spine.snapshot` / `snapshot_frames` | **支持**（CPU 软栅格化 → RGBA PNG；PMA 图集采样后反预乘；不支持 clipping；图集页需可读盘） |
 | clipping 附件（stencil 裁剪） | **导入期硬拒绝**（`rustlua_spine::validate::reject_unsupported_features`），错误带 skin/slot/attachment 定位——静默放行会变成"该裁没裁"的画面错误 |
-| 混合模式 | 仅 **Normal / Additive**；PMA 预乘、Multiply、Screen 在绘制时跳过并计入 `dropped_draws`（性能面板标红）。不会静默按 Normal 画错色 |
+| 混合模式 | **Normal / Additive（直通 alpha）与 Normal（PMA 预乘）支持**；PMA + Additive、Multiply、Screen 在绘制时跳过并计入 `dropped_draws`。不会静默按错误混合方程画色 |
 | tint black 的 dark 通道 | **未支持**：`SpineVertex` 只有 light color，双色 tint 的 dark 部分被忽略（画面偏亮） |
 | 骨骼 Physics（Spine 内的 physics constraint） | **未接入**（采样时 `Physics::None`），靠它摆动的头发/挂饰不会动 |
 | timeline 自定义事件、`complete` 事件 | **未接入**；目前只有 `start`（原计划排在 P2，P2 未包含） |

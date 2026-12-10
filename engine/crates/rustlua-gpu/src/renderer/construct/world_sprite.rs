@@ -31,6 +31,7 @@ use crate::shader::WORLD_SPRITE_SHADER;
 
 use super::{
     additive_blend_state, build_world_sprite_pipeline, build_world_sprite_pipeline_with_blend,
+    premultiplied_alpha_blend_state,
 };
 
 /// 世界 Sprite 通道的一整套资源。
@@ -51,6 +52,8 @@ pub(crate) struct WorldSpriteResources {
     /// blend 字段再查表"便宜得多。
     pub additive_pipeline: RenderPipeline,
     pub hdr_additive_pipeline: Option<RenderPipeline>,
+    pub pma_pipeline: RenderPipeline,
+    pub hdr_pma_pipeline: Option<RenderPipeline>,
     pub vertex_buffer: Buffer,
 }
 
@@ -137,27 +140,49 @@ pub(crate) fn world_sprite_resources(
     };
     let world_sprite_additive_pipeline =
         create_world_sprite_additive_pipeline("rustlua-world-sprite-additive-pipeline", format);
-    let (hdr_world_sprite_pipeline, hdr_world_sprite_opaque_pipeline, hdr_additive_pipeline) =
-        if capabilities.hdr_usable() {
-            (
-                Some(create_world_sprite_pipeline(
-                    "rustlua-world-sprite-hdr-pipeline",
-                    DepthPass::WorldSprite,
-                    wgpu::TextureFormat::Rgba16Float,
-                )),
-                Some(create_world_sprite_pipeline(
-                    "rustlua-world-sprite-opaque-hdr-pipeline",
-                    DepthPass::WorldSpriteOpaque,
-                    wgpu::TextureFormat::Rgba16Float,
-                )),
-                Some(create_world_sprite_additive_pipeline(
-                    "rustlua-world-sprite-additive-hdr-pipeline",
-                    wgpu::TextureFormat::Rgba16Float,
-                )),
-            )
-        } else {
-            (None, None, None)
-        };
+    let world_sprite_pma_pipeline = build_world_sprite_pipeline_with_blend(
+        device,
+        &world_sprite_pipeline_layout,
+        &world_sprite_shader,
+        DepthPass::WorldSprite,
+        format,
+        premultiplied_alpha_blend_state(),
+        "rustlua-world-sprite-pma-pipeline",
+    );
+    let (
+        hdr_world_sprite_pipeline,
+        hdr_world_sprite_opaque_pipeline,
+        hdr_additive_pipeline,
+        hdr_pma_pipeline,
+    ) = if capabilities.hdr_usable() {
+        (
+            Some(create_world_sprite_pipeline(
+                "rustlua-world-sprite-hdr-pipeline",
+                DepthPass::WorldSprite,
+                wgpu::TextureFormat::Rgba16Float,
+            )),
+            Some(create_world_sprite_pipeline(
+                "rustlua-world-sprite-opaque-hdr-pipeline",
+                DepthPass::WorldSpriteOpaque,
+                wgpu::TextureFormat::Rgba16Float,
+            )),
+            Some(create_world_sprite_additive_pipeline(
+                "rustlua-world-sprite-additive-hdr-pipeline",
+                wgpu::TextureFormat::Rgba16Float,
+            )),
+            Some(build_world_sprite_pipeline_with_blend(
+                device,
+                &world_sprite_pipeline_layout,
+                &world_sprite_shader,
+                DepthPass::WorldSprite,
+                wgpu::TextureFormat::Rgba16Float,
+                premultiplied_alpha_blend_state(),
+                "rustlua-world-sprite-pma-hdr-pipeline",
+            )),
+        )
+    } else {
+        (None, None, None, None)
+    };
     let world_sprite_buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("rustlua-world-sprite-buffer"),
         size: WORLD_SPRITE_BUFFER_BYTES,
@@ -175,6 +200,8 @@ pub(crate) fn world_sprite_resources(
         hdr_opaque_pipeline: hdr_world_sprite_opaque_pipeline,
         additive_pipeline: world_sprite_additive_pipeline,
         hdr_additive_pipeline,
+        pma_pipeline: world_sprite_pma_pipeline,
+        hdr_pma_pipeline,
         vertex_buffer: world_sprite_buffer,
     }
 }

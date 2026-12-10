@@ -32,7 +32,7 @@ use wgpu::Device;
 pub(crate) fn camera_bind_group_layout(device: &Device) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("rustlua-camera3d-bind-group-layout"),
-        entries: &[
+        entries: &super::trim_platform_layout_entries(vec![
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 // P3-R02：PBR 片元要读相机世界位置算视线；旧网格着色器只声明 64 字节
@@ -128,6 +128,6 @@ pub(crate) fn camera_bind_group_layout(device: &Device) -> wgpu::BindGroupLayout
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             },
-        ],
+        ]),
     })
 }

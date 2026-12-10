@@ -5,13 +5,13 @@ struct PointShadow {
     params: array<vec4<f32>, 8>,
 };
 struct PointLight { position_range: vec4<f32>, color_intensity: vec4<f32> };
-// 方向 48B + 8 盏点光（CPU  `light_uniform_bytes` 同布局）
+// 方向 48B + 16 盏点光（CPU  `light_uniform_bytes` 同布局；上限单一是 MAX_POINT_LIGHTS）
 struct Light {
     direction: vec4<f32>,
     color_intensity: vec4<f32>,
-    // x = 点光数量 ..=8），y = 3×3 PCF 软阴影开关，其余保留
+    // x = 点光数量 ..=16），y = 3×3 PCF 软阴影开关，其余保留
     params: vec4<f32>,
-    points: array<PointLight, 8>,
+    points: array<PointLight, 16>,
 };
 struct Material { base_color: vec4<f32>, surface: vec4<f32> };
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -20,10 +20,14 @@ struct Material { base_color: vec4<f32>, surface: vec4<f32> };
 @group(0) @binding(3) var shadow_map: texture_depth_2d_array;
 @group(0) @binding(4) var shadow_sampler: sampler_comparison;
 @group(0) @binding(5) var<uniform> point_shadow: PointShadow;
+//#if CUBE_ARRAY_SHADOWS
 @group(0) @binding(6) var point_shadow_cube: texture_depth_cube_array;
 @group(0) @binding(7) var point_shadow_sampler: sampler_comparison;
+//#endif
 @group(0) @binding(8) var esm_map: texture_2d_array<f32>;
+//#if CUBE_ARRAY_SHADOWS
 @group(0) @binding(11) var point_shadow_plain_sampler: sampler;
+//#endif
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var<uniform> joint_palette: array<mat4x4<f32>, 128>;
 //#if STORAGE_INSTANCES
@@ -99,6 +103,7 @@ fn sample_shadow(shadow_uv: vec2<f32>, shadow_depth: f32, layer: i32) -> f32 {
     if (light.params.y < 0.5) {
         return textureSampleCompare(shadow_map, shadow_sampler, shadow_uv, layer, shadow_depth);
     }
+//#if DEPTH_TEXTURE_LOAD
     let dimensions = vec2<i32>(textureDimensions(shadow_map));
     let last = max(dimensions - vec2<i32>(1, 1), vec2<i32>(0, 0));
     let base = vec2<i32>(clamp(
@@ -135,6 +140,20 @@ fn sample_shadow(shadow_uv: vec2<f32>, shadow_depth: f32, layer: i32) -> f32 {
         }
     }
     return sum / 25.0;
+//#else
+    // GL/WebGL2：GLSL 降级不支持对深度纹理做 textureLoad（PCSS 的遮挡体搜索读不了 stored
+    // depth）→ 退回 5×5 硬件比较 PCF：软边略弱，但建立管线/着色器能通过校验。
+    let dimensions = vec2<f32>(textureDimensions(shadow_map));
+    let texel = 1.0 / dimensions;
+    var sum = 0.0;
+    for (var y: i32 = -2; y <= 2; y = y + 1) {
+        for (var x: i32 = -2; x <= 2; x = x + 1) {
+            let offset = vec2<f32>(f32(x), f32(y)) * texel;
+            sum = sum + textureSampleCompare(shadow_map, shadow_sampler, shadow_uv + offset, layer, shadow_depth);
+        }
+    }
+    return sum / 25.0;
+//#endif
 }
 
 fn cascade_coords(clip: vec4<f32>) -> vec4<f32> {
@@ -211,6 +230,7 @@ fn shadow_visibility_four_cascades(
     return 1.0;
 }
 
+//#if CUBE_ARRAY_SHADOWS
 fn sample_point_shadow(direction: vec3<f32>, slot: i32, shadow_depth: f32) -> f32 {
     let dir = normalize(direction);
     if (light.params.y < 0.5) {
@@ -262,6 +282,7 @@ fn sample_point_shadow(direction: vec3<f32>, slot: i32, shadow_depth: f32) -> f3
     }
     return sum / 25.0;
 }
+//#endif
 
 fn point_shadow_slot(light_position: vec3<f32>) -> i32 {
     for (var slot = 0u; slot < 8u; slot = slot + 1u) {
@@ -273,6 +294,7 @@ fn point_shadow_slot(light_position: vec3<f32>) -> i32 {
     return -1;
 }
 
+//#if CUBE_ARRAY_SHADOWS
 fn point_shadow_visibility(world_position: vec3<f32>, slot: u32) -> f32 {
     let params = point_shadow.params[slot];
     let light_position = params.xyz;
@@ -294,6 +316,12 @@ fn point_shadow_visibility(world_position: vec3<f32>, slot: u32) -> f32 {
     let depth_ref = clamp(clip.z / clip.w - 0.004, 0.0, 1.0);
     return sample_point_shadow(delta, i32(slot), depth_ref);
 }
+//#else
+// WebGL2 没有 cube map array ⇒ 点光不投影（方向光 CSM 不受影响）。
+fn point_shadow_visibility(world_position: vec3<f32>, slot: u32) -> f32 {
+    return 1.0;
+}
+//#endif
 
 @fragment fn fs_main(@location(0) normal: vec3<f32>, @location(1) shadow_position: vec4<f32>, @location(2) uv: vec2<f32>, @location(3) world_position: vec3<f32>, @location(4) shadow_position_mid: vec4<f32>, @location(5) shadow_position_far: vec4<f32>, @location(6) shadow_position_ultra: vec4<f32>) -> @location(0) vec4<f32> {
     let albedo_color = textureSample(albedo, albedo_sampler, uv);
@@ -315,7 +343,7 @@ fn point_shadow_visibility(world_position: vec3<f32>, slot: u32) -> f32 {
     // 点光源：同一 Lambert/近似镜面，衰减用"range 内平方反 × 平滑截断"
     // 第一盏在点光阴影启用时按六面深度图可见性压暗
     var point_lit = vec3<f32>(0.0);
-    let point_count = min(u32(light.params.x), 8u);
+    let point_count = min(u32(light.params.x), 16u);
     for (var i = 0u; i < point_count; i = i + 1u) {
         let point = light.points[i];
         let to_light = point.position_range.xyz - world_position;

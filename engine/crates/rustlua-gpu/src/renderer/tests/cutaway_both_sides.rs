@@ -251,7 +251,7 @@ fn mesh_rows(base: &[u8], frame: &[u8]) -> usize {
 /// 选键不同式（运行期直接 panic）和守卫缺失（第三条红），这条只盯「别把背面塞进阴影图」。
 #[test]
 fn the_dial_forces_the_color_pass_and_leaves_shadows_alone() {
-    let color = include_str!("../passes.rs");
+    let color = include_str!("../passes/depth_opaque.rs");
     assert!(
         color.contains("draw.material.double_sided || cutaway_both_sides"),
         "主网格通道的双面轴必须或上本帧的裁剪面守卫，否则这条档换了管线也没人画背面"

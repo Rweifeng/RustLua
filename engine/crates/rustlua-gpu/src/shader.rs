@@ -130,7 +130,8 @@ pub const TONEMAP: ShaderSource = ShaderSource::new(
     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/shaders/tonemap.wgsl")),
 );
 
-/// 方向光 ESM 的生成 pass：把 4 级 2048² 深度图降成 1024² 的 `exp(depth*8)`。
+/// 方向光 ESM 的生成 pass：把 4 级 2048² 深度图写成 `exp(depth*10)`（与主着色器
+/// `exp(-10*receiver)` 同一常数）。
 pub const ESM: ShaderSource = ShaderSource::new(
     "esm_shadow",
     "engine/crates/rustlua-gpu/shaders/esm_shadow.wgsl",
@@ -246,6 +247,27 @@ mod tests {
         }
     }
 
+    /// CPU 点光上限与两份网格 WGSL 的数组/循环必须同源；PBR 已改而 legacy 漏改时，
+    /// 像素门只能在特定场景发现，文本门让漂移当场报出。
+    #[test]
+    fn both_mesh_shaders_declare_the_cpu_point_light_limit() {
+        let limit = rustlua_render::light::MAX_POINT_LIGHTS;
+        let array = format!("array<PointLight, {limit}>");
+        let loop_limit = format!("min(u32(light.params.x), {limit}u)");
+        for shader in [&MESH3D, &MESH3D_PBR] {
+            assert!(
+                shader.source.contains(&array),
+                "{} 的点光数组不是 CPU 上限 {limit}",
+                shader.path
+            );
+            assert!(
+                shader.source.contains(&loop_limit),
+                "{} 的点光循环不是 CPU 上限 {limit}",
+                shader.path
+            );
+        }
+    }
+
     /// 旧常量必须与注册表里的源逐字节相同（调用点继续用别名）。
     #[test]
     fn legacy_constants_match_the_registry() {
@@ -298,15 +320,42 @@ mod tests {
 
     /// 内嵌 PBR WGSL 至少要在 naga 里解析通过：着色器语法错误不该等到
     /// 打开 PBR 那一帧才在 `create_shader_module` 里崩。四个 feature 组合都覆盖。
+    ///
+    /// `known` 必须覆盖源码里出现的**每一个** `//#if <FEATURE>`：预处理器对未知
+    /// feature 是报错而不是走 `#else`，所以漏登记会让本测试红（而不是静默少跑分支）。
+    /// 2026-12 工作树给 PBR 加了 `CUBE_ARRAY_SHADOWS`/`VERTEX_TANGENT`/`DEPTH_TEXTURE_LOAD`
+    /// 三条平台分支，而这里的清单没跟着涨——本测试因此曾经恒红。
     #[test]
     fn mesh3d_pbr_parses_with_every_feature_combination() {
         use crate::shader_preprocess::{PreprocessOptions, preprocess};
-        let known = ["STORAGE_INSTANCES", "SKIN", "IBL_DIFFUSE", "IBL_SPECULAR"];
+        let known = [
+            "STORAGE_INSTANCES",
+            "SKIN",
+            "IBL_DIFFUSE",
+            "IBL_SPECULAR",
+            "CUBE_ARRAY_SHADOWS",
+            "VERTEX_TANGENT",
+            "DEPTH_TEXTURE_LOAD",
+        ];
+        for feature in declared_features(MESH3D_PBR.source) {
+            assert!(
+                known.contains(&feature.as_str()),
+                "{} 里的 `{feature}` 没进 known 清单：预处理会直接报错",
+                MESH3D_PBR.path
+            );
+        }
         for features in [
             &[][..],
             &["SKIN"][..],
             &["STORAGE_INSTANCES"][..],
             &["SKIN", "IBL_DIFFUSE", "IBL_SPECULAR"][..],
+            &["STORAGE_INSTANCES", "CUBE_ARRAY_SHADOWS", "VERTEX_TANGENT"][..],
+            &[
+                "SKIN",
+                "DEPTH_TEXTURE_LOAD",
+                "CUBE_ARRAY_SHADOWS",
+                "VERTEX_TANGENT",
+            ][..],
         ] {
             let processed = preprocess(
                 MESH3D_PBR.path,
@@ -321,6 +370,29 @@ mod tests {
             naga::front::wgsl::parse_str(processed.source())
                 .unwrap_or_else(|error| panic!("{features:?} WGSL 解析失败：{error}"));
         }
+    }
+
+    /// 从 WGSL 源里抽出 `//#if <FEATURE>` / `//#elif <FEATURE>` 的 feature 名。
+    fn declared_features(source: &str) -> Vec<String> {
+        let mut features = Vec::new();
+        for line in source.lines() {
+            let line = line.trim();
+            let Some(rest) = line
+                .strip_prefix("//#if ")
+                .or_else(|| line.strip_prefix("//#elif "))
+            else {
+                continue;
+            };
+            let feature = rest
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            if !feature.is_empty() && !features.contains(&feature) {
+                features.push(feature);
+            }
+        }
+        features
     }
 
     /// P3-R166：Tonemap 的剖面封口分支（裁剪平面求交 + 高度图解码）也必须先在

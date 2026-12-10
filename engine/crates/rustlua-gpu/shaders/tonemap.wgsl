@@ -158,11 +158,16 @@ fn god_rays_at(uv: vec2<f32>) -> vec3<f32> {
     let delta = (sun_uv - uv) / 12.0;
     var sample_uv = uv;
     var accumulation = 0.0;
+    // P3-R312：只让**天空背景**参与光柱累积。前景地形/建筑/粒子被太阳照亮后
+    // 也是高亮像素，旧实现把它们沿太阳方向拉成大白斑/重影，旋转视角对着光时尤其明显。
     for (var i: i32 = 0; i < 12; i = i + 1) {
         sample_uv = sample_uv + delta;
         let clamped = clamp(sample_uv, vec2<f32>(0.0), vec2<f32>(1.0));
+        if depth_at(clamped) < 0.9999 {
+            continue;
+        }
         let sampled = textureSampleLevel(source, source_sampler, clamped, 0.0).rgb;
-        accumulation = accumulation + max(luma(sampled) - 0.02, 0.0);
+        accumulation = accumulation + min(max(luma(sampled) - 0.02, 0.0), 1.0);
     }
     // 太阳盘/光晕：只在太阳真的落在屏幕内时叠；天空像素画实心盘，前景只留柔光。
     let aspect = vec2<f32>(
@@ -170,15 +175,16 @@ fn god_rays_at(uv: vec2<f32>) -> vec3<f32> {
         1.0,
     );
     let sun_distance = length((uv - sun_uv) * aspect);
-    let glow = exp(-sun_distance * 16.0) * 0.35;
+    let glow = exp(-sun_distance * 18.0) * 0.16;
     var sun = vec3<f32>(1.0, 0.90, 0.72) * glow;
     if (depth_at(uv) >= 0.9999) {
         sun = sun + vec3<f32>(1.0, 0.86, 0.58) * smoothstep(0.045, 0.012, sun_distance) * 1.6;
     }
-    return vec3<f32>(1.0, 0.90, 0.72) * (accumulation / 12.0) * 0.5 + sun;
+    return vec3<f32>(1.0, 0.90, 0.72) * (accumulation / 12.0) * 0.22 + sun;
 }
 
 fn depth_at(uv: vec2<f32>) -> f32 {
+//#if DEPTH_TEXTURE_LOAD
     let dimensions = vec2<i32>(textureDimensions(depth_texture));
     let last = max(dimensions - vec2<i32>(1, 1), vec2<i32>(0, 0));
     let coord = clamp(
@@ -187,6 +193,13 @@ fn depth_at(uv: vec2<f32>) -> f32 {
         last,
     );
     return textureLoad(depth_texture, coord, 0);
+//#else
+    // GL/WebGL2：GLSL 降级不支持深度纹理 textureLoad。**不能**返回 1.0：tonemap 用
+    // `depth >= 0.9999` 判定"背景像素"，返回远平面会把整帧都当成天空，程序化天空
+    // 直接盖掉 3D 场景（实测 WebGL 全屏只剩天空色）。返回 0.0 让深度派生效果
+    // （天空/水下/接触阴影/剖切）整体降级关闭，画面保留几何本体。
+    return 0.0;
+//#endif
 }
 
 fn world_from_depth(uv: vec2<f32>, depth: f32) -> vec3<f32> {

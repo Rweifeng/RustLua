@@ -8,6 +8,8 @@ struct Params {
     sky: vec4<f32>,
     // P3-R178：x = 云量（0..1）、y = 云速、z = 时间、w = 云底高度（世界 y）
     clouds: vec4<f32>,
+    // P3-R310：x = 场景里有地形时为 1（启用「朝天面不进 SSR」的拒绝），yzw 预留。
+    flags: vec4<f32>,
 };
 
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -16,6 +18,7 @@ struct Params {
 @group(0) @binding(3) var<uniform> params: Params;
 
 fn depth_at(uv: vec2<f32>) -> f32 {
+//#if DEPTH_TEXTURE_LOAD
     let dimensions = vec2<i32>(textureDimensions(depth_texture));
     let last = max(dimensions - vec2<i32>(1, 1), vec2<i32>(0, 0));
     let coord = clamp(
@@ -24,6 +27,10 @@ fn depth_at(uv: vec2<f32>) -> f32 {
         last,
     );
     return textureLoad(depth_texture, coord, 0);
+//#else
+    // GL/WebGL2：深度纹理不能 textureLoad ⇒ SSR 读不到场景深度，整段反射失效（默认也关闭）。
+    return 1.0;
+//#endif
 }
 
 fn world_from_depth(uv: vec2<f32>, depth: f32) -> vec3<f32> {
@@ -42,9 +49,36 @@ fn world_normal(uv: vec2<f32>, world: vec3<f32>) -> vec3<f32> {
 }
 
 // 命中与天空回退共用的反射权重：掠射角菲涅耳，正对观察时只有一层很弱的底噪。
+//
+// P3-R310：掠射角淡出。视线几乎平行于表面时，反射线只会贴着地表滑行——10 步定长推进的
+// 命中步数是离散的，反射内容按步数成段跳变，屏幕上就是大片条带（远地面看起来像镜面）。
+// `facing`（N·V）≤ 0.06 完全不要，≥ 0.40 不衰减。
+const GRAZING_DROP: f32 = 0.06;
+const GRAZING_FULL: f32 = 0.40;
+// 朝天面（地形/地面）在场景含地形时整体拒绝：粗糙的横平面本来就不该有屏幕空间反射。
+const GROUND_NORMAL_Y: f32 = 0.86;
+
+// P3-R310：命中窗用**视空间米**换算到 NDC。
+//
+// 旧的常数窗 `delta ∈ (0.0015, 0.05)` 是 NDC 单位：透视深度里 `dz/dd = far·near/((far−near)·d²)`，
+// near=0.1 时 0.05 在 20 m 处约等于 200 m 厚度、0.0015 在 10 m 处约等于 1.5 m —— 远处几乎
+// 每一步都「命中」，反射内容随步数成段跳变，掠射时就是整片条带。改成 3 cm 偏置 + 1.5 m
+// 厚度，按当前步的视空间深度换算；命中后再做 4 步二分细化。
+const HIT_BIAS: f32 = 0.03;
+const RAY_THICKNESS: f32 = 1.5;
+
+/// 该视空间深度处「1 米」对应多少 NDC 深度：`dz/dd = far·near/((far−near)·d²)`。
+fn ndc_per_meter(view_depth: f32) -> f32 {
+    let near = max(params.flags.y, 1e-3);
+    let far = max(params.flags.z, near + 1e-3);
+    return (far * near / (far - near)) / max(view_depth * view_depth, 1e-6);
+}
+
 fn reflection_weight(normal: vec3<f32>, view: vec3<f32>) -> f32 {
-    let fresnel = pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 3.0);
-    return 0.12 + 0.88 * fresnel;
+    let facing = clamp(dot(normal, view), 0.0, 1.0);
+    let fresnel = pow(1.0 - facing, 3.0);
+    let grazing = smoothstep(GRAZING_DROP, GRAZING_FULL, facing);
+    return (0.12 + 0.88 * fresnel) * grazing;
 }
 
 // P3-R176：未命中/出屏的方向回退。此前两条未命中路径都返回零，反射只能是黑的；
@@ -181,8 +215,16 @@ fn fs_main(input: Out) -> @location(0) vec4<f32> {
     if dot(normal, view) < 0.0 {
         normal = -normal;
     }
+    // P3-R310：场景里有地形时拒绝朝天面。地形是粗糙的低频表面，屏幕空间反射在它上面只会
+    // 变成「整片地面照镜子」；竖直/倾斜面（墙、水面之外的平滑面）仍照常反射。
+    if params.flags.x > 0.5 && normal.y > GROUND_NORMAL_Y {
+        return vec4<f32>(0.0);
+    }
     let reflected = reflect(-view, normal);
     let origin = world + normal * 0.02;
+    var previous = origin;
+    var hit = false;
+    var hit_point = origin;
     var done = false;
     for (var step: i32 = 1; step <= 10; step = step + 1) {
         if (!done) {
@@ -198,13 +240,52 @@ fn fs_main(input: Out) -> @location(0) vec4<f32> {
                 done = true;
             } else {
                 let scene_depth = depth_at(sample_uv);
-                let delta = ndc.z - scene_depth;
-                if (scene_depth < 0.9999 && delta > 0.0015 && delta < 0.05) {
-                    let reflected_color = textureSampleLevel(source, source_sampler, sample_uv, 0.0).rgb;
-                    return vec4<f32>(reflected_color * reflection_weight(normal, view), 1.0);
+                if (scene_depth < 0.9999) {
+                    let scale = ndc_per_meter(clip.w);
+                    let delta = ndc.z - scene_depth;
+                    if (delta > HIT_BIAS * scale && delta < RAY_THICKNESS * scale) {
+                        hit = true;
+                        hit_point = sample;
+                        done = true;
+                    }
                 }
             }
+            if (!done) {
+                previous = sample;
+            }
         }
+    }
+    if (hit) {
+        // 二分细化：把命中点从「第 i 步的采样点」收敛到交界面。不做这一步，命中距离按步长
+        // 量化，反射颜色就会一格一格跳（条带的另一半来源）。
+        var lo = previous;
+        var hi = hit_point;
+        for (var refine: i32 = 0; refine < 4; refine = refine + 1) {
+            let mid = (lo + hi) * 0.5;
+            let clip = params.view_projection * vec4<f32>(mid, 1.0);
+            let ndc = clip.xyz / max(clip.w, 1e-4);
+            let sample_uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+            let inside = clip.w > 1e-4
+                && sample_uv.x >= 0.0 && sample_uv.x <= 1.0
+                && sample_uv.y >= 0.0 && sample_uv.y <= 1.0;
+            var blocked = false;
+            if (inside) {
+                let scene_depth = depth_at(sample_uv);
+                if (scene_depth < 0.9999) {
+                    blocked = ndc.z - scene_depth > HIT_BIAS * ndc_per_meter(clip.w);
+                }
+            }
+            if (blocked) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        let clip = params.view_projection * vec4<f32>(hi, 1.0);
+        let ndc = clip.xyz / max(clip.w, 1e-4);
+        let sample_uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        let reflected_color = textureSampleLevel(source, source_sampler, sample_uv, 0.0).rgb;
+        return vec4<f32>(reflected_color * reflection_weight(normal, view), 1.0);
     }
     return sky_reflection(normal, view, reflected, world);
 }

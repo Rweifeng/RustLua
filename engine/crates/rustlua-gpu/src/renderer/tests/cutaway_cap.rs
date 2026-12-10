@@ -69,7 +69,7 @@ fn cutaway_cap_scales_the_section_band() {
         "封口带宽必须落在裁剪分支内部（分支起点 {clip}，band 在 {band}）"
     );
 
-    let host = include_str!("../passes.rs");
+    let host = include_str!("../passes/planar_reflection.rs");
     assert!(
         !host.contains("clip_cap_depth"),
         "平面反射 pass 的裁剪面是**水位**不是剖面，不许把会话封口深度带进去"

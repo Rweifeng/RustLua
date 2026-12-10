@@ -38,6 +38,8 @@ mod batch_motion_gpu;
 mod capabilities;
 mod compute;
 mod construct;
+#[cfg(test)]
+pub(crate) use construct::KNOWN_FEATURES as KNOWN_SHADER_FEATURES;
 /// M86：自定义特效叠加 pass（Shader Graph 的运行时入口）。
 mod effect_overlay;
 mod environment;
@@ -233,6 +235,9 @@ struct GpuMaterial {
     /// P3-R165：绒毛/布面光泽瓣（ASA 分布，逆光绒边）；颜色全 0 = 关闭。
     sheen_color: [f32; 3],
     sheen_roughness: f32,
+    /// `.material` 的 `ibl_intensity`（默认 1.0）：逐材质缩放环境漫反射/镜面 IBL。
+    /// 走 `Material.sss.z`（PBR 第 8 个 vec4 的空槽），不新增 uniform 行。
+    ibl_intensity: f32,
     /// P3-R197：水面廉价光照档（`__water__?...&cheap=1`）。只对水面有意义，缺省 false。
     water_cheap: bool,
     /// P3-R203：地形廉价细节档（`__terrain__?...&cheap=1`）。只对地形有意义，缺省 false。
@@ -300,6 +305,7 @@ impl GpuMaterial {
             iridescence_thickness_max: material.iridescence_thickness_max,
             sheen_color: material.sheen_color,
             sheen_roughness: material.sheen_roughness,
+            ibl_intensity: material.ibl_intensity,
             water_cheap: false,
             terrain_cheap: false,
         }
@@ -464,7 +470,7 @@ pub struct RenderFrameMetrics {
     pub god_rays_active: bool,
     /// 本帧 Tonemap 是否实际执行了屏幕空间景深。
     pub dof_active: bool,
-    /// 本帧是否渲染了前八盏（最多 8 盏）点光的立方体阴影。
+    /// 本帧是否渲染了从全部点光中按距离选出的最多 8 盏点光的立方体阴影。
     pub point_shadows_active: bool,
     /// P3-R180：`render()` 里 surface acquire 的 CPU 时间；离屏路径恒 0。
     pub cpu_acquire_us: u64,
@@ -1013,8 +1019,10 @@ pub struct Renderer {
     shadow_views: [wgpu::TextureView; 4],
     /// ESM 的 4 个半分辨率层视图；方向光 filtered shadow 打开时才写。
     esm_layer_views: [wgpu::TextureView; 4],
-    esm_pipeline: wgpu::RenderPipeline,
-    esm_bind_groups: [wgpu::BindGroup; 4],
+    /// ESM 通道管线。`None` = 该后端不支持（GL/WebGL2 的 GLSL 降级没有深度 textureLoad），
+    /// 此时 `passes.rs` 跳过 ESM pass，方向光阴影走 CSM。
+    esm_pipeline: Option<wgpu::RenderPipeline>,
+    esm_bind_groups: Option<[wgpu::BindGroup; 4]>,
     /// 本帧实际被写入的深度视图（3D 共用 depth_view；纯世界 Sprite 用独立视图）。
     ssao_depth_view: wgpu::TextureView,
     texture_bind_group_layout: wgpu::BindGroupLayout,
@@ -1304,6 +1312,9 @@ pub struct Renderer {
     /// P3-R202：阴影盏数预算（1..=8）——只给相机焦点最近的 N 盏点光录 6 面。
     /// 运行期可改，只影响每帧 uniform 与 pass 录制，不重建纹理/绑定。
     point_shadow_light_budget: u32,
+    /// WebGL2（wasm）没有 cube map array：`point_shadows` 打开也只是白跑 48 个面。
+    /// 首次命中时告警一次，之后静默按不支持处理（不刷屏）。
+    point_shadow_unsupported_warned: bool,
     /// Grouping of same mesh/material draws into instanced calls (M8-08).
     instancing_enabled: bool,
     /// Frames rendered since startup, for periodic baseline logging.
@@ -1345,6 +1356,8 @@ pub struct Renderer {
     world_sprite_opaque_pipeline: wgpu::RenderPipeline,
     /// M84 P2-③：Spine additive 混合变体（深度策略同半透明主管线，只有混合方程不同）。
     world_sprite_additive_pipeline: wgpu::RenderPipeline,
+    /// Spine PMA 预乘 alpha 变体：颜色已预乘，不再静默丢弃该 draw。
+    world_sprite_pma_pipeline: wgpu::RenderPipeline,
     world_sprite_camera_buffer: wgpu::Buffer,
     world_sprite_camera_bind_group: wgpu::BindGroup,
     world_sprite_buffer: wgpu::Buffer,
@@ -1384,6 +1397,7 @@ pub struct Renderer {
     hdr_world_sprite_pipeline: Option<wgpu::RenderPipeline>,
     hdr_world_sprite_opaque_pipeline: Option<wgpu::RenderPipeline>,
     hdr_world_sprite_additive_pipeline: Option<wgpu::RenderPipeline>,
+    hdr_world_sprite_pma_pipeline: Option<wgpu::RenderPipeline>,
     /// Tonemap 全屏管线（输入 HDR 场景、输出 LDR 目标）。能力不足时为 `None`。
     tonemap_pipeline: Option<wgpu::RenderPipeline>,
     tonemap_params: wgpu::Buffer,
@@ -2962,7 +2976,7 @@ fn shadow_half_extents_for(distance: f32) -> [f32; 4] {
 /// 排序键 =「距离平方升序、同距按下标」⇒ 槽位分配每帧稳定；着色器按灯位匹配槽位，
 /// 所以重排槽位不改变采样正确性。
 pub(super) fn point_shadow_light_indices(scene: &Scene3d, budget: usize) -> Vec<usize> {
-    let mut indices: Vec<usize> = (0..scene.point_lights.len().min(POINT_SHADOW_LIGHTS)).collect();
+    let mut indices: Vec<usize> = (0..scene.point_lights.len()).collect();
     indices.sort_by(|&a, &b| {
         let da = (scene.point_lights[a].position - scene.camera.target).length_squared();
         let db = (scene.point_lights[b].position - scene.camera.target).length_squared();

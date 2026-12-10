@@ -110,7 +110,13 @@ pub(crate) fn shadow_textures(
     let point_shadow_resolution = point_shadow_texture.size().width;
     let point_shadow_array_view = point_shadow_texture.create_view(&wgpu::TextureViewDescriptor {
         label: Some("rustlua-point-shadow-cube-array-view"),
-        dimension: Some(wgpu::TextureViewDimension::CubeArray),
+        dimension: Some(if super::platform_keeps_point_shadow_cube() {
+            wgpu::TextureViewDimension::CubeArray
+        } else {
+            // WebGL2 没有 cube map array：这条视图在本平台不会被任何绑定组引用，
+            // 用 D2Array 建出来只为满足结构体字段（避免创建 CubeArray 视图触发能力校验）。
+            wgpu::TextureViewDimension::D2Array
+        }),
         base_array_layer: 0,
         array_layer_count: Some(crate::renderer::POINT_SHADOW_LAYERS as u32),
         ..wgpu::TextureViewDescriptor::default()

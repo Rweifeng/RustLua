@@ -18,6 +18,7 @@ fn world_from_depth(uv: vec2<f32>, depth: f32) -> vec3<f32> {
 }
 
 fn depth_at(uv: vec2<f32>) -> f32 {
+//#if DEPTH_TEXTURE_LOAD
     let dimensions = vec2<i32>(textureDimensions(depth_texture));
     let last = max(dimensions - vec2<i32>(1, 1), vec2<i32>(0, 0));
     let coord = clamp(
@@ -26,6 +27,10 @@ fn depth_at(uv: vec2<f32>) -> f32 {
         last,
     );
     return textureLoad(depth_texture, coord, 0);
+//#else
+    // GL/WebGL2：深度不可读 ⇒ 权重全等，退化成普通 3×3 平均（SSR 本身已关闭）。
+    return 1.0;
+//#endif
 }
 
 @vertex

@@ -47,6 +47,7 @@ mod particle_soft_edge;
 mod passes;
 mod pbr;
 mod planar_reflection;
+mod point_limit;
 mod point_range;
 mod point_shadow;
 mod primitives_mesh;

@@ -317,6 +317,7 @@ impl Renderer {
         let sdf_sampler = tp.sdf_sampler;
         let pipeline_sdf = tp.pipeline_sdf;
         let vector_bind_group_layout = tp.vector_bind_group_layout;
+        #[cfg(not(target_arch = "wasm32"))]
         let vector_layout = tp.vector_layout;
         let _vector_shader = tp.vector_shader;
         let vector_pipeline = tp.vector_pipeline;
@@ -382,7 +383,10 @@ impl Renderer {
         let esm_layer_views = shadows.esm_layer_views;
         // P3-R199：未渲染的远级联在构建期一次性清成「全亮」——深度 1.0 / ESM 白。
         // 采样这些层的像素只会失去该距离的阴影，不会被上一帧或未初始化内容误压暗。
+        // ESM 的「全亮」不是颜色白：它存的是 exp(k·z)，采样还要乘 exp(-k·z)，
+        // 所以清屏值必须是 exp(k)（见 `esm::unrendered_clear_value`）。
         if shadow_cascade_limit < 4 {
+            let esm_clear = f64::from(esm::unrendered_clear_value());
             let mut clear_encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("rustlua-shadow-cascade-clear"),
@@ -409,7 +413,12 @@ impl Renderer {
                         resolve_target: None,
                         depth_slice: None,
                         ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: esm_clear,
+                                g: esm_clear,
+                                b: esm_clear,
+                                a: 1.0,
+                            }),
                             store: wgpu::StoreOp::Store,
                         },
                     })],
@@ -422,13 +431,28 @@ impl Renderer {
         }
         // ESM 方向光阴影：拆分批 G 搬到 `construct/esm.rs`。
         // ESM 存 exp(k·z) 而非深度，可线性过滤 → 远处软边比 CSM 平滑。
-        let esm = super::construct::esm::esm_shadow(&device, &shadow_sample_view);
-        let _esm_bind_group_layout = esm.bind_group_layout;
-        let _esm_layer_buffers = esm.layer_buffers;
-        let esm_bind_groups = esm.bind_groups;
-        let _esm_shader = esm.shader;
-        let _esm_pipeline_layout = esm.pipeline_layout;
-        let esm_pipeline = esm.pipeline;
+        //
+        // GL/WebGL2 例外：`esm_shadow.wgsl` 用 `textureLoad` 读**深度**纹理，而 WGSL 到 GLSL
+        // 的降级不支持深度纹理上的 textureLoad（wgpu 在 create_render_pipeline 当场报
+        // "textureLoad from depth textures is not supported in GLSL"，WASM 侧直接 panic）。
+        // 主着色器只有在 `light.params.z > 0.5` 时才采样 ESM，而当前光照 uniform 的 z 恒为 0，
+        // 所以这两个后端直接不建 ESM 通道、也不跑 ESM pass，方向光阴影退回 CSM，画面口径不变。
+        let esm_supported = super::construct::esm::supported_on(capabilities.backend);
+        let (esm_pipeline, esm_bind_groups) = if esm_supported {
+            let esm = super::construct::esm::esm_shadow(&device, &shadow_sample_view);
+            let _esm_bind_group_layout = esm.bind_group_layout;
+            let _esm_layer_buffers = esm.layer_buffers;
+            let _esm_shader = esm.shader;
+            let _esm_pipeline_layout = esm.pipeline_layout;
+            (Some(esm.pipeline), Some(esm.bind_groups))
+        } else {
+            tracing::info!(
+                target: "render",
+                "[render] ESM 方向光阴影不可用（backend={}，WGSL 深度 textureLoad 无 GLSL 对应物）：方向光阴影改用 CSM",
+                capabilities.backend_name()
+            );
+            (None, None)
+        };
         // 相机绑定组与平面反射：拆分批 H 搬到 `construct/camera_bindings.rs`。
         // 10 个输入全部来自 A/D/F，所以它是最后一个能拆的批次。
         let cb = super::construct::camera_bindings::camera_bindings(
@@ -522,6 +546,7 @@ impl Renderer {
             &texture_bind_group_layout,
         );
         let world_sprite_camera_layout = ws.camera_layout;
+        #[cfg(not(target_arch = "wasm32"))]
         let world_sprite_pipeline_layout = ws.pipeline_layout;
         let world_sprite_camera_buffer = ws.camera_buffer;
         let world_sprite_camera_bind_group = ws.camera_bind_group;
@@ -531,6 +556,8 @@ impl Renderer {
         let hdr_world_sprite_pipeline = ws.hdr_pipeline;
         let hdr_world_sprite_opaque_pipeline = ws.hdr_opaque_pipeline;
         let hdr_world_sprite_additive_pipeline = ws.hdr_additive_pipeline;
+        let world_sprite_pma_pipeline = ws.pma_pipeline;
+        let hdr_world_sprite_pma_pipeline = ws.hdr_pma_pipeline;
         let world_sprite_buffer = ws.vertex_buffer;
         // GPU 粒子布局：拆分批 8 搬到 `construct/gpu_particles.rs`。
         // 它引用批次 7 的 world_sprite_camera_layout，所以只能在批次 7 之后做。
@@ -553,6 +580,7 @@ impl Renderer {
         );
         let _post_process_shader = pp.post_process_shader;
         let post_process_layout = pp.post_process_layout;
+        #[cfg(not(target_arch = "wasm32"))]
         let post_process_pipeline_layout = pp.post_process_pipeline_layout;
         let post_process_pipeline = pp.post_process_pipeline;
         let post_process_sampler = pp.post_process_sampler;
@@ -793,6 +821,7 @@ impl Renderer {
             shadow_cascade_limit,
             point_shadow_resolution,
             point_shadow_light_budget: super::POINT_SHADOW_LIGHTS as u32,
+            point_shadow_unsupported_warned: false,
             instancing_enabled,
             frame_count: 0,
             clock: web_time::Instant::now(),
@@ -815,6 +844,7 @@ impl Renderer {
             world_sprite_pipeline,
             world_sprite_opaque_pipeline,
             world_sprite_additive_pipeline,
+            world_sprite_pma_pipeline,
             world_sprite_camera_buffer,
             world_sprite_camera_bind_group,
             world_sprite_buffer,
@@ -856,6 +886,7 @@ impl Renderer {
             hdr_world_sprite_pipeline,
             hdr_world_sprite_opaque_pipeline,
             hdr_world_sprite_additive_pipeline,
+            hdr_world_sprite_pma_pipeline,
             tonemap_pipeline,
             tonemap_params,
             section_height_white,
@@ -1468,6 +1499,23 @@ pub(super) fn additive_blend_state() -> wgpu::BlendState {
     }
 }
 
+/// Spine PMA 的预乘 alpha 混合：源颜色已含 alpha，因此颜色不再乘一次源 alpha；目标仍按 `1-a` 衰减。
+#[must_use]
+pub(super) fn premultiplied_alpha_blend_state() -> wgpu::BlendState {
+    wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+    }
+}
+
 /// GPU 粒子（`gpu_particles.rs` 内联 draw 段）的 instanced 管线。
 ///
 /// 与世界 Sprite 管线只差两处：**没有顶点缓冲**（几何由 `@builtin(vertex_index)` 的四角给出，
@@ -1547,6 +1595,8 @@ pub(super) fn preprocessed_variant(
     features.extend_from_slice(skin.features());
     features.extend_from_slice(ibl.features());
     features.extend_from_slice(instance_mode.features());
+    // 平台 shader feature：GL/WebGL2（wasm32）不定义它们，着色器走 `//#else` 兼容分支。
+    features.extend_from_slice(PLATFORM_SHADER_FEATURES);
     preprocess(
         path,
         source,
@@ -1558,9 +1608,77 @@ pub(super) fn preprocessed_variant(
     )
 }
 
+/// 平台相关的 shader feature（仅原生目标定义）。
+///
+/// - `DEPTH_TEXTURE_LOAD`：可以 `textureLoad` 深度纹理（GLSL 降级没有对应物；wasm 上要用
+///   硬件比较 PCF / 常数深度替代）。
+/// - `CUBE_ARRAY_SHADOWS`：可以绑定并采样 `texture_depth_cube_array`（点光 cube 阴影）。
+///   WebGL2 不支持 cube map array；wasm 上点光阴影不参与着色，绑定组也去掉那三个条目。
+/// - `VERTEX_TANGENT`：PBR 顶点着色器可以把切线经 inter-stage 传给片元。WebGL2 的
+///   inter-stage 分量上限是 31，PBR 原布局正好 32（3+4+2+3+4+4+12）；wasm 上不传切线，
+///   片元用 `dpdx/dpdy` 重建切线基，布局降到 28。
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) const PLATFORM_SHADER_FEATURES: &[&str] =
+    &["DEPTH_TEXTURE_LOAD", "CUBE_ARRAY_SHADOWS", "VERTEX_TANGENT"];
+/// 平台相关的 shader feature（wasm32：GLSL ES 没有深度 textureLoad，也没有 cube array，
+/// 且 inter-stage 分量上限 31）。
+#[cfg(target_arch = "wasm32")]
+pub(super) const PLATFORM_SHADER_FEATURES: &[&str] = &[];
+
+/// 平台是否保留点光 cube 阴影的绑定（binding 6/7/11）。
+///
+/// WebGL2 没有 cube map array（`CUBE_TEXTURES_ARRAY` feature），绑定组里出现 CubeArray 视图会让
+/// 网格管线创建失败。wasm 上这三条绑定连同着色器声明一起去掉；方向光 CSM 阴影不受影响。
+pub(super) fn platform_keeps_point_shadow_cube() -> bool {
+    !cfg!(target_arch = "wasm32")
+}
+
+/// 按平台裁剪绑定组布局条目（wasm 去掉 binding 6/7/11）。
+pub(super) fn trim_platform_layout_entries(
+    mut entries: Vec<wgpu::BindGroupLayoutEntry>,
+) -> Vec<wgpu::BindGroupLayoutEntry> {
+    if !platform_keeps_point_shadow_cube() {
+        entries.retain(|entry| !matches!(entry.binding, 6 | 7 | 11));
+    }
+    entries
+}
+
+/// 按平台裁剪绑定组条目（与 [`trim_platform_layout_entries`] 同一口径）。
+pub(super) fn trim_platform_bind_entries(
+    mut entries: Vec<wgpu::BindGroupEntry<'_>>,
+) -> Vec<wgpu::BindGroupEntry<'_>> {
+    if !platform_keeps_point_shadow_cube() {
+        entries.retain(|entry| !matches!(entry.binding, 6 | 7 | 11));
+    }
+    entries
+}
+
+/// 独立全屏 shader（SSAO/SSR/Tonemap 等）的预处理源：它们不走网格变体那条路，但同样要吃到
+/// 平台 feature 默认值，否则 WebGL2 上会在建管线时因深度 `textureLoad` 校验失败。
+pub(super) fn preprocessed_standalone(shader: &crate::shader::ShaderSource) -> String {
+    preprocess(
+        shader.path,
+        shader.source,
+        PreprocessOptions {
+            features: PLATFORM_SHADER_FEATURES,
+            known_features: KNOWN_FEATURES,
+            ..Default::default()
+        },
+    )
+    .map(|preprocessed| preprocessed.source().to_owned())
+    .expect("内置 shader 预处理失败（//#if 指令与 KNOWN_FEATURES 必须同源）")
+}
+
 /// 预处理器认识的 feature 全集（与 `//#if` 指令同源；拼错的名字按未知 feature 报错）。
-pub(super) const KNOWN_FEATURES: &[&str] =
-    &["SKIN", "IBL_DIFFUSE", "IBL_SPECULAR", "STORAGE_INSTANCES"];
+pub(crate) const KNOWN_FEATURES: &[&str] = &[
+    "SKIN",
+    "IBL_DIFFUSE",
+    "IBL_SPECULAR",
+    "STORAGE_INSTANCES",
+    "DEPTH_TEXTURE_LOAD",
+    "CUBE_ARRAY_SHADOWS",
+    "VERTEX_TANGENT",
+];
 
 /// 变体键 → 根 shader（重建与接口比对都从这张表出发）。
 ///

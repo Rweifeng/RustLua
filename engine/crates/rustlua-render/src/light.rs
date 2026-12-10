@@ -1,10 +1,12 @@
 //! Lights for 3D scenes: one directional key light plus up to
-//! [`MAX_POINT_LIGHTS`] non-shadowed point lights.
+//! [`MAX_POINT_LIGHTS`] point lights (the renderer selects the nearest 8 for
+//! cube shadows; the shadow budget lives in the renderer, not here).
 
 use rustlua_math::math3d::Vec3;
 
-/// 单帧参与着色的点光源上限。着色器里的数组长度与这个数必须一致
-/// （`mesh3d_pbr.wgsl` 的 `array<PointLight, 8>`）。
+/// 单帧参与着色的点光源上限。两份网格着色器的数组长度与循环上限都必须是这个数
+/// （`mesh3d.wgsl` / `mesh3d_pbr.wgsl` 的 `array<PointLight, N>`；由
+/// `both_mesh_shaders_declare_the_cpu_point_light_limit` 钉住）。
 pub const MAX_POINT_LIGHTS: usize = 16;
 
 /// 光源类型。`Light` 组件字符串里写作 `type=point`，缺省是平行光。

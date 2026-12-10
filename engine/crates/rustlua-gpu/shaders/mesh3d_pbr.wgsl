@@ -52,10 +52,14 @@ struct Material {
 @group(0) @binding(3) var shadow_map: texture_depth_2d_array;
 @group(0) @binding(4) var shadow_sampler: sampler_comparison;
 @group(0) @binding(5) var<uniform> point_shadow: PointShadow;
+//#if CUBE_ARRAY_SHADOWS
 @group(0) @binding(6) var point_shadow_cube: texture_depth_cube_array;
 @group(0) @binding(7) var point_shadow_sampler: sampler_comparison;
+//#endif
 @group(0) @binding(8) var esm_map: texture_2d_array<f32>;
+//#if CUBE_ARRAY_SHADOWS
 @group(0) @binding(11) var point_shadow_plain_sampler: sampler;
+//#endif
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var<uniform> joint_palette: array<mat4x4<f32>, 128>;
 //#if STORAGE_INSTANCES
@@ -100,7 +104,9 @@ struct VertexOutput {
     @location(2) uv: vec2<f32>,
     @location(3) world_position: vec3<f32>,
     // w = 切线手性；w = 0 表示没有可用切线基，片元退回几何法线
+//#if VERTEX_TANGENT
     @location(4) tangent: vec4<f32>,
+//#endif
     // 内建地形专用：x=草、y=苔、z=落叶、w=裸土；其它网格原样透传蒙皮权重
     // 地形分支之外不读取。见 `terrain.rs::splat_weights`
     @location(5) splat: vec4<f32>,
@@ -159,7 +165,9 @@ struct VertexOutput {
     out.shadow_position_ultra = shadow_camera.view_projection[3] * shaded_world;
     out.uv = uv;
     out.world_position = shaded_world.xyz;
+//#if VERTEX_TANGENT
     out.tangent = vec4<f32>((normal_matrix * local_tangent).xyz, tangent.w);
+//#endif
     out.splat = bone_weights;
     return out;
 }
@@ -457,6 +465,7 @@ fn sample_shadow(shadow_uv: vec2<f32>, shadow_depth: f32, layer: i32) -> f32 {
     if (light.params.y < 0.5) {
         return textureSampleCompare(shadow_map, shadow_sampler, shadow_uv, layer, shadow_depth);
     }
+//#if DEPTH_TEXTURE_LOAD
     let dimensions = vec2<i32>(textureDimensions(shadow_map));
     let last = max(dimensions - vec2<i32>(1, 1), vec2<i32>(0, 0));
     let base = vec2<i32>(clamp(
@@ -493,6 +502,20 @@ fn sample_shadow(shadow_uv: vec2<f32>, shadow_depth: f32, layer: i32) -> f32 {
         }
     }
     return sum / 25.0;
+//#else
+    // GL/WebGL2：GLSL 降级不支持对深度纹理做 textureLoad（PCSS 的遮挡体搜索读不了 stored
+    // depth）→ 退回 5×5 硬件比较 PCF。PBR 与 legacy 两条着色模型共用这一份降级口径。
+    let dimensions = vec2<f32>(textureDimensions(shadow_map));
+    let texel = 1.0 / dimensions;
+    var sum = 0.0;
+    for (var y: i32 = -2; y <= 2; y = y + 1) {
+        for (var x: i32 = -2; x <= 2; x = x + 1) {
+            let offset = vec2<f32>(f32(x), f32(y)) * texel;
+            sum = sum + textureSampleCompare(shadow_map, shadow_sampler, shadow_uv + offset, layer, shadow_depth);
+        }
+    }
+    return sum / 25.0;
+//#endif
 }
 
 // 把一级的裁剪坐标压成 `(uv, depth, inside)`；inside  1/0 便于分支
@@ -575,6 +598,7 @@ fn shadow_visibility_four_cascades(
 
 // 点光阴影采样：voxel cube array 让硬件在 6 个面之间做跨面过滤，消除手工
 // 选面 + UV clamp 在面边界留下的接缝。软阴影仍是 3×3 方向扰动 PCF。
+//#if CUBE_ARRAY_SHADOWS
 fn sample_point_shadow(direction: vec3<f32>, slot: i32, shadow_depth: f32) -> f32 {
     let dir = normalize(direction);
     if (light.params.y < 0.5) {
@@ -627,6 +651,7 @@ fn sample_point_shadow(direction: vec3<f32>, slot: i32, shadow_depth: f32) -> f3
     }
     return sum / 25.0;
 }
+//#endif
 
 // 点光槽位按位置匹配：CPU 只给前 8 盏写阴影矩阵，槽位未用时 params.w=0
 fn point_shadow_slot(light_position: vec3<f32>) -> i32 {
@@ -641,6 +666,7 @@ fn point_shadow_slot(light_position: vec3<f32>) -> i32 {
 
 // 每盏点光的六面阴影：把世界点到光源的方向直接交给 cube array 采样，
 // 硬件按最大轴选面并在面边界过滤；不再由 CPU 侧手工选面/拼 UV。
+//#if CUBE_ARRAY_SHADOWS
 fn point_shadow_visibility(world_position: vec3<f32>, slot: u32) -> f32 {
     let params = point_shadow.params[slot];
     let light_position = params.xyz;
@@ -663,8 +689,27 @@ fn point_shadow_visibility(world_position: vec3<f32>, slot: u32) -> f32 {
     let depth_ref = clamp(clip.z / clip.w - 0.004, 0.0, 1.0);
     return sample_point_shadow(delta, i32(slot), depth_ref);
 }
+//#else
+// WebGL2 没有 cube map array ⇒ 点光不投影（方向光 CSM 不受影响）。
+fn point_shadow_visibility(world_position: vec3<f32>, slot: u32) -> f32 {
+    return 1.0;
+}
+//#endif
 
-@fragment fn fs_main(@location(0) normal: vec3<f32>, @location(1) shadow_position: vec4<f32>, @location(2) uv: vec2<f32>, @location(3) world_position: vec3<f32>, @location(4) tangent: vec4<f32>, @location(5) splat: vec4<f32>, @location(6) shadow_position_mid: vec4<f32>, @location(7) shadow_position_far: vec4<f32>, @location(8) shadow_position_ultra: vec4<f32>, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+@fragment fn fs_main(
+    @location(0) normal: vec3<f32>,
+    @location(1) shadow_position: vec4<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) world_position: vec3<f32>,
+//#if VERTEX_TANGENT
+    @location(4) tangent: vec4<f32>,
+//#endif
+    @location(5) splat: vec4<f32>,
+    @location(6) shadow_position_mid: vec4<f32>,
+    @location(7) shadow_position_far: vec4<f32>,
+    @location(8) shadow_position_ultra: vec4<f32>,
+    @builtin(front_facing) front_facing: bool
+) -> @location(0) vec4<f32> {
     let albedo_color = textureSample(albedo, albedo_sampler, uv);
     var base_rgb = material.base_color.rgb * albedo_color.rgb;
     // P3-R68：地形微阴影，函数级作用域（地形分支外还要用它压直接光）。
@@ -963,11 +1008,27 @@ fn point_shadow_visibility(world_position: vec3<f32>, slot: u32) -> f32 {
         );
         base_alpha = max(base_alpha, fresnel * 0.50);
     }
-    // 法线贴图只在有贴图且切线基可用（w != 0）时启用；UV 退 镜像
-    // CPU 侧把 w  0，这里自然退回几何法线，不再硬算错误切线
-    if (material.animation.x < 0.5 && material.params.z > 0.5 && tangent.w != 0.0 && dot(tangent.xyz, tangent.xyz) > 1e-12) {
-        let t = safe_normalize(tangent.xyz);
-        let b = cross(geometric_normal, t) * tangent.w;
+    // 法线贴图只在有贴图且切线基可用（w != 0）时启用；UV 退化/镜像
+    // CPU 侧把 w 置 0，这里自然退回几何法线，不再硬算错误切线。
+    // WebGL2 的 inter-stage 分量上限是 31（原布局用了 32），所以 wasm 变体不传切线，
+    // 在片元里用屏幕空间导数重建切线基——视觉上等价，且不再撑爆管线校验。
+//#if VERTEX_TANGENT
+    let tangent_vec = tangent;
+//#else
+    let dp1 = dpdx(world_position);
+    let dp2 = dpdy(world_position);
+    let duv1 = dpdx(uv);
+    let duv2 = dpdy(uv);
+    let raw_tangent = dp1 * duv2.y - dp2 * duv1.y;
+    let raw_length = length(raw_tangent);
+    var tangent_vec = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    if (raw_length > 1e-6) {
+        tangent_vec = vec4<f32>(raw_tangent / raw_length, 1.0);
+    }
+//#endif
+    if (material.animation.x < 0.5 && material.params.z > 0.5 && tangent_vec.w != 0.0 && dot(tangent_vec.xyz, tangent_vec.xyz) > 1e-12) {
+        let t = safe_normalize(tangent_vec.xyz);
+        let b = cross(geometric_normal, t) * tangent_vec.w;
         let sampled = textureSample(normal_map, albedo_sampler, uv).rgb * 2.0 - vec3<f32>(1.0);
         let scaled = vec3<f32>(sampled.x * material.params.w, sampled.y * material.params.w, sampled.z);
         n = safe_normalize(t * scaled.x + b * scaled.y + geometric_normal * scaled.z);
@@ -1119,7 +1180,9 @@ fn point_shadow_visibility(world_position: vec3<f32>, slot: u32) -> f32 {
     // P3-R03-2：SH9 漫反射。系数含 cosine 卷积，直接乘反照率；金属没有漫反射
     var indirect = vec3<f32>(0.0);
     if (!water_cheap && !mesh_cheap) {
-        indirect = base_rgb * sh_irradiance(rotate_y(n, -environment.params.y)) * environment.params.x * (1.0 - metallic) * occlusion;
+        // sss.z = 逐材质 `ibl_intensity`（默认 1.0）；只缩放真正来自环境的项，
+        // 常数环境回退（#else 分支）不乘，保证旧资产像素不变。
+        indirect = base_rgb * sh_irradiance(rotate_y(n, -environment.params.y)) * environment.params.x * material.sss.z * (1.0 - metallic) * occlusion;
     } else if (mesh_cheap) {
         // P3-R277：廉价档不采 SH9，退回 R02-1 的常数环境光（与 IBL 关档同式）
         indirect = base_rgb * AMBIENT_FACTOR * radiance * occlusion;
@@ -1149,7 +1212,7 @@ fn point_shadow_visibility(world_position: vec3<f32>, slot: u32) -> f32 {
                 * env_brdf_approx(vec3<f32>(DIELECTRIC_F0), cc_roughness, n_dot_v)
                 * cc_factor;
         }
-        indirect = indirect + spec_ibl * environment.params.x * occlusion;
+        indirect = indirect + spec_ibl * environment.params.x * material.sss.z * occlusion;
     }
 //#endif
     let emissive = material.emissive.rgb * textureSample(emissive_map, albedo_sampler, uv).rgb;

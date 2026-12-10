@@ -327,17 +327,6 @@ impl Renderer {
             let mut current_blend: Option<SpineBlendMode> = None;
             let mut spine_pipeline_failed = false;
             for draw in &spines.draws {
-                if draw.premultiplied_alpha {
-                    // PMA 需要预乘变体 shader（颜色通道已预乘，混合方程要换成 ONE/ONE_MINUS_SRC_ALPHA）。
-                    // P2-③ 只放开 blend，PMA 仍明确拒绝并计数——不静默错色。
-                    record_dropped_draw(metrics);
-                    tracing::warn!(
-                        target: "render",
-                        blend = draw.blend.as_str(),
-                        "[runtime] spine draw skipped: PMA (premultiplied alpha) not implemented yet"
-                    );
-                    continue;
-                }
                 let blend = match draw.blend {
                     SpineBlendMode::Normal => SpineBlendMode::Normal,
                     SpineBlendMode::Additive => SpineBlendMode::Additive,
@@ -352,7 +341,24 @@ impl Renderer {
                         continue;
                     }
                 };
-                if current_blend != Some(blend) {
+                if draw.premultiplied_alpha && blend == SpineBlendMode::Additive {
+                    // PMA 的 Normal 管线使用 One / OneMinusSrcAlpha；Additive 需要独立的
+                    // One / One 语义。当前没有该变体，明确拒绝比静默画错更安全。
+                    record_dropped_draw(metrics);
+                    tracing::warn!(
+                        target: "render",
+                        "[runtime] spine draw skipped: premultiplied Additive is not implemented"
+                    );
+                    continue;
+                }
+                if draw.premultiplied_alpha {
+                    let Some(pipeline) = self.spine_pma_pipeline_for(hdr) else {
+                        record_dropped_draw(metrics);
+                        continue;
+                    };
+                    pass.set_pipeline(pipeline);
+                    current_blend = None;
+                } else if current_blend != Some(blend) {
                     let Some(pipeline) = self.spine_pipeline_for(blend, hdr) else {
                         record_dropped_draw(metrics);
                         if !spine_pipeline_failed {
@@ -387,6 +393,14 @@ impl Renderer {
                 );
                 record_spine_draw(metrics, draw.index_count);
             }
+        }
+    }
+
+    fn spine_pma_pipeline_for(&self, hdr: bool) -> Option<&wgpu::RenderPipeline> {
+        if hdr {
+            self.hdr_world_sprite_pma_pipeline.as_ref()
+        } else {
+            Some(&self.world_sprite_pma_pipeline)
         }
     }
 

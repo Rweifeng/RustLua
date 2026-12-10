@@ -32,7 +32,7 @@ use super::construct::{
     additive_blend_state, build_fullscreen_pipeline, build_textured_pipeline,
     build_vector_text_pipeline, build_world_sprite_pipeline,
     build_world_sprite_pipeline_with_blend, create_mesh_pipeline, create_shadow_pipeline,
-    module_from_preprocessed, preprocessed_variant, variant_root,
+    module_from_preprocessed, premultiplied_alpha_blend_state, preprocessed_variant, variant_root,
 };
 #[cfg(test)]
 use super::pipeline_cache::InstanceMode;
@@ -304,7 +304,9 @@ enum BuiltSlots {
         opaque: wgpu::RenderPipeline,
         /// M84 P2-③：additive 变体（与半透明同深度策略，只有混合方程不同）。
         additive: wgpu::RenderPipeline,
+        pma: wgpu::RenderPipeline,
         hdr: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+        hdr_pma: Option<wgpu::RenderPipeline>,
         hdr_additive: Option<wgpu::RenderPipeline>,
     },
     PostProcess {
@@ -331,12 +333,18 @@ impl BuiltSlots {
                 translucent,
                 opaque,
                 additive,
+                pma,
                 hdr,
+                hdr_pma,
                 hdr_additive,
             } => {
                 renderer.world_sprite_pipeline = translucent;
                 renderer.world_sprite_opaque_pipeline = opaque;
                 renderer.world_sprite_additive_pipeline = additive;
+                renderer.world_sprite_pma_pipeline = pma;
+                if let Some(hdr_pma) = hdr_pma {
+                    renderer.hdr_world_sprite_pma_pipeline = Some(hdr_pma);
+                }
                 if let Some((hdr_translucent, hdr_opaque)) = hdr {
                     renderer.hdr_world_sprite_pipeline = Some(hdr_translucent);
                     renderer.hdr_world_sprite_opaque_pipeline = Some(hdr_opaque);
@@ -797,7 +805,27 @@ impl Renderer {
                         additive_blend_state(),
                         "rustlua-world-sprite-additive-pipeline",
                     ),
+                    pma: build_world_sprite_pipeline_with_blend(
+                        &self.device,
+                        layout,
+                        &module,
+                        DepthPass::WorldSprite,
+                        format,
+                        premultiplied_alpha_blend_state(),
+                        "rustlua-world-sprite-pma-pipeline",
+                    ),
                     hdr_additive,
+                    hdr_pma: self.hdr_world_sprite_pipeline.as_ref().map(|_| {
+                        build_world_sprite_pipeline_with_blend(
+                            &self.device,
+                            layout,
+                            &module,
+                            DepthPass::WorldSprite,
+                            wgpu::TextureFormat::Rgba16Float,
+                            premultiplied_alpha_blend_state(),
+                            "rustlua-world-sprite-pma-hdr-pipeline",
+                        )
+                    }),
                     hdr,
                 }
             }
@@ -863,11 +891,9 @@ fn locate(error: ShaderValidateError, pre: &PreprocessedShader) -> ShaderValidat
 mod tests {
     use super::*;
 
-    /// 2D 槽位没有变体轴，重载期用**空 feature 表**预处理它们的源。这条断言钉住那个前提：
-    /// 对内置源来说预处理必须是恒等，否则"重载后的 2D 管线"画的不是构造期那份程序——
-    /// 而构造期根本不过预处理层（直接把注册表里的源交给 `create_shader_module`）。
+    /// 固定槽位的内置源经热重载预处理后，必须与构造期实际提交的 WGSL 逐字节一致。
     #[test]
-    fn two_d_builtin_shaders_are_byte_identical_after_preprocessing() {
+    fn fixed_builtin_shaders_match_construction_after_preprocessing() {
         for slot in FixedSlot::ALL {
             let root = slot.root();
             let preprocessed = preprocessed_variant(
@@ -878,12 +904,15 @@ mod tests {
                 InstanceMode::Storage,
             )
             .unwrap_or_else(|error| panic!("{} 预处理失败：{error}", root.name));
-            assert_eq!(
-                preprocessed.source(),
-                root.source,
-                "{}：空 feature 表的预处理必须逐字节保持内置源",
-                root.name
-            );
+            let constructed = match slot {
+                FixedSlot::PostProcess | FixedSlot::Tonemap => {
+                    Cow::Owned(super::super::construct::preprocessed_standalone(root))
+                }
+                FixedSlot::Textured | FixedSlot::VectorText | FixedSlot::WorldSprite => {
+                    Cow::Borrowed(root.source)
+                }
+            };
+            assert_eq!(preprocessed.source(), constructed.as_ref(), "{}", root.name);
         }
     }
 }

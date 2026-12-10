@@ -40,7 +40,7 @@ use wgpu::{
 };
 
 use crate::renderer::{RendererCapabilities, TONEMAP_UNIFORM_BYTES};
-use crate::shader::{POST_PROCESS_SHADER, TONEMAP_SHADER};
+use crate::shader::{POST_PROCESS, TONEMAP};
 
 use super::build_fullscreen_pipeline;
 
@@ -100,7 +100,7 @@ pub(crate) fn post_process_resources(
     // 不产生离屏纹理），因此"没开后处理"的运行时代价与收敛前一致。
     let post_process_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("rustlua-post-process-shader"),
-        source: wgpu::ShaderSource::Wgsl(POST_PROCESS_SHADER.into()),
+        source: wgpu::ShaderSource::Wgsl(super::preprocessed_standalone(&POST_PROCESS).into()),
     });
     let post_process_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("rustlua-post-process-bind-group-layout"),
@@ -278,7 +278,7 @@ pub(crate) fn post_process_resources(
     let tonemap_pipeline = if capabilities.hdr_usable() {
         let tonemap_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("rustlua-tonemap-shader"),
-            source: wgpu::ShaderSource::Wgsl(TONEMAP_SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(super::preprocessed_standalone(&TONEMAP).into()),
         });
         Some(build_fullscreen_pipeline(
             device,
@@ -358,7 +358,8 @@ pub(crate) fn post_process_resources(
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(144),
+                        // P3-R310：36 个 f32（矩阵 + 相机）+ frame（near/far/texel）= 160 B。
+                        min_binding_size: wgpu::BufferSize::new(160),
                     },
                     count: None,
                 },
@@ -371,7 +372,9 @@ pub(crate) fn post_process_resources(
     });
     let ssao_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("rustlua-ssao-shader"),
-        source: wgpu::ShaderSource::Wgsl(crate::shader::SSAO.source.into()),
+        source: wgpu::ShaderSource::Wgsl(
+            super::preprocessed_standalone(&crate::shader::SSAO).into(),
+        ),
     });
     let ssao_pipeline = build_fullscreen_pipeline(
         device,
@@ -382,7 +385,7 @@ pub(crate) fn post_process_resources(
     );
     let ssao_params = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("rustlua-ssao-params"),
-        size: 144,
+        size: 160,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -498,7 +501,9 @@ pub(crate) fn post_process_resources(
         });
     let ssao_blur_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("rustlua-ssao-blur-shader"),
-        source: wgpu::ShaderSource::Wgsl(crate::shader::SSAO_BLUR.source.into()),
+        source: wgpu::ShaderSource::Wgsl(
+            super::preprocessed_standalone(&crate::shader::SSAO_BLUR).into(),
+        ),
     });
     let ssao_blur_pipeline = build_fullscreen_pipeline(
         device,
@@ -548,7 +553,8 @@ pub(crate) fn post_process_resources(
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(176),
+                    // P3-R310：48 个 f32（矩阵 + 相机 + 天空 + 云 + flags）= 192 B。
+                    min_binding_size: wgpu::BufferSize::new(192),
                 },
                 count: None,
             },
@@ -561,7 +567,9 @@ pub(crate) fn post_process_resources(
     });
     let ssr_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("rustlua-ssr-shader"),
-        source: wgpu::ShaderSource::Wgsl(crate::shader::SSR.source.into()),
+        source: wgpu::ShaderSource::Wgsl(
+            super::preprocessed_standalone(&crate::shader::SSR).into(),
+        ),
     });
     let ssr_pipeline = build_fullscreen_pipeline(
         device,
@@ -572,7 +580,7 @@ pub(crate) fn post_process_resources(
     );
     let ssr_params = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("rustlua-ssr-params"),
-        size: 176,
+        size: 192,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -739,7 +747,9 @@ pub(crate) fn post_process_resources(
     });
     let ssr_blur_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("rustlua-ssr-blur-shader"),
-        source: wgpu::ShaderSource::Wgsl(crate::shader::SSR_BLUR.source.into()),
+        source: wgpu::ShaderSource::Wgsl(
+            super::preprocessed_standalone(&crate::shader::SSR_BLUR).into(),
+        ),
     });
     let ssr_blur_pipeline = build_fullscreen_pipeline(
         device,

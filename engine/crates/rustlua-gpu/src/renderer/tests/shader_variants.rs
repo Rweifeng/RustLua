@@ -16,7 +16,8 @@ use rustlua_render::render_settings::{
     EnvironmentLighting, EnvironmentSettings, IblMode, RenderSettings, ToggleMode,
 };
 
-const KNOWN_FEATURES: &[&str] = &["SKIN", "IBL_DIFFUSE", "IBL_SPECULAR", "STORAGE_INSTANCES"];
+// 与生产口径同源：feature 全集只有一份定义，避免"新增 //#if 名字后测试清单没跟上"的漂移。
+use crate::renderer::construct::KNOWN_FEATURES;
 
 /// 开 IBL 的 PBR 变体里，常数环境光只允许出现在 `mesh_cheap` 回退分支内（P3-R277）。
 ///
@@ -46,6 +47,8 @@ fn expand_mode(
     features.extend_from_slice(skin.features());
     features.extend_from_slice(ibl.features());
     features.extend_from_slice(instance_mode.features());
+    // 与 `preprocessed_variant` 同口径：平台 shader feature（原生定义、wasm 不定义）。
+    features.extend_from_slice(crate::renderer::construct::PLATFORM_SHADER_FEATURES);
     preprocess(
         shader.path,
         shader.source,

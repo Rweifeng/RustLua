@@ -1492,6 +1492,48 @@ fn point_shadow_culls_casters_outside_each_face_frustum() {
     assert!(!pixels.is_empty(), "回读必须拿到像素");
 }
 
+/// P3-R202：阴影预算必须从**全部**点光中按距离取最近 N 盏，不能先截前 8 盏再排序。
+#[test]
+fn point_shadow_light_indices_selects_nearest_across_all_lights() {
+    let camera = Camera3D::perspective(
+        Vec3::new(0.0, 0.0, 6.0),
+        Vec3::ZERO,
+        std::f32::consts::FRAC_PI_2,
+        0.1,
+        100.0,
+    )
+    .expect("camera");
+    let viewport = Viewport::new(SIZE as f32, SIZE as f32).expect("viewport");
+    let point_lights = (0..16)
+        .map(|index| {
+            let x = if index < 8 {
+                100.0 + index as f32
+            } else {
+                (index - 8) as f32
+            };
+            PointLight {
+                position: Vec3::new(x, 0.0, 0.0),
+                color: [1.0; 3],
+                intensity: 1.0,
+                range: 20.0,
+            }
+        })
+        .collect();
+    let scene = Scene3d {
+        camera,
+        view: RenderView::main_3d(camera, viewport, DEFAULT_3D_CLEAR),
+        light: Light::default(),
+        point_lights,
+        drawables: Vec::new(),
+    };
+
+    assert_eq!(
+        point_shadow_light_indices(&scene, 8),
+        (8..16).collect::<Vec<_>>(),
+        "前 8 盏故意很远、后 8 盏很近；预算必须选中后 8 盏"
+    );
+}
+
 /// P3-R202：盏数预算必须真的少录 pass：3 盏灯、预算 1 ⇒ 6 面；预算 8 ⇒ 18 面。
 #[test]
 fn point_shadow_light_budget_caps_recorded_passes() {

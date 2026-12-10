@@ -4,7 +4,9 @@
 //! 同一类型、同 crate 的另一个固有 `impl` 块；可见性口径见 `gpu_mesh.rs` 的文件头。
 
 use std::sync::Arc;
-use std::time::Instant;
+// wasm32-unknown-unknown 的 std `Instant::now()` 直接 panic（"time not implemented on this
+// platform"）；`web_time` 在原生上就是它的再导出，两平台同一段代码。
+use web_time::Instant;
 
 use rustlua_math::math3d::Mat4;
 
@@ -280,7 +282,14 @@ impl Renderer {
             // 全 0 时新瓣在 shader 里精确退化为旧路径（golden 逐字节一致）。
             [material.clearcoat, material.clearcoat_roughness, 0.0, 0.0],
             // P3-R163：SSS 近似（strength, wrap/thickness）。
-            [material.sss_strength, material.sss_thickness, 0.0, 0.0],
+            // z = 逐材质 IBL 强度（`.material` 的 `ibl_intensity`，默认 1.0；
+            // 旧资产没有该键时仍是 1.0 ⇒ 像素逐字节不变）。w 保留。
+            [
+                material.sss_strength,
+                material.sss_thickness,
+                material.ibl_intensity,
+                0.0,
+            ],
             // P3-R164：薄膜虹彩（factor, ior, thickness_min, thickness_max）。
             [
                 material.iridescence,

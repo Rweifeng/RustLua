@@ -58,7 +58,7 @@ pub(crate) fn camera_bindings(
     let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("rustlua-camera3d-bind-group"),
         layout: camera_bind_group_layout,
-        entries: &[
+        entries: &super::trim_platform_bind_entries(vec![
             wgpu::BindGroupEntry {
                 binding: 0,
                 resource: camera_buffer.as_entire_binding(),
@@ -99,7 +99,7 @@ pub(crate) fn camera_bindings(
                 binding: 11,
                 resource: wgpu::BindingResource::Sampler(point_shadow_plain_sampler),
             },
-        ],
+        ]),
     });
     // P3-R170：平面反射的镜像相机 uniform 与绑定组。除 binding 0 指向另一块 buffer 外
     // 与主相机绑定组逐项相同——反射 pass 因此能原样复用材质/环境绑定。
@@ -113,7 +113,7 @@ pub(crate) fn camera_bindings(
     let planar_camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("rustlua-planar-camera-bind-group"),
         layout: camera_bind_group_layout,
-        entries: &[
+        entries: &super::trim_platform_bind_entries(vec![
             wgpu::BindGroupEntry {
                 binding: 0,
                 resource: planar_camera_buffer.as_entire_binding(),
@@ -154,7 +154,7 @@ pub(crate) fn camera_bindings(
                 binding: 11,
                 resource: wgpu::BindingResource::Sampler(point_shadow_plain_sampler),
             },
-        ],
+        ]),
     });
     // 未启用平面反射时 Tonemap 绑定这个 1×1 透明占位图：绑定组形状恒定，
     // 着色器用 alpha<0.5 判定"没命中"，与绑定组形状切换的时序问题无关。

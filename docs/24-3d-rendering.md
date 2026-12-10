@@ -85,8 +85,9 @@
   开关在 `Light.params.z`；`RenderFrameMetrics.filtered_shadows_active` 区分开关与本帧
   真生成。仍无跨帧复用/跨帧 VSM，点光源阴影见下一条。
 - **前八盏点光的六面阴影 + 3×3 PCF（P3-R11/R14/R16/R19/R21）**：
-  `RenderSettings.point_shadows`（默认 false）打开后，`Scene3d.point_lights` 的前八盏
-  （即全部 8 盏）各用 6 层，合计 `1024² × 48` 的 `texture_depth_cube_array`（192 MiB）渲染
+  `RenderSettings.point_shadows`（默认 false）打开后，从 `Scene3d.point_lights`（最多 16 盏）里按到相机
+  的距离取最近 8 盏（阴影预算，`POINT_SHADOW_LIGHTS=8`）各用 6 层，合计 `1024² × 48` 的
+  `texture_depth_cube_array`（192 MiB）渲染
   +X/−X/+Y/−Y/+Z/−Z 六个 90° 面；远平面 `clamp(range*1.2, 5, 100)` m。
   `PointShadow` 3200B = 48 个面矩阵 + 8 组 `xyz=位置 / w=远平面`；面矩阵只用于
   生成 pass 与参考深度，采样走 **cube array 方向**，由硬件在 6 个面之间做跨面过滤，
@@ -108,10 +109,13 @@
   点光门仍由 `point_shadow_darkens_only_the_occluded_ground` 守。
 - 默认 `direction=0.4,-0.8,0.5`、`color=1,1,1`、`intensity=1`。
 - 未设置活动灯时回退到首个**方向光** `Light` 实体（点光源不会被选成这一盏）。
-- **点光源**：同一组件加 `type=point;position=x,y,z;range=<r>`（`range > 0`），最多 **8 盏**参与同一帧着色；
-  **全部 8 盏**可在 `RenderSettings.point_shadows` 打开时各投六面阴影（详见上一条）；
+- **点光源**：同一组件加 `type=point;position=x,y,z;range=<r>`（`range > 0`），最多 **16 盏**参与同一帧着色
+  （`MAX_POINT_LIGHTS`；PBR 与默认 legacy 路径共用同一上限，两份 WGSL 的数组与循环都由
+  `both_mesh_shaders_declare_the_cpu_point_light_limit` 钉住）；
+  **阴影预算内最多 8 盏**可在 `RenderSettings.point_shadows` 打开时各投六面阴影（详见上一条）；
   `position` 是世界坐标，不跟实体 `Transform` 走。
-  超出 8 盏的部分按实体顺序丢弃（帧同步两端必须看到同一份列表，所以不按距离裁剪）。
+  超出 16 盏的部分按实体顺序丢弃（帧同步两端必须看到同一份列表，所以不按距离裁剪）；**阴影的 8 盏**
+  与实体顺序无关——按到相机的距离取最近 8 盏（见 `point_shadow_light_indices`）。
   PBR 与默认（非 PBR）着色路径都参与；方向光强度为 0 时即可做"纯点光"场景。
   像素门：`engine/crates/engine/examples/wp0_point_light_golden.rs`（两盏异色点光 + range 截断，
   同时覆盖两条着色路径）。
@@ -163,13 +167,18 @@
 宿主渲染器（[rustlua-gpu `src/renderer/`](../engine/crates/rustlua-gpu/src/renderer/mod.rs)、[shader.rs](../engine/crates/rustlua-gpu/src/shader.rs)）每帧执行的通道由 [`RenderPlan`](../engine/crates/rustlua-render/src/render_plan.rs) **统一决定**（纯函数，单测可断言顺序；渲染循环不再各自写 `if`）：
 
 ```text
-Clear → WorldSpriteOpaque → Shadow → DepthOpaque → WorldSprite → Particle
+Clear → WorldSpriteOpaque → Shadow → PlanarReflection → DepthOpaque → WorldSprite → Particle
       → Tonemap → Legacy2DOverlay → ScreenUI → VectorText → PostProcess
 ```
 
+> `PlanarReflection` 只在 PBR + HDR + SSR + 场景里有 `__water__` + 有网格时出现（`RenderPlan::for_frame`
+> 的 `planar_reflection` 事实）；SSAO/SSR/ESM/特效叠加层是 Tonemap 内或主通道内的**子 pass**，不是
+> 顶层 `RenderPass`，所以不出现在这张顺序图里（执行段与顺序图的偏差见 §3.19）。
+
 1. **阴影 pass**（`SHADOW_SHADER`）：从**光源那一侧**（`-light.direction`）依次渲染近/中/远/超远四级
    深度到 `texture_depth_2d_array` 的四层（各一个 render pass）。`point_shadows` 打开时，
-   同一段再对第一盏点光渲染 6 个 90° 面到 `1024² × 6` 深度数组。
+   同一段再对**阴影预算内最多 8 盏**点光各渲染 6 个 90° 面，合计 `1024² × 48` 的深度数组
+   （WebGL2 没有 cube array，pass 按平台短路并告警一次，见 §3.19）。
 2. **3D pass**（`MESH3D_SHADER`）：
    - 逐实例模型矩阵只有一条语义、两种取法：有存储缓冲的设备走 `instance_models` storage 数组并按网格合批；
      没有存储缓冲的设备（WebGL2）把 binding 2 换成 **64 字节 uniform**，`instance_model` 每条 draw 一个，
@@ -195,7 +204,7 @@ Clear → WorldSpriteOpaque → Shadow → DepthOpaque → WorldSprite → Parti
 
 ### 3.1 HDR 与 Tonemap（P3-R01）
 
-- **开关**：`rustlua_render::render_settings::RenderSettings` 是唯一配置源（`hdr/pbr/ibl/variants/bloom/soft_shadows/filtered_shadows/fxaa/ssao/ssr/contact_shadows/fog/god_rays/dof`），默认全关——旧 2D/3D 画面逐字节不变。
+- **开关**：`rustlua_render::render_settings::RenderSettings` 是唯一配置源（`hdr/pbr/ibl/variants/bloom/soft_shadows/filtered_shadows/fxaa/ssao/ssr/contact_shadows/fog/god_rays/dof/point_shadows/motion_blur`），默认全关——旧 2D/3D 画面逐字节不变。注意 `variants` 目前**没有被渲染器读取**（变体缓存恒开），保留字段只为兼容旧工程与 A/B 预留；`ibl_intensity` 已在 P3-R312 接进 PBR 的 IBL 项（见 §3.4）。
 - **启用条件**（四件事同时成立，纯函数 `hdr_activation`）：策略允许（`Auto`/`On`）+ 设备探针通过（`Rgba16Float` 可渲染、可读回、可线性过滤）+ 本帧有 3D/世界内容 + `PostProcess.exposure == 1.0`（或无后处理）。纯 2D 帧不创建 HDR 目标。
 - **目标**：场景画进 `Rgba16Float` 线性附件（可保存 >1 的高光）；`Tonemap` 用 ACES（默认）或 Reinhard 先乘 `2^exposure_ev` 再映射到 8 位 sRGB 目标。UI/矢量文字/后处理仍写 LDR 目标，因此曲线不会改 UI 颜色。
 - **曝光归属**：HDR 帧的曝光只走 `PostProcess.exposure_ev`（`exposure` 必须为 `1.0`，否则该帧回退 LDR 并告警）；LDR 帧把 EV 折进后处理的曝光增益。
@@ -204,7 +213,7 @@ Clear → WorldSpriteOpaque → Shadow → DepthOpaque → WorldSprite → Parti
   在 Tonemap 片元里做 5 采样边缘平滑：取上下左右四个已 Tonemap 的邻居，按亮度对比
   选边方向并加权混合；只在 3D 的 Tonemap 阶段执行，UI 在其后绘制，不受影响。关闭时
   走原单采样路径，旧像素不变。
-- **SSAO-lite（P3-R09/R30）**：`RenderSettings.ssao`（默认 false；声明 `Environment` 时自动开）
+- **SSAO-lite（P3-R09/R30）**：`RenderSettings.ssao`（默认 false；声明 `Environment` 的自动档**仍为 false**——Helios-9 平坦地形上的观感未目验通过，需要 `render.set_quality(3)` 或显式打开）
   先由独立 `ssao.wgsl` pass 写**半分辨率 `R8Unorm` AO**：从深度重建世界坐标与法线，
   沿切/副切/法线生成 **3 圈 × 4 方向共 12 个半球样本**，同时保留 8 方向近邻深度差作
   **深度断层回退**；再走一遍**双边 3×3 模糊**（以深度差为权重，边缘两侧 AO 不互相
@@ -212,10 +221,18 @@ Clear → WorldSpriteOpaque → Shadow → DepthOpaque → WorldSprite → Parti
   `Depth32Float + TEXTURE_BINDING` 创建，纯世界 Sprite 场景绑定独立的
   `world_sprite_depth_view`；AO pass 不写 UI。它仍**不是**完整 HBAO/GTAO：没有屏幕
   空间法线通道、逐像素几何法线与多半径积分的解析近似；`RenderFrameMetrics.ssao_active`
-  区分「开关打开」与「本帧真的执行」。法线半球由
+  只在**本帧真的执行**（HDR + 有 3D 场景）时为 true，开关打开但 LDR/无场景时为 false。法线半球由
   `ssao_shader_builds_a_normal_oriented_hemisphere` 盯住，像素门仍是
   `ssao_darkens_background_next_to_a_depth_discontinuity`。
-- **SSR-lite（P3-R20/R32）**：`RenderSettings.ssr`（默认 false；声明 `Environment` 时自动开）先由
+  **坐标系口径（P3-R310）**：UV 只能由**半分辨率目标尺寸**反算（`position.xy * frame.zw`），
+  不能除以全分辨率深度图尺寸（那会把 AO 压进左上四分之一再被拉伸成整屏，地形上表现为
+  大片错位的明暗带）；遮挡/断层阈值统一换算成**视空间米**（`OCCLUSION_BIAS=0.03`、
+  `EDGE_BIAS=0.05`），不再用 NDC 常数（0.0015 在 20 m 处≈6 m，会让“多远算遮挡”随距离
+  漂移）。采样权重改为 `smoothstep` 连续值，AO 不再按 7.5% 一档切台阶；强度上限从
+  `0.52` 收到 `0.62`（最多压暗 38%，原来的 48% 在连续权重下会把地形低频区压得过狠）。
+  门：`ssao_uses_target_texel_and_linear_depth_thresholds`（结构）+
+  `ssao_keeps_ao_on_the_screen_region_it_was_computed_for`（像素；旧 UV 下必红）。
+- **SSR-lite（P3-R20/R32）**：`RenderSettings.ssr`（默认 false；声明 `Environment` 的自动档**仍为 false**，同 SSAO）先由
   独立 `ssr.wgsl` pass 写**半分辨率 `Rgba16Float` 反射图**（rgb=反射、a=命中）：用深度重建
   世界坐标与法线，沿反射方向做 **10 步定长世界空间推进**，每步经 `view_projection` 投回
   屏幕与深度图比较；命中后按菲涅耳 `0.12 + 0.88·F³` 衰减并写 HDR 场景颜色。随后
@@ -223,9 +240,18 @@ Clear → WorldSpriteOpaque → Shadow → DepthOpaque → WorldSprite → Parti
   上一帧反射图做 **0.75 时序累积**，并用上一帧屏幕位置在当前深度图上的深度跳变
   （`|Δdepth|>0.01`）拒绝去遮挡处的历史；Tonemap 再对反射图做 **5 抽头**升采样后叠回。
   只反射屏幕内已有内容，不做屏幕外/未渲染几何的补全；相机跳变/尺寸变化时清历史。
-  `RenderFrameMetrics.ssr_active` 区分「开关打开」与「本帧真的执行」。定长循环是 FXC 的硬
+  `RenderFrameMetrics.ssr_active` 只在本帧真的执行时 true（同 SSAO；LDR 帧不跑 SSR）。定长循环是 FXC 的硬
   约束（带 `break` 会 `unable to unroll loop`），已由
   `tonemap_shader_reconstructs_world_space_ssr` 改读 `ssr.wgsl` 盯住。
+  **地形与掠射角（P3-R310）**：场景里有 `__terrain__` 网格时，从深度重建出的**朝天面**
+  （`normal.y > 0.86`）整块返回零——粗糙横平面的屏幕空间反射只会变成“整片地面照镜子”；
+  同时反射权重乘 `smoothstep(0.06, 0.40, N·V)` 的**掠射淡出**（视线几乎平行于表面时，
+  10 步定长推进的命中步数离散跳变，正是条带的来源）。SSR uniform 因此从 176B 扩到
+  **192B**（新增 `flags` 四元组；x = 本帧有地形，y/z = near/far）。命中窗同时从 NDC 常数
+  `0.0015..0.05` 换成**视空间米**（3 cm 偏置 + 1.5 m 厚度，按 `dz/dd` 换算），命中后再做
+  **4 步二分细化**把命中距离从「第 i 步」收敛到交界面。门：
+  `ssr_rejects_upfacing_terrain_and_grazing_angles`；`ssr_sky_*` 三条像素门继续在
+  无地形场景里钉天空回退。
 - **接触阴影（P3-R22）**：`RenderSettings.contact_shadows`（默认 false；声明 `Environment` 时自动开）
   在 Tonemap 前沿**指向光**的方向做 **8 步定长屏幕空间推进**，每步投影回屏幕并把深度与当前
   像素比较；被更近几何挡住就按 `1 − 0.12·命中数` 压暗（下限 0.55），补 CSM 分辨率不足时
@@ -326,7 +352,7 @@ Clear → WorldSpriteOpaque → Shadow → DepthOpaque → WorldSprite → Parti
   `malformed_specs_are_rejected`（rustlua-render）；像素门：
   `cells_sentinel_renders_and_digging_a_corner_changes_pixels`、
   `cells_double_sided_bit_reaches_the_material_only_where_back_faces_are_seen`（rustlua-gpu）。
-- **降级留痕**：能力不足时 `hdr_active=false`、告警一次并给出 `hdr_unavailable_reason()`；`RenderFrameMetrics` 暴露 `hdr_active/scene_format/tonemap`，本轮起再暴露 `bloom_active/fxaa_active/soft_shadows_active/filtered_shadows_active/ssao_active/ssr_active/contact_shadows_active/fog_active/sky_active/god_rays_active/dof_active`，性能面板与「复制报告」可查。
+- **降级留痕**：能力不足时 `hdr_active=false`、告警一次并给出 `hdr_unavailable_reason()`；`RenderFrameMetrics` 暴露 `hdr_active/scene_format/tonemap`，本轮起再暴露 `bloom_active/fxaa_active/soft_shadows_active/filtered_shadows_active/ssao_active/ssr_active/contact_shadows_active/fog_active/sky_active/god_rays_active/dof_active/planar_reflection_active/point_shadows_active`，性能面板与「复制报告」可查。`ssao_active/ssr_active` 以**本帧真的执行**为准（P3-R312 起不再把「开关打开」写成「生效」）。
 - **验收**：`cargo test -p engine hdr`；HDR golden 报告 `pre_tonemap_max>1`、`post_tonemap_max≤1`、`ui_delta≤1`（见 `baselines/p3/hdr`）。
 
 顶点格式（[mesh3d.rs](../engine/crates/rustlua-render/src/mesh3d.rs)）：
@@ -345,7 +371,7 @@ PBR 变体额外使用顶点缓冲槽 1 传逐实例法线矩阵（4×`vec4<f32>
 
 ### 3.2 Shader 源文件与预处理（P3-R04）
 
-- **源文件**：8 份 WGSL 在 [crates/rustlua-gpu/shaders/](../engine/crates/rustlua-gpu/shaders/)，由 [rustlua-gpu `src/shader.rs`](../engine/crates/rustlua-gpu/src/shader.rs) 的 `include_str!` 在**编译期**嵌入二进制；运行时不读文件，部署不需要附带 shader 目录。旧的 `*_SHADER` 常量保留为别名，调用点不变。
+- **源文件**：14 份 `.wgsl` 在 [crates/rustlua-gpu/shaders/](../engine/crates/rustlua-gpu/shaders/)，其中 **13 份**由 [rustlua-gpu `src/shader.rs`](../engine/crates/rustlua-gpu/src/shader.rs) 注册进 `ALL_SHADERS`（`batch_motion.wgsl` 由 `batch_motion_gpu.rs` 直接 `include_str!`，不在注册表/热重载范围内）；其余源由 `include_str!` 在**编译期**嵌入二进制；运行时不读文件，部署不需要附带 shader 目录。旧的 `*_SHADER` 常量保留为别名，调用点不变。
 - **身份**：`ShaderSource` 提供 `name` / 仓库内 `path` / 64 位 FNV-1a `hash` / `source`；`ALL_SHADERS` 与 `find(name)` 是唯一注册表。新增 shader 必须同时注册——单测钉住数量、名字/路径唯一性与 hash。
 - **预处理器**：`host::shader_preprocess` 支持 `//#if` / `//#elif` / `//#else` / `//#endif` / `//#include "x.wgsl"`：
   - feature 必须出现在调用方给的 `known_features` 里，拼错（如 `SKN`）直接报错，不会静默走 `#else`；未激活分支同样校验；
@@ -379,6 +405,8 @@ PBR 变体额外使用顶点缓冲槽 1 传逐实例法线矩阵（4×`vec4<f32>
   （base color / metallic-roughness / emissive / 五类贴图 / normal_scale / occlusion / alpha /
   double_sided / ibl_intensity，以及 P3-R162–165 的 clearcoat / sss_strength / iridescence /
   sheen_color+sheen_roughness 四组，见 §3.16）。GPU 侧只有 `GpuMaterial::from_material` 一条解释路径。
+  `ibl_intensity` 自 P3-R312 起真正消费：打包进 `Material.sss.z`，PBR 的 SH9 漫反射与预过滤镜面
+  各乘一次（常量环境回退分支不乘）；默认 1.0，旧资产逐字节不变。
 - **`.material` 格式**：`version=1` + 严格 `key=value`（未知字段、重复 `version`、非有限数、
   越界值、非法路径都报「文件:行号:原因」）。解析器与编码器同在 `rustlua-assets/src/mat_asset.rs`，
   往返测试覆盖全字段；贴图路径必须是工程相对的 png/jpg/jpeg。
@@ -622,7 +650,7 @@ PBR 变体额外使用顶点缓冲槽 1 传逐实例法线矩阵（4×`vec4<f32>
   缺文件 = 回退内置源并在报告里点名；空文件或读不到 = **错误**，不静默回退（否则"我改了但没生效"会表现为回到内置外观）。
 - **两条入口**：`Renderer::set_shader_override_dir(Option<PathBuf>)`（首次应用，返回完整报告）与
   `reload_shaders_if_changed()`（轮询，内容哈希没变返回 `Ok(None)`，一次编译都不做）。
-  重载范围是**全部 8 个 shader**（R05-3）：3D 走 `PipelineCache` 变体，2D 走 5 个固定槽位；
+  重载范围是 **8 个内置 shader root**：3D 的 `mesh3d` / `mesh3d_pbr` / `shadow` 变体，加 5 个 2D 固定槽位。注册表里的 ESM/SSAO/SSR/blur 等 shader 目前不参与热重载；`batch_motion.wgsl` 也不在热重载范围内。
   任一预处理/校验/编译失败 ⇒ 整批不 swap，旧管线继续画。
 - **诊断文本自带位置**：`ShaderReloadError`/`ShaderValidateError` 的 `Display` 就是给用户看的一行，
   naga 错误带 `文件:行:列`（例：`WGSL 解析失败：… mesh3d.wgsl:41:12`），接口变更带旧→新的绑定槽位 diff。
@@ -887,7 +915,7 @@ R07-3 的 instanced quad 一直在世界 XY 平面上展开：2D 正交相机下
   `Renderer::upload_section_height`。分块地形（`cx/cz/cs/sk`）共用**整张**高度图：
   `section_fields` 的键是去掉分块参数的 spec，每块只在 `CachedMesh.section_height`
   里额外记块心偏移，合成时补进 `world_to_local` 的平移列。
-- **uniform**：Tonemap 参数扩到 **96 floats / 384 B**：`section_plane`（`xyz` 法线、
+- **uniform**：Tonemap 参数扩到 **140 floats / 560 B**（P3-R241 起；`struct Params` 与绑定尺寸同源，见 `tonemap_uniform_layout_matches_the_wgsl_struct`）：`section_plane`（`xyz` 法线、
   `w` 偏移）、`world_to_local`（4×4）、`section_terrain`（`x=min_y`、`y=span`、
   `z=半边长`、`w=启用`）。没有 `sect=1` 地形时 `w=0` 并绑 1×1 占位高度图。
 - **着色器**：`section_cut(uv)` 先按 `world_from_depth(uv, 1.0)` 重建相机射线，
@@ -939,6 +967,36 @@ R07-3 的 instanced quad 一直在世界 XY 平面上展开：2D 正交相机下
 1. 只认**同批相邻**两跑的档间差；整批桶同向 +20~30% 是 GPU 时钟/场景状态漂移，跨批绝对值不可比。P3-R205 起台账 JSON 自带 `environment`（生效后的 quality/planar/water/terrain/阴影/绘制距离九项），跨批引用前先核这一组，排除档位错配。
 2. 每帧剔除读数走台账 JSON `cull` 桶与 **F3 覆盖层**（CULL CAND / CULL REJ / PCULL / SCULL / PL CULL / FACE CULL，P3-R193）；覆盖层不是 UI 元素，目验通道是 F2 截图（`screenshots/`）。
 3. 用 `--shader-dir` 覆盖档做逐项归因时，**不能把某个 binding 的全部用途删掉**——naga 会改变模块签名，管线布局校验会拒绝覆盖并回退内置源（tonemap 实测；见 §21.481）。改用运行期恒假的 uniform 阈值让分支保留。
+### 3.19 2026-12 自检回归修复（P3-R311/R312）
+
+按 Unity 高级渲染五支框架做的一轮只读审计（完整矩阵与剩余差距见
+[docs/86](86-Unity高级渲染对标与自检.md)），落地了 6 处代码修复与 1 条测试基础设施修复：
+
+1. **默认路径点光上限**：`mesh3d.wgsl` 的数组/循环从 8 统一到 `MAX_POINT_LIGHTS=16`
+   （PBR 早已 16，默认 `pbr=false` 时第 9–16 盏被静默丢弃）。门：
+   `both_mesh_shaders_declare_the_cpu_point_light_limit` +
+   `legacy_shading_consumes_lights_past_the_old_eight_light_cap`。
+2. **未渲染 ESM 级联清屏值**：从颜色白 `1.0` 改为 `exp(10)`（采样乘 `exp(-10z)`）；
+   否则 `--shadow-cascades<4` + `filtered_shadows` 时远级联整片发黑。门：
+   `unrendered_cascades_clear_to_full_visibility`。
+3. **SSAO/SSR 指标与 LDR 空跑**：`ssao_active/ssr_active` 只由本帧执行置位；执行段加
+   `hdr_active` 守卫（LDR 没有 Tonemap 消费者，不再白跑两趟半分辨率 pass）。门：
+   `ssao_flag_is_reported_only_when_the_pass_actually_runs` /
+   `ssr_flag_is_reported_only_when_the_pass_actually_runs`。
+4. **WebGL2 点光阴影短路**：没有 cube array 时 `point_shadows` 直接不录 pass（首次告警一次），
+   不再白跑 48 个面；受支持的原生后端恒真、行为不变。原生 GL 后端当前不受支持（ESM 已显式排除），点光阴影能力仍需按 backend 进一步收口。
+5. **`ibl_intensity` 接线**：见 §3.4。
+6. **`set_post_fx` 在默认 LDR 帧上生效（P3-R312，docs/86 D1）**：此前 `set_post_fx` 只写
+   `self.vignette/self.grain`，离屏后处理路线只认 `PostProcess`，LDR 帧上暗角/颗粒静默无效。现在
+   任一非零即强制走离屏后处理（`fx_active`），暗角经 `PostProcess.vignette` 为零时回落到脚本值，
+   颗粒写入 uniform 槽 3（原 `_pad0`，布局仍 32 字节），`post_process.wgsl` 用确定性哈希噪声叠加。
+   零强度时与基线逐字节一致。门：`set_post_fx_takes_effect_on_default_ldr_frames`。
+7. **PBR feature 清单漂移**：`mesh3d_pbr_parses_with_every_feature_combination` 的 `known`
+   补齐 7 条平台分支，并改为从源码抽 feature 再要求全部登记（漏登记先红在断言上）。
+
+未修项（材质绑定缓存按序位、合批退化、`variants` 死开关等）在 docs/86 §4 逐条留档；
+LDR `set_post_fx` 的 D1 已在本轮修复，D2 的暗角入口收敛仍待处理。
+
 ## 4. Lua API 概览
 
 3D 相关全局表（完整签名见 [18-lua-api.md](18-lua-api.md)）：

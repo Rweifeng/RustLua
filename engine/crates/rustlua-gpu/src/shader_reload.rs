@@ -486,43 +486,46 @@ struct VertexOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>
         require_entry_points(&interface).expect("入口点齐全");
     }
 
-    /// 全部 8 个内置 shader 都要能被**完整校验**（语法 + 类型/语义），且入口点齐全。
+    /// 注册表中的内置 shader 都要能被完整校验（语法 + 类型/语义），且入口点齐全。
     ///
     /// 这条同时钉住校验层的"不误伤"：`ValidationFlags::all()` 若拒绝了一份 wgpu 实际接受
     /// 的内置源，热重载就会把工程自带的 shader 也判成坏源——那是比漏判更糟的失败。
     #[test]
     fn every_builtin_shader_yields_a_valid_interface() {
-        // 全轴同时打开（含 `STORAGE_INSTANCES`）是最宽的展开：每份源只留一条分支，
-        // 任何一条分支单独写坏都会在这里的校验里暴露。
-        const FEATURES: [&str; 4] = ["SKIN", "IBL_DIFFUSE", "IBL_SPECULAR", "STORAGE_INSTANCES"];
-        for shader in crate::shader::ALL_SHADERS {
-            let preprocessed = crate::shader_preprocess::preprocess(
-                shader.path,
-                shader.source,
-                crate::shader_preprocess::PreprocessOptions {
-                    features: &FEATURES,
-                    known_features: &FEATURES,
-                    ..Default::default()
-                },
-            )
-            .unwrap_or_else(|error| panic!("{} 预处理失败：{error}", shader.path));
-            let module = validate_module(shader.path, preprocessed.source())
-                .unwrap_or_else(|error| panic!("{} 校验失败：{error}", shader.path));
-            let interface = interface_of(&module);
-            require_entry_points(&interface)
-                .unwrap_or_else(|error| panic!("{}：{error}", shader.path));
-            assert_eq!(
-                interface,
-                parse_interface(shader.path, preprocessed.source()).expect("解析成功"),
-                "{}：`validate_module` 与 `parse_interface` 必须给出同一份接口",
-                shader.path
-            );
-            assert!(
-                !interface.slots.is_empty(),
-                "{} 应有绑定：{:?}",
-                shader.path,
-                interface.slots
-            );
+        // 原生全功能与 WebGL2 兼容分支都要能独立校验；名字必须来自生产白名单。
+        let known = crate::renderer::KNOWN_SHADER_FEATURES;
+        for features in [known, &[]] {
+            for shader in crate::shader::ALL_SHADERS {
+                let preprocessed = crate::shader_preprocess::preprocess(
+                    shader.path,
+                    shader.source,
+                    crate::shader_preprocess::PreprocessOptions {
+                        features,
+                        known_features: known,
+                        ..Default::default()
+                    },
+                )
+                .unwrap_or_else(|error| panic!("{} {features:?} 预处理失败：{error}", shader.path));
+                let module =
+                    validate_module(shader.path, preprocessed.source()).unwrap_or_else(|error| {
+                        panic!("{} {features:?} 校验失败：{error}", shader.path)
+                    });
+                let interface = interface_of(&module);
+                require_entry_points(&interface)
+                    .unwrap_or_else(|error| panic!("{}：{error}", shader.path));
+                assert_eq!(
+                    interface,
+                    parse_interface(shader.path, preprocessed.source()).expect("解析成功"),
+                    "{}：`validate_module` 与 `parse_interface` 必须给出同一份接口",
+                    shader.path
+                );
+                assert!(
+                    !interface.slots.is_empty(),
+                    "{} 应有绑定：{:?}",
+                    shader.path,
+                    interface.slots
+                );
+            }
         }
     }
 

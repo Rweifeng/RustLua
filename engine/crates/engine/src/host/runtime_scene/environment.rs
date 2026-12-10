@@ -187,8 +187,11 @@ pub fn apply_to_renderer(
         bloom: true,
         soft_shadows: true,
         fxaa: true,
-        ssao: true,
-        ssr: true,
+        // Helios-9：SSAO/SSR 在平坦地形上产生大片条带伪影（观感像镜面反射），HDR 自动档关闭。
+        // P3-R310 已修成因（SSAO 的 UV/视空间阈值、SSR 的朝天面拒绝与掠射淡出）；默认仍关，
+        // 目验通过后再决定是否恢复，`render.set_quality(3)` 可随时打开对比。
+        ssao: false,
+        ssr: false,
         contact_shadows: true,
         filtered_shadows: false,
         fog: true,

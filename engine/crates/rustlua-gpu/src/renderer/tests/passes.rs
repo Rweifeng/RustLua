@@ -295,7 +295,7 @@ fn render_plan_matches_the_executed_passes_on_a_real_frame() {
 /// 这个用例只放入 Spine，不放普通世界 Sprite 或 GPU 粒子，专门锁定 world_view 门控：
 /// 如果门控遗漏 Spine，`RenderPlan` 会声明 WorldSprite，但实际执行会漏掉该通道。
 #[test]
-fn pure_spine_frame_executes_world_sprite_pass() {
+fn pma_spine_frame_matches_straight_alpha_and_executes_world_sprite_pass() {
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
     let Some(adapter) =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -330,11 +330,11 @@ fn pure_spine_frame_executes_world_sprite_pass() {
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    let mesh = rustlua_render::frame::SceneMesh {
+    let mut mesh = rustlua_render::frame::SceneMesh {
         spines: rustlua_render::spine_mesh::SpineMesh {
             vertices: vec![
                 rustlua_render::spine_mesh::SpineVertex {
@@ -359,7 +359,7 @@ fn pure_spine_frame_executes_world_sprite_pass() {
                 first_index: 0,
                 index_count: 3,
                 blend: rustlua_render::spine_mesh::SpineBlendMode::Normal,
-                premultiplied_alpha: false,
+                premultiplied_alpha: true,
                 z: 0.0,
             }],
         },
@@ -376,11 +376,41 @@ fn pure_spine_frame_executes_world_sprite_pass() {
         vector_segments: Vec::new(),
     };
 
-    let outcome = renderer.render_into_texture(&mesh, None, &view, size, size, true);
+    let mut composite = |premultiplied: bool, color: [f32; 4]| {
+        mesh.spines.draws[0].premultiplied_alpha = premultiplied;
+        for vertex in &mut mesh.spines.vertices {
+            vertex.color = color;
+        }
+        let outcome = renderer.render_into_texture(&mesh, None, &view, size, size, true);
+        assert!(matches!(outcome, RenderOutcome::Presented));
+        renderer
+            .copy_texture_to_cpu(&target, size, size)
+            .expect("Spine 像素读回")
+    };
+    // 同一白纹理隔离混合方程：顶点色在着色器输出前提供 straight/PMA 两种等价输入。
+    let straight = composite(false, [1.0, 0.0, 0.0, 0.5]);
+    let double_alpha = composite(false, [0.5, 0.0, 0.0, 0.5]);
+    let pma = composite(true, [0.5, 0.0, 0.0, 0.5]);
+    let center = ((size / 2 * size + size / 2) * 4) as usize;
     assert!(
-        matches!(outcome, RenderOutcome::Presented),
-        "纯 Spine 帧不应因世界视图门控而失败"
+        straight[center] > straight[0].saturating_add(32),
+        "三角形中心必须有可见的红色贡献"
     );
+    assert!(
+        pma[center] > double_alpha[center].saturating_add(16),
+        "误用 straight 混合必须明显变暗"
+    );
+    for (a, b) in straight[center..center + 4]
+        .iter()
+        .zip(&pma[center..center + 4])
+    {
+        assert!(
+            a.abs_diff(*b) <= 2,
+            "straight={:?}, PMA={:?}",
+            &straight[center..center + 4],
+            &pma[center..center + 4]
+        );
+    }
     assert!(
         renderer.last_frame_plan().contains(RenderPass::WorldSprite),
         "纯 Spine 帧必须计划 WorldSprite pass"
@@ -399,6 +429,20 @@ fn pure_spine_frame_executes_world_sprite_pass() {
         renderer.last_frame_metrics().draw_calls,
         1,
         "纯 Spine 帧应提交一个索引 draw"
+    );
+
+    // PMA + Additive 需要 One/One 的独立变体；当前明确拒绝，不能静默套 Normal PMA。
+    mesh.spines.draws[0].blend = rustlua_render::spine_mesh::SpineBlendMode::Additive;
+    renderer.render_into_texture(&mesh, None, &view, size, size, true);
+    assert_eq!(
+        renderer.last_frame_metrics().dropped_draws,
+        1,
+        "PMA + Additive 必须计入 dropped_draws"
+    );
+    assert_eq!(
+        renderer.last_frame_metrics().draw_calls,
+        0,
+        "PMA + Additive 不应提交错误混合方程的 draw"
     );
 }
 
@@ -545,5 +589,250 @@ fn post_process_pass_changes_pixels_in_the_documented_way() {
     assert!(
         centre[0] > corner[0],
         "暗角只压边缘：centre={centre:?} corner={corner:?}"
+    );
+}
+
+/// P3-R312（docs/86 D1）：`set_post_fx` 的暗角/颗粒在默认 LDR 帧上必须生效。
+///
+/// 旧实现只写 `self.vignette/self.grain`，离屏后处理路线只认 `PostProcess`，于是 LDR 帧上
+/// 这两个开关静默无效。三条断言：
+/// 1. `set_post_fx(0, 0)` 与从未调用过的基线逐字节一致（零强度不改像素）；
+/// 2. `set_post_fx(1, 0)` 把角落压黑、中心保留（暗角真的进了 LDR 路线）；
+/// 3. `set_post_fx(0, 1)` 改变中间像素（颗粒有消费者）。
+#[test]
+fn set_post_fx_takes_effect_on_default_ldr_frames() {
+    let (adapter, _mode) = crate::test_adapter::request_test_adapter();
+    let Some(adapter) = adapter else {
+        return gpu_skipped("request_adapter");
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+        label: Some("rustlua-post-fx-ldr-device"),
+        required_features: wgpu::Features::empty(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        required_limits: wgpu::Limits::default(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::Off,
+    }))
+    .expect("request test device");
+    let mut renderer = Renderer::new_offscreen(device.clone(), queue, None, false, false)
+        .expect("offscreen renderer");
+    let size = 64u32;
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("rustlua-post-fx-ldr-target"),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let mesh = rustlua_render::frame::SceneMesh {
+        spines: rustlua_render::spine_mesh::SpineMesh::default(),
+        vertices: Vec::new(),
+        draws: Vec::new(),
+        world_sprites: Vec::new(),
+        world_sprite_draws: Vec::new(),
+        paths: Vec::new(),
+        path_handles: Vec::new(),
+        font_atlas: None,
+        custom_font_atlases: Vec::new(),
+        vector_vertices: Vec::new(),
+        vector_glyphs: Vec::new(),
+        vector_segments: Vec::new(),
+    };
+    let render_and_read = |renderer: &mut Renderer| -> Vec<u8> {
+        renderer.render_into_texture(&mesh, None, &view, size, size, true);
+        renderer
+            .copy_texture_to_cpu(&target, size, size)
+            .expect("post fx readback")
+    };
+    let pixel = |pixels: &[u8], x: u32, y: u32| -> [u8; 4] {
+        let offset = ((y * size + x) * 4) as usize;
+        [
+            pixels[offset],
+            pixels[offset + 1],
+            pixels[offset + 2],
+            pixels[offset + 3],
+        ]
+    };
+
+    // 基线：从未调用 set_post_fx，LDR 直连写目标。
+    let baseline = render_and_read(&mut renderer);
+    assert!(
+        !renderer.last_frame_plan().contains(RenderPass::PostProcess),
+        "未设任何后处理时 LDR 帧不该走离屏路线"
+    );
+
+    // 1. 零强度：与基线逐字节一致。
+    assert!(renderer.set_post_fx(0.0, 0.0));
+    let zero = render_and_read(&mut renderer);
+    assert_eq!(zero, baseline, "零强度 set_post_fx 必须与基线逐字节一致");
+
+    // 2. 暗角 1.0：角落压黑，中心保留。
+    assert!(renderer.set_post_fx(1.0, 0.0));
+    let vignetted = render_and_read(&mut renderer);
+    assert!(
+        renderer.last_frame_plan().contains(RenderPass::PostProcess),
+        "非零暗角必须让 LDR 帧走离屏后处理路线"
+    );
+    let corner = pixel(&vignetted, 0, 0);
+    let centre = pixel(&vignetted, size / 2, size / 2);
+    assert!(
+        corner[0] < centre[0],
+        "暗角 1.0 必须压暗角落：centre={centre:?} corner={corner:?}"
+    );
+
+    // 3. 颗粒 1.0（暗角关）：至少一个像素相对无颗粒有变化。
+    assert!(renderer.set_post_fx(0.0, 1.0));
+    let grained = render_and_read(&mut renderer);
+    let differs = (0..size)
+        .flat_map(|y| (0..size).map(move |x| (x, y)))
+        .any(|(x, y)| pixel(&grained, x, y) != pixel(&zero, x, y));
+    assert!(differs, "颗粒 1.0 必须改变至少一个像素");
+
+    // ClearPolicy::None + LDR 脚本 fx：离屏路线必须补默认清屏，不能采样上一帧/未初始化内容。
+    let declared = RenderView::main_2d(
+        Camera2D::new(Vec2::new(size as f32 / 2.0, size as f32 / 2.0), 1.0).expect("camera2d"),
+        Viewport::new(size as f32, size as f32).expect("viewport"),
+        [0.0, 0.0, 0.0, 1.0],
+    );
+    renderer.set_frame_views(FrameViews {
+        main: Some(declared.with_clear(ClearPolicy::None)),
+        overlay: Some(declared),
+    });
+    assert!(renderer.set_post_fx(1.0, 0.0));
+    renderer.render_into_texture(&mesh, None, &view, size, size, true);
+    assert!(
+        renderer.last_frame_plan().contains(RenderPass::Clear),
+        "LDR 脚本 fx 开启离屏路线时，ClearPolicy::None 必须补默认清屏"
+    );
+    assert!(
+        renderer.last_frame_plan().contains(RenderPass::PostProcess),
+        "LDR 脚本 fx 仍应执行 PostProcess"
+    );
+
+    // 复位：不污染后续测试。
+    assert!(renderer.set_post_fx(0.0, 0.0));
+}
+
+/// HDR 的脚本暗角/颗粒已由 Tonemap 消费，不能再强制 PostProcess 通道叠一次。
+#[test]
+fn hdr_post_fx_is_not_applied_twice() {
+    let (adapter, _mode) = crate::test_adapter::request_test_adapter();
+    let Some(adapter) = adapter else {
+        return gpu_skipped("request_adapter");
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+        label: Some("rustlua-post-fx-hdr-device"),
+        required_features: wgpu::Features::empty(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        required_limits: wgpu::Limits::default(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::Off,
+    }))
+    .expect("request test device");
+    let mut renderer = Renderer::new_offscreen(device.clone(), queue, None, false, false)
+        .expect("offscreen renderer");
+    let size = 64u32;
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("rustlua-post-fx-hdr-target"),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let viewport = Viewport::new(size as f32, size as f32).expect("viewport");
+    let camera = Camera2D::new(Vec2::new(0.0, 0.0), size as f32).expect("camera");
+    renderer.set_world_sprite_camera(
+        camera
+            .view_projection(viewport, -1.0, 1.0)
+            .expect("view projection"),
+    );
+    let mesh = rustlua_render::frame::SceneMesh {
+        spines: rustlua_render::spine_mesh::SpineMesh::default(),
+        vertices: Vec::new(),
+        draws: Vec::new(),
+        world_sprites: vec![
+            rustlua_render::frame::WorldSpriteVertex {
+                position: [-0.5, -0.5, 0.0],
+                uv: [0.5, 0.5],
+                color: [1.0; 4],
+            },
+            rustlua_render::frame::WorldSpriteVertex {
+                position: [0.5, -0.5, 0.0],
+                uv: [0.5, 0.5],
+                color: [1.0; 4],
+            },
+            rustlua_render::frame::WorldSpriteVertex {
+                position: [0.5, 0.5, 0.0],
+                uv: [0.5, 0.5],
+                color: [1.0; 4],
+            },
+            rustlua_render::frame::WorldSpriteVertex {
+                position: [-0.5, -0.5, 0.0],
+                uv: [0.5, 0.5],
+                color: [1.0; 4],
+            },
+            rustlua_render::frame::WorldSpriteVertex {
+                position: [0.5, 0.5, 0.0],
+                uv: [0.5, 0.5],
+                color: [1.0; 4],
+            },
+            rustlua_render::frame::WorldSpriteVertex {
+                position: [-0.5, 0.5, 0.0],
+                uv: [0.5, 0.5],
+                color: [1.0; 4],
+            },
+        ],
+        world_sprite_draws: vec![rustlua_render::sprite_batch::SpriteDrawBatch::translucent(
+            0,
+            0,
+            rustlua_render::layer::RenderLayer::World2D,
+            0,
+            6,
+        )],
+        paths: vec![rustlua_render::frame::WHITE_TEXTURE_PATH.to_owned()],
+        path_handles: Vec::new(),
+        font_atlas: None,
+        custom_font_atlases: Vec::new(),
+        vector_vertices: Vec::new(),
+        vector_glyphs: Vec::new(),
+        vector_segments: Vec::new(),
+    };
+    renderer.set_render_settings(
+        RenderSettings::default()
+            .with_hdr(rustlua_render::render_settings::ToggleMode::On)
+            .with_pbr(false),
+    );
+    renderer.render_into_texture(&mesh, None, &view, size, size, true);
+    assert!(renderer.last_frame_metrics().hdr_active, "夹具必须走 HDR");
+    assert!(
+        !renderer.last_frame_plan().contains(RenderPass::PostProcess),
+        "HDR 无显式 PostProcess 时不应为脚本 fx 再开通道"
+    );
+
+    assert!(renderer.set_post_fx(1.0, 1.0));
+    renderer.render_into_texture(&mesh, None, &view, size, size, true);
+    assert!(
+        renderer.last_frame_metrics().hdr_active,
+        "fx 不应把 HDR 降级"
+    );
+    assert!(
+        !renderer.last_frame_plan().contains(RenderPass::PostProcess),
+        "HDR 脚本 fx 已由 Tonemap 消费，不能重复进入 PostProcess"
     );
 }

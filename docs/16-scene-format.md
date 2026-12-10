@@ -53,7 +53,7 @@ cargo run -p game --example scene_format_demo --release
 - `Light`：`direction=x,y,z;color=r,g,b;intensity=<i>`（方向光）。`direction` 是**光传播方向**：
   天空里的太阳自上而下照，因此写作 `direction=0.4,-0.8,0.5`（**y 为负**）；写成 y 为正等于
   "光往上照"，朝上的表面拿不到漫反射（只剩 0.15 环境光）。点光源追加 `type=point;position=x,y,z;range=<r>`
-  （最多 8 盏、不投影，详见 [docs/24](24-3d-rendering.md#light)）。
+  （最多 16 盏；其中阴影预算内最多 8 盏可投六面阴影，详见 [docs/24](24-3d-rendering.md#light)）。
 
 ## 2D 相机与粒子（实体组件，docs/54 §8-①）
 

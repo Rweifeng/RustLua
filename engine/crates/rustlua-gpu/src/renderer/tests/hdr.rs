@@ -117,6 +117,46 @@ fn bright_sprite_mesh(color: [f32; 4]) -> SceneMesh {
     mesh
 }
 
+/// 带真实 3D drawable 的最小场景：LDR 指标门必须传 `Some(&scene)`，否则去掉
+/// `hdr_active` 守卫的回归仍会因 `scene=None` 提前短路，测试永远抓不到。
+fn flag_test_scene() -> Scene3d {
+    let camera = Camera3D::perspective(
+        Vec3::new(0.0, 0.0, 4.0),
+        Vec3::ZERO,
+        std::f32::consts::FRAC_PI_2,
+        0.1,
+        100.0,
+    )
+    .expect("camera");
+    let viewport = Viewport::new(SIZE as f32, SIZE as f32).expect("viewport");
+    let view = RenderView::main_3d(camera, viewport, DEFAULT_3D_CLEAR);
+    Scene3d {
+        camera,
+        view,
+        light: Light::default(),
+        point_lights: Vec::new(),
+        drawables: vec![Scene3dDrawable {
+            entity: rustlua_scene::scene::SceneEntityId(1),
+            name: "Ground".to_owned().into(),
+            mesh_path: rustlua_render::mesh3d::GROUND_PLANE_SENTINEL
+                .to_owned()
+                .into(),
+            material: None,
+            mesh_handle: None,
+            model: rustlua_math::math3d::Mat4::identity(),
+            palette: Vec::new(),
+            instances: Vec::new(),
+            bounds: Scene3dBounds {
+                local_aabb: Aabb3 {
+                    min: Vec3::new(-4.0, -0.1, -4.0),
+                    max: Vec3::new(4.0, 0.1, 4.0),
+                },
+                source: BoundsSource::Fallback,
+            },
+        }],
+    }
+}
+
 /// 屏幕右半边的 NDC 四边形（x ∈ [0, 1]），走 `ScreenUI` 层。
 fn right_half_ui(color: [f32; 4]) -> Vec<OverlayVertex> {
     [
@@ -157,9 +197,13 @@ fn pixel(pixels: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
     ]
 }
 
-/// SSAO 只在 HDR Tonemap 路径实际执行；关闭时指标必须为 false，且不产生新的通道。
+/// SSAO 只在 HDR + 有 3D 场景时真的执行；「开关打开」不等于「生效」。
+///
+/// 旧实现先按开关置 `ssao_active=true`，只有有场景时才覆盖，于是本用例在
+/// `scene=None` 下把「没跑」钉成了「生效」——指标与 docs/24 §3.1 的语义相反。
+/// 真执行路径由 `ssao.rs` 的像素门覆盖（那里带 `Some(&scene)`）。
 #[test]
-fn ssao_flag_is_reported_only_on_the_hdr_path() {
+fn ssao_flag_is_reported_only_when_the_pass_actually_runs() {
     let Some((mut renderer, device)) = renderer() else {
         return gpu_skipped("request_adapter");
     };
@@ -174,6 +218,7 @@ fn ssao_flag_is_reported_only_on_the_hdr_path() {
         "默认关闭时不得报告 SSAO 生效"
     );
 
+    // HDR 但没有 3D 场景：没有可重建的深度，pass 不执行。
     renderer.set_render_settings(
         RenderSettings::default()
             .with_hdr(ToggleMode::On)
@@ -181,8 +226,17 @@ fn ssao_flag_is_reported_only_on_the_hdr_path() {
     );
     renderer.render_into_texture(&mesh, None, &view, SIZE, SIZE, true);
     assert!(
-        renderer.last_frame_metrics().ssao_active,
-        "HDR + SSAO 打开后必须报告生效"
+        !renderer.last_frame_metrics().ssao_active,
+        "没有 3D 场景时 SSAO 不该报告生效"
+    );
+
+    // LDR：没有 Tonemap 消费者，SSAO 的 AO 图永远不会被采样 ⇒ 也不该执行。
+    renderer.set_render_settings(RenderSettings::default().with_ssao(true));
+    let scene = flag_test_scene();
+    renderer.render_into_texture(&mesh, Some(&scene), &view, SIZE, SIZE, true);
+    assert!(
+        !renderer.last_frame_metrics().ssao_active,
+        "LDR 帧不得执行 SSAO（白付两趟填充率且指标会说谎）"
     );
 }
 
@@ -212,6 +266,45 @@ fn ssr_blur_shader_weights_reflections_by_depth() {
     assert!(source.contains("abs(previous_scene_depth - center_depth) > 0.01"));
 }
 
+/// P3-R310：地形（朝天面）与掠射角的拒绝必须真的接在着色器里。
+///
+/// 这两条是 Helios-9「平坦地形大片条带、观感像镜面反射」的直接成因：地形是粗糙横平面，
+/// 10 步定长推进的近水平反射线只会沿地表滑行，命中步数离散 ⇒ 成段跳变；掠射角菲涅耳又把
+/// 权重顶到 1。门限值是行为的一部分，改动必须显式改契约。
+#[test]
+fn ssr_rejects_upfacing_terrain_and_grazing_angles() {
+    let source = include_str!("../../../shaders/ssr.wgsl");
+    assert!(
+        source.contains("if params.flags.x > 0.5 && normal.y > GROUND_NORMAL_Y {"),
+        "场景含地形时朝天面必须直接返回零，而不是按粗糙地形做镜面反射"
+    );
+    assert!(
+        source.contains("let grazing = smoothstep(GRAZING_DROP, GRAZING_FULL, facing);")
+            && source.contains("return (0.12 + 0.88 * fresnel) * grazing;"),
+        "反射权重必须乘掠射角淡出，命中与天空回退共用同一个权重"
+    );
+    assert!(
+        source.contains("const GROUND_NORMAL_Y: f32 = 0.86;")
+            && source.contains("const GRAZING_DROP: f32 = 0.06;")
+            && source.contains("const GRAZING_FULL: f32 = 0.40;"),
+        "三个门限是契约的一部分：朝天面 0.86、掠射淡出 0.06..0.40"
+    );
+    assert!(
+        source.contains("const HIT_BIAS: f32 = 0.03;")
+            && source.contains("const RAY_THICKNESS: f32 = 1.5;")
+            && source.contains("fn ndc_per_meter(view_depth: f32) -> f32"),
+        "命中窗必须按视空间米换算（3 cm 偏置 / 1.5 m 厚度），不能再回 NDC 常数窗"
+    );
+    assert!(
+        !source.contains("delta > 0.0015 && delta < 0.05"),
+        "旧的 NDC 常数窗在 20 m 处约等于 200 m 厚度，远处每一步都会「命中」"
+    );
+    assert!(
+        source.contains("for (var refine: i32 = 0; refine < 4; refine = refine + 1)"),
+        "命中后必须二分细化：否则命中距离按步长量化，反射颜色成段跳变"
+    );
+}
+
 /// P3-R176：未命中/出屏的反射必须回退到程序化天空的方向渐变，而不是黑。回退用的渐变
 /// 常量必须与 Tonemap 的 `sky_color` 逐字一致——两份硬编码各写一套就是两个天空，
 /// 反射里的地平线会和天上对不上。
@@ -234,8 +327,9 @@ fn ssr_misses_fall_back_to_the_procedural_sky() {
     );
     assert_eq!(
         ssr.matches("return vec4<f32>(0.0);").count(),
-        2,
-        "只剩两条「必须黑」的路径：中心像素是天空（depth=1）、天空回退被关闭或射线朝下"
+        3,
+        "只剩三条「必须黑」的路径：中心像素是天空（depth=1）、场景含地形时的朝天面、\
+         天空回退被关闭或射线朝下"
     );
     for constant in [
         "let zenith = vec3<f32>(0.055, 0.14, 0.34);",
@@ -270,11 +364,19 @@ fn ssr_misses_fall_back_to_the_procedural_sky() {
         "太阳强度只能有一个真值：Tonemap 与 SSR 回退各写一份就会对不上"
     );
     assert!(
-        host.contains("let mut params = [0.0_f32; 44];")
+        host.contains("let mut params = [0.0_f32; 48];")
             && host.contains("params[36] = -direction.x / length;")
             && host.contains("params[42] = self.clock_secs();"),
-        "SSR uniform 44 槽：36..40 天空方向/强度，40..44 云量/云速/时间/云底；\
+        "SSR uniform 48 槽：36..40 天空方向/强度，40..44 云量/云速/时间/云底，\
+         44..48 是 P3-R310 的 flags（含地形标志）；\
          时间必须取 `clock_secs()` 这个单一取值点（P3-R207），否则测试钉不住时钟"
+    );
+    assert!(
+        host.contains("params[44] = if scene")
+            && host.contains(".any(|drawable| drawable.mesh_path.starts_with(TERRAIN_PREFIX))")
+            && host.contains("params[45] = scene.camera.near;")
+            && host.contains("params[46] = scene.camera.far;"),
+        "flags 必须由宿主逐帧写入（x=有地形，y/z=near/far）；写成常量就永远不开这条门"
     );
     assert!(
         ssr.contains("let density = ssr_cloud_density(")
@@ -294,9 +396,9 @@ fn ssr_misses_fall_back_to_the_procedural_sky() {
     // 断言必须跟着搬——否则这条门会**恒定失败**（软件/硬件档都一样），失去判据价值。
     let post_process = include_str!("../construct/post_process.rs").replace("\r\n", "\n");
     assert!(
-        post_process.contains("min_binding_size: wgpu::BufferSize::new(176),")
-            && post_process.contains("label: Some(\"rustlua-ssr-params\"),\n        size: 176,"),
-        "uniform 缓冲与布局下限都要跟着 44 个 f32（176 B）走"
+        post_process.contains("min_binding_size: wgpu::BufferSize::new(192),")
+            && post_process.contains("label: Some(\"rustlua-ssr-params\"),\n        size: 192,"),
+        "uniform 缓冲与布局下限都要跟着 48 个 f32（192 B）走"
     );
 }
 
@@ -546,9 +648,10 @@ fn tonemap_shader_marches_contact_shadows_toward_the_light() {
     assert!(source.contains("for (var step: i32 = 1; step <= 8; step = step + 1)"));
 }
 
-/// SSR-lite 同样只在 HDR Tonemap 路径实际执行。
+/// SSR 只在 HDR + 有 3D 场景时真的执行（与 SSAO 同一条「开关≠生效」口径）。
+/// 真执行路径由 `ssr_sky.rs` 的像素门覆盖。
 #[test]
-fn ssr_flag_is_reported_only_on_the_hdr_path() {
+fn ssr_flag_is_reported_only_when_the_pass_actually_runs() {
     let Some((mut renderer, device)) = renderer() else {
         return gpu_skipped("request_adapter");
     };
@@ -570,8 +673,16 @@ fn ssr_flag_is_reported_only_on_the_hdr_path() {
     );
     renderer.render_into_texture(&mesh, None, &view, SIZE, SIZE, true);
     assert!(
-        renderer.last_frame_metrics().ssr_active,
-        "HDR + SSR 打开后必须报告生效"
+        !renderer.last_frame_metrics().ssr_active,
+        "没有 3D 场景时 SSR 不该报告生效"
+    );
+
+    renderer.set_render_settings(RenderSettings::default().with_ssr(true));
+    let scene = flag_test_scene();
+    renderer.render_into_texture(&mesh, Some(&scene), &view, SIZE, SIZE, true);
+    assert!(
+        !renderer.last_frame_metrics().ssr_active,
+        "LDR 帧不得报告/执行 SSR"
     );
 }
 

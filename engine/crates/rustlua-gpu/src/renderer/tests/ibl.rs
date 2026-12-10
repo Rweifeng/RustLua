@@ -13,6 +13,7 @@
 
 use super::*;
 use crate::RenderOutcome;
+use crate::shader::MESH3D_PBR_SHADER;
 use engine::host::RuntimeScene;
 use rustlua_assets::env_asset::{EnvironmentAsset, EnvironmentMip};
 use rustlua_camera::camera::Viewport;
@@ -98,6 +99,32 @@ fn render_metal_center(
         .expect("IBL readback");
     let index = ((SIZE / 2 * SIZE + SIZE / 2) * 4) as usize;
     [pixels[index], pixels[index + 1], pixels[index + 2]]
+}
+
+/// `.material` 的 `ibl_intensity` 必须真的进 GPU：CPU 侧带到 `GpuMaterial`，打包进
+/// `Material.sss.z`，着色器两处 IBL 项都乘它。此前该字段可解析/可编辑但没有任何消费者，
+/// 表现是「调了 0 和 1 画面一样」，且没有门能发现。
+#[test]
+fn material_ibl_intensity_reaches_both_ibl_terms() {
+    let asset = rustlua_render::mesh3d::MaterialAsset {
+        ibl_intensity: 0.25,
+        ..Default::default()
+    };
+    let gpu = GpuMaterial::from_material(&asset, MaterialTextureIndices::default(), false);
+    assert_eq!(
+        gpu.ibl_intensity, 0.25,
+        "材质资产里的 ibl_intensity 必须原样进 GpuMaterial"
+    );
+    assert!(
+        MESH3D_PBR_SHADER.contains("environment.params.x * material.sss.z"),
+        "PBR 片元的 IBL 漫反射/镜面必须乘逐材质强度（sss.z）"
+    );
+    // 两个分支各一处：漫反射与预过滤镜面。
+    assert_eq!(
+        MESH3D_PBR_SHADER.matches("material.sss.z").count(),
+        2,
+        "IBL 漫反射与镜面各要乘一次；多一处或少一处都说明接线漂移"
+    );
 }
 
 /// P3-R03-3 GPU：roughness 0.05/0.5/1 必须分别采到红/绿/蓝 mip。

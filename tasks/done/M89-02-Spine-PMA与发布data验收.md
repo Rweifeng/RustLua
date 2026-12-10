@@ -60,7 +60,7 @@
 
 ## 未完成项 / 已知限制
 
-- Multiply/Screen 仍明确不支持并继续计入 dropped；不在本切片伪装实现。
+- PMA + Additive 需要独立的 `One / One` 混合变体，当前明确拒绝并计入 dropped；Multiply/Screen 同样不支持。不在本切片伪装实现。
 - PMA 真机与浏览器像素证据需独立记录。
 - 发布脚本干净目录冒烟已通过（grouped 包含 117 条目，PC `game --check` 通过）。
 - 完整 GPU suite 在单线程 + `RUSTLUA_REQUIRE_GPU=1` 下 337/337 通过；默认并行执行曾因 WARP 进程码 2173 异常退出，建议后续在总门里将此 GPU suite 单线程化或设定受控线程上限，避免 CI/本机资源争用。
