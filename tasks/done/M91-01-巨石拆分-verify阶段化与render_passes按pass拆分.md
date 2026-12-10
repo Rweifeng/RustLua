@@ -92,6 +92,19 @@
   正是本任务预判的依赖：静默留痕门还钉着 `passes.rs`，而留痕已随拆分搬走。结论行与出错定位（`verify/30-preflight.ps1:98`）
   均按设计工作；修门后复跑。
 - 第二次 `-Quick`（23:44）：`verdict=partial exit=0 mode=quick steps=36 last_step="Editor project check + component schema audit" quick_skipped=8 blocked_lines=4`，日志 `artifacts/logs/quality/verify-20261210-234430.log`；阶段结构、文档、平台一致性、wasm 默认/无默认 feature 编译均通过。
+- 口径修正的来历：23:29 那次 `-Quick` 报 `blocked_lines=9`（`verify-20261210-232919.log`），逐行审计发现其中 5 条是硬件证据门
+  `--self-test` 打印的用例名与模拟提示——旧写法是不区分大小写的裸词匹配。改为「锚定行首 + `-CaseSensitive` + 只认门自己的
+  状态行前缀」后同一份日志回到 4，并把 8 类反例（用例名、自测输出、上一行结论行、句中的 blocked 等）写进
+  `check-verify-stages.ps1` 的自测。
+- GPU 定向测试（23:39–23:52，`cd4a2c77` 之后的树，逐条 `--test-threads=1`）：**51 passed / 0 failed**——
+  `renderer::tests::passes::` 7 条（含另一会话新写、随其修复转绿的 `hdr_post_fx_is_not_applied_twice`）、`hdr::` 27 条、
+  `ssao::` 5 条、`world_sprite::` 5 条，以及平面反射剔除、点光阴影归属、粒子软边、叠加批处理、叠加层混色、
+  逐通道时间戳配对、渲染度量各 1 条（命令与耗时见 `%TEMP%\rl-split-20261210\gpu-tests.log`）。
+- 最终复跑 `-Quick`（23:53，HEAD `8030350f`，即已提交的最终状态）：`verdict=partial exit=0 mode=quick steps=36
+  quick_skipped=8 blocked_lines=4 duration_s=170`，日志 `artifacts/logs/quality/verify-20261210-235323.log` 恰含 1 行结论。
+- 拆分与核对用的一次性工具（`split_verify.py`、`dump_ast.ps1`、`check_origin_equiv.ps1`、`check_token_equiv.ps1`、
+  `check_ps_files.ps1`）在 `%TEMP%\rl-split-20261210\`，未入库；拆分前的原文件可由
+  `git show 8cdbf2e9^:scripts/verify/verify.ps1` 取回，需要时可重放整条等价性核对。
 
 ## 未完成项 / 已知限制
 
