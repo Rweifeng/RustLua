@@ -31,12 +31,31 @@ fn gzip(bytes: &[u8]) -> Vec<u8> {
     encoder.finish().expect("gzip finish")
 }
 
+/// 单个资源解压后的字节上限。
+///
+/// P1-19：`read_to_end` 无上限时，一个几 KB 的 gzip 炸弹可以展开成数 GB 并 OOM；
+/// 编辑器打开他人项目、或读取被篡改的发布包时都会走到这里。256 MiB 远超任何
+/// 合理的单资源（最大的 tileset / 环境贴图 / 场景文件都在其内），超出即报错。
+pub const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
+
 fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let mut decoder = GzDecoder::new(bytes);
+    gunzip_with_limit(bytes, MAX_DECODED_BYTES)
+}
+
+/// [`gunzip`] 的可注入上限版本（测试用小上限即可覆盖超限路径）。
+///
+/// 用 `take(limit + 1)` 读取：恰好读到 `limit + 1` 字节即可判定超限，既不会为了
+/// 判定而展开整个炸弹，也不会把恰好等于上限的合法资源误判为超限。
+fn gunzip_with_limit(bytes: &[u8], limit: u64) -> Result<Vec<u8>, String> {
+    let decoder = GzDecoder::new(bytes);
     let mut out = Vec::new();
     decoder
+        .take(limit.saturating_add(1))
         .read_to_end(&mut out)
         .map_err(|error| format!("解压失败: {error}"))?;
+    if out.len() as u64 > limit {
+        return Err(format!("解压后超过上限 {limit} 字节（疑似压缩炸弹）"));
+    }
     Ok(out)
 }
 
@@ -128,6 +147,15 @@ pub fn encode(bytes: &[u8], compress: bool, encrypt: bool) -> Vec<u8> {
 /// 资源包是容器、不是资源；若把它原样交给调用方，Lua 加载器会把整包当脚本执行，
 /// 症状是"语法错误出现在某个二进制行"——那种错误没有人能据此定位（`docs/67` §4.6）。
 pub fn decode(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    decode_with_limit(bytes, MAX_DECODED_BYTES)
+}
+
+/// [`decode`] 的可注入上限版本（`limit` 只作用于解压后的字节数）。
+///
+/// P1-19：除了给解压加上限，未知标志位也必须**报错**而不是静默忽略——旧实现
+/// `flags & FLAG_*` 只看认识的两个位，别的位被无声丢弃，于是"写坏了标志的资源"
+/// 会以某种看似成功的形态被读出来，问题推迟到更难定位的地方。
+pub fn decode_with_limit(bytes: &[u8], limit: u64) -> Result<Vec<u8>, String> {
     if bytes.starts_with(crate::bundle::BUNDLE_MAGIC) {
         return Err(
             "这是 RLB 资源包（容器），不是单个资源：请经 bundle 挂载后按条目读取".to_owned(),
@@ -140,6 +168,12 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<u8>, String> {
         return Err("资源头损坏".to_owned());
     }
     let flags = bytes[PACK_MAGIC.len()];
+    let unknown = flags & !(FLAG_COMPRESSED | FLAG_ENCRYPTED);
+    if unknown != 0 {
+        return Err(format!(
+            "资源标志含未知位 0x{unknown:02x}（头部损坏或版本不兼容）"
+        ));
+    }
     let cursor = PACK_MAGIC.len() + 1;
     let mut payload = bytes[cursor..].to_vec();
     if flags & FLAG_ENCRYPTED != 0 {
@@ -152,7 +186,15 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<u8>, String> {
         payload = open(&payload[NONCE_LEN..], &nonce)?;
     }
     if flags & FLAG_COMPRESSED != 0 {
-        payload = gunzip(&payload)?;
+        payload = if limit == MAX_DECODED_BYTES {
+            gunzip(&payload)?
+        } else {
+            gunzip_with_limit(&payload, limit)?
+        };
+    }
+    // 未压缩路径同样受上限约束：否则一个"只加密不压缩"的超大资源仍可绕过限制。
+    if payload.len() as u64 > limit {
+        return Err(format!("资源超过上限 {limit} 字节"));
     }
     Ok(payload)
 }
@@ -192,5 +234,53 @@ mod tests {
         let data = "plain text payload".repeat(20).into_bytes();
         assert_eq!(decode(&encode(&data, false, true)).unwrap(), data);
         assert_eq!(decode(&encode(&data, true, false)).unwrap(), data);
+    }
+
+    /// P1-19 回归：解压后超过上限必须**报错**，而不是把炸弹整个展开。
+    ///
+    /// 用 `decode_with_limit` 注入小上限来覆盖这条路径：真实上限 256 MiB 不适合在单测里
+    /// 造出（会真的吃掉内存），而判定逻辑与上限值无关。
+    #[test]
+    fn decompression_over_limit_is_rejected_instead_of_expanding() {
+        // 100 KiB 的高度可压缩数据（全零 ⇒ gzip 后只有几百字节）。
+        let bomb = vec![0u8; 100 * 1024];
+        let packed = encode(&bomb, true, false);
+        assert!(
+            packed.len() < 2048,
+            "测试前提：压缩后应远小于原文，实际 {} 字节",
+            packed.len()
+        );
+        // 上限 1 KiB < 原文 100 KiB ⇒ 必须拒绝。
+        let error = decode_with_limit(&packed, 1024).expect_err("超限必须报错");
+        assert!(error.contains("上限"), "错误信息应说明上限: {error}");
+        // 上限充足时照常解出，且逐字节相同（不能因为加了限制就改坏正常路径）。
+        assert_eq!(decode_with_limit(&packed, MAX_DECODED_BYTES).unwrap(), bomb);
+    }
+
+    /// 明文（没有魔数）不走任何解码，上限对它不适用——这是**有意**的。
+    ///
+    /// 炸弹的定义是"小输入放大成巨大输出"；gzip 才有这个性质。明文路径读多少得多少，
+    /// 没有任何放大，加限制只会误伤合法的开发期大文件。`encode(_, false, false)`
+    /// 正是产出这种裸明文（无头部、无标志位）。
+    #[test]
+    fn plaintext_passthrough_has_no_amplification_and_ignores_the_limit() {
+        let data = vec![7u8; 4096];
+        let packed = encode(&data, false, false);
+        assert!(
+            !packed.starts_with(PACK_MAGIC),
+            "不压缩不加密时必须是无头部明文"
+        );
+        assert_eq!(decode_with_limit(&packed, 1024).unwrap(), data);
+    }
+
+    /// P1-19 回归：标志位里的未知位必须报错，不能静默忽略。
+    #[test]
+    fn unknown_flag_bits_are_rejected() {
+        // 必须先从**带头部**的编码出发（压缩路径才有魔数 + 标志字节）。
+        let mut packed = encode(b"payload payload payload", true, false);
+        assert!(packed.starts_with(PACK_MAGIC));
+        packed[PACK_MAGIC.len()] |= 0x80;
+        let error = decode(&packed).expect_err("未知标志位必须报错");
+        assert!(error.contains("未知位"), "得到：{error}");
     }
 }

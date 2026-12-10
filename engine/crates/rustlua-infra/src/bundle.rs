@@ -896,7 +896,16 @@ fn validate_block_spans(blocks: &[Block], entries: &[Entry]) -> Result<(), Bundl
     Ok(())
 }
 
+/// 单个 RLB 块/索引解压的全局上限。索引里的 `raw_len` 由容器自己声明，不能单独作为
+/// 信任边界；攻击者可以构造自洽的超大索引，让几 KB zstd 帧展开到数 GB。
+const MAX_BLOCK_DECODED_BYTES: usize = 1024 * 1024 * 1024;
+
 fn zstd_decode(frame: &[u8], limit: usize) -> Result<Vec<u8>, BundleError> {
+    zstd_decode_with_cap(frame, limit, MAX_BLOCK_DECODED_BYTES)
+}
+
+fn zstd_decode_with_cap(frame: &[u8], limit: usize, cap: usize) -> Result<Vec<u8>, BundleError> {
+    let limit = limit.min(cap);
     let mut decoder = ruzstd::decoding::StreamingDecoder::new(std::io::Cursor::new(frame))
         .map_err(|error| BundleError::Source(format!("zstd 帧头解析失败：{error}")))?;
     // 解压上限来自容器自己声明的长度（索引 `index_raw_len` / 块 `raw_len`），本不该
@@ -2524,6 +2533,18 @@ mod tests {
         );
         // 正对照：恰好等于声明长度必须通过（防"上限写成 < 而不是 >"）。
         assert_eq!(zstd_decode(&frame, 4096).unwrap(), vec![7u8; 4096]);
+    }
+
+    /// 容器声明的 raw_len 不能绕过全局上限：自洽的超大索引也必须被截停。
+    #[test]
+    fn zstd_decode_caps_attacker_declared_limit() {
+        let frame = zstd::bulk::compress(&vec![7u8; 4096], 3).unwrap();
+        let error =
+            zstd_decode_with_cap(&frame, usize::MAX, 64).expect_err("全局上限必须压过容器自报长度");
+        assert!(
+            matches!(&error, BundleError::Source(text) if text.contains("超过声明")),
+            "得到 {error:?}"
+        );
     }
 
     /// 非空块也必须被至少一个条目引用。以前只检查空块，于是"多塞一段 payload 再让
