@@ -8,6 +8,7 @@
     "runner": "本机 Windows / NVIDIA GeForce GT 1030 (0x00001D01) / D3D11",
     "browser": "Microsoft Edge 158.0.4370.61",
     "webgl2_renderer": "ANGLE (NVIDIA, NVIDIA GeForce GT 1030 (0x00001D01) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "bundle": "examples/game_api/builds/webgl/pkg/game_web_bg.wasm",
     "bundle_sha256": "25e3cad42d058800d180d998f87c236387dceca04efe0bca882e1deb1710beec",
     "runtime_report": "artifacts/logs/webgl/bundle-summary-20261211-001102.json",
     "log": "artifacts/logs/webgl/bundle-20261211-001102.log",

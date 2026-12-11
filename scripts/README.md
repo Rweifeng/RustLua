@@ -61,6 +61,7 @@
 | `verify/verify/*.ps1` | `verify.ps1` 的阶段文件（`00-context` … `89-metrics`，顺序即语义）：由入口按顺序点源、同一作用域；每个文件是「完整语句的顺序表」，不写 `exit`、不用 `$PSScriptRoot`（点源语义下会悄悄变义，见入口头部） |
 | `check-verify-stages.ps1` | 阶段结构守卫 + 结论行自测（`verify.ps1` 预检第一步调用）：阶段文件可单独解析、无 `exit`/`$PSScriptRoot`/`param()`；入口点源齐全有序；`Write-VerifyResult` 的格式、单次输出、受限原因与日志落盘 |
 | `check-gpu-suite.ps1` | GPU 套件串行门：本机 `RUSTLUA_REQUIRE_GPU=1`，CI 无 GPU 时按 `gpu_skipped` 语义显式跳过；避免并行 GPU 测试的进程级异常退出 |
+| `check-hardware-evidence-paths.mjs` | 本地硬件证据路径/哈希审计：核对 Web bundle、截图与移动端环境探针实际存在，并复算 Web bundle/截图 SHA256；CI 不保留本地 artifacts，故不进默认门 |
 | `verify-webgl.ps1` | WebGL 浏览器集成回归 |
 | `verify-webgl-bundle.ps1` | 验证真实 WebGL 包的 wasm boot、引擎宿主身份、启动场景与 grouped 容器闭包；旧 JS 世界 scene-verify 已随 B8 退役 |
 | `verify-webgl-eh.ps1` | wasm 异常处理（EH）探针门 |
