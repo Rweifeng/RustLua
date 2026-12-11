@@ -72,7 +72,37 @@ Get-FileHash -Algorithm SHA256 <导出的 APK>
 - `apk_sha256`
 - `install_run_report`
 
-## 4. 当前状态
+## 4. 登记示例（占位符，不可直接提交）
+
+```json
+{
+  "wechat": {
+    "status": "ok",
+    "required_evidence": ["device", "os", "wechat_version", "bundle_sha256", "runtime_report"],
+    "evidence": {
+      "device": "<设备型号>",
+      "os": "<系统版本>",
+      "wechat_version": "<微信版本>",
+      "bundle_sha256": "<64 位 SHA256>",
+      "runtime_report": "artifacts/logs/mobile/wechat-<日期>/runtime-report.md"
+    }
+  },
+  "android": {
+    "status": "ok",
+    "required_evidence": ["device", "os", "apk_sha256", "install_run_report"],
+    "evidence": {
+      "device": "<设备型号>",
+      "os": "Android <版本/API Level>",
+      "apk_sha256": "<64 位 SHA256>",
+      "install_run_report": "artifacts/logs/mobile/android-<日期>/install-run-report.md"
+    }
+  }
+}
+```
+
+只有占位符全部替换为真实值、原始报告可打开且本地路径/哈希审计通过后，才能把对应平台改为 `ok`。
+
+## 5. 当前状态
 
 - WebGL2：已取得本机 GT 1030 / Edge 158 硬件证据，见 `metrics/web-evidence.json`。
 - 微信：缺微信开发者工具与真机运行报告，保持 `blocked`。
