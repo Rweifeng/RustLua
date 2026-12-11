@@ -1,0 +1,78 @@
+# 微信与 Android 硬件证据采集手册（M90-02）
+
+本文给出现有硬件证据链的**真实设备采集步骤**。在设备、系统版本、工具版本、产物哈希与原始报告齐备之前，`metrics/mobile-evidence.json` 必须保持 `blocked`；不得用软件渲染、模拟器或静态闭包冒充真机通过。
+
+## 1. 通用规则
+
+1. **先固定产物**：记录发布包/APK 的 SHA256，后续截图、日志、报告都对应同一份哈希。
+2. **记录环境**：设备型号、OS 版本、微信版本或 Android API Level、构建工具版本、采集日期与操作者。
+3. **保留原始证据**：日志、截图、录屏与运行时报告保存在 `artifacts/logs/mobile/<平台>-<日期>/`，不要只留结论文字。
+4. **覆盖行为**：至少验证 boot、场景切换、输入、绘制、存档；每一步都要有可核对读数。
+5. **更新登记**：只有证据齐全后才把对应平台改为 `ok`；`blocked` 也必须保留至少一条静态/环境证据路径。
+
+## 2. 微信真机
+
+### 2.1 构建与哈希
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build/package.ps1 -ProjectRoot examples/game_api -Platform wechat-minigame -SelfTest
+Get-FileHash -Algorithm SHA256 examples/game_api/builds/wechat-minigame/launcher/pack-wasm/game_web_bg.wasm
+```
+
+同时记录 `launcher/` 的代码包文件清单与 `pack.json`，确保真机加载的是同一份发布产物。
+
+### 2.2 真机步骤
+
+1. 在微信开发者工具中导入 `launcher/`，选择真实 iOS/Android 设备。
+2. 记录设备型号、系统版本、微信版本与开发者工具版本。
+3. 启动游戏，确认 boot 完成、首屏有真实绘制；保存启动日志与截图。
+4. 至少完成一次场景切换、一次键盘/触摸输入、一次绘制变化、一次存档写入与重读。
+5. 保存调试日志、关键截图或录屏，以及每一步的运行时读数。
+
+### 2.3 登记字段
+
+`metrics/mobile-evidence.json` 的 `wechat.evidence` 必须包含：
+
+- `device`
+- `os`
+- `wechat_version`
+- `bundle_sha256`
+- `runtime_report`
+
+## 3. Android 真机
+
+### 3.1 安装工具链并构建
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build/install-android-toolchain.ps1 -InstallRoot D:/tools/android -AcceptAndroidLicenses
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build/package-android.ps1 -ProjectRoot examples/game_api -ApplicationId com.rustlua.game
+```
+
+构建完成后记录 APK 路径与 SHA256：
+
+```powershell
+Get-FileHash -Algorithm SHA256 <导出的 APK>
+```
+
+### 3.2 真机步骤
+
+1. 用 USB 连接 Android 设备，执行 `adb devices` 确认设备已授权。
+2. 安装 APK：`adb install -r <导出的 APK>`。
+3. 启动应用，记录设备型号、Android 版本/API Level 与 APK 哈希。
+4. 验证 boot、场景切换、触摸输入、绘制与存档；保存 `adb logcat`、截图或录屏。
+5. 将原始报告放进 `artifacts/logs/mobile/android-<日期>/`。
+
+### 3.3 登记字段
+
+`metrics/mobile-evidence.json` 的 `android.evidence` 必须包含：
+
+- `device`
+- `os`
+- `apk_sha256`
+- `install_run_report`
+
+## 4. 当前状态
+
+- WebGL2：已取得本机 GT 1030 / Edge 158 硬件证据，见 `metrics/web-evidence.json`。
+- 微信：缺微信开发者工具与真机运行报告，保持 `blocked`。
+- Android：缺 SDK/NDK/Gradle/cargo-ndk 与连接设备，保持 `blocked`。

@@ -118,6 +118,7 @@
 - [包体逐依赖体积归因](83-包体逐依赖体积归因.md)：wasm 发布口径的逐 crate 体积账（M84 Spine / 矢量字体栈 / 序列化单态化 / 工作区功能），以及 raw `name` 段与打包 recipe 造成的口径噪声、1.88×spine2d MSRV 阻塞：真实游戏工程使用中撞到的 G01–G10 缺口（Spine 运行期换骨/组件 PMA、动态 UI 层级与对齐、透明区 RGB、`spine.snapshot` 等），每条带本仓 `file:line` 证据、生产代价、建议补法与 M85 归属
 - [Web/微信 wasm 打包工具链的 EH 探针与 MSRV 处置](84-Web打包工具链EH探针与MSRV处置.md)：路线 A（升 ≥1.95）被真实 Edge 的混合 EH 拒绝；改走"1.88 + ignore-rust-version + CI recipe 门"，含 probe 读数与复现命令
 - [Unity 高级渲染对标与自检](86-Unity高级渲染对标与自检.md)：五支 20 叶覆盖矩阵、7 条自检修复（默认路径点光 16/ESM 未渲染级联清屏/SSAO-SSR 指标与 LDR 空跑/WebGL2 点光阴影短路/`ibl_intensity` 接线/LDR `set_post_fx`/PBR feature 漂移）与下一优先级（聚光、GI 探针、反射探针）
+- [微信与 Android 硬件证据采集手册](88-微信与Android硬件证据采集.md)：M90-02 真机取证步骤、产物哈希、环境记录、行为覆盖与登记字段
 
 ## 第三方素材
 
