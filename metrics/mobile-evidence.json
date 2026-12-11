@@ -6,7 +6,7 @@
   "platforms": {
     "wechat": {
       "status": "blocked",
-      "reason": "当前只有发布包静态闭包与 Node harness 证据；微信真机上的 boot、场景切换、输入、绘制与存档尚未验收。",
+      "reason": "当前只有发布包静态闭包与 Node harness 证据；本机未安装微信开发者工具，微信真机上的 boot、场景切换、输入、绘制与存档尚未验收。",
       "since": "2026-12-10",
       "review_by": "2027-03-31",
       "required_evidence": ["device", "os", "wechat_version", "bundle_sha256", "runtime_report"],
@@ -14,7 +14,7 @@
     },
     "android": {
       "status": "blocked",
-      "reason": "本机缺 Android SDK/NDK、Gradle 与 cargo-ndk，APK 构建和真机安装运行均未验证。",
+      "reason": "本机缺 Android SDK/NDK、Gradle 与 cargo-ndk；LDPlayer adb 可用但无连接设备，APK 构建和真机安装运行均未验证。",
       "since": "2026-12-10",
       "review_by": "2027-03-31",
       "required_evidence": ["device", "os", "apk_sha256", "install_run_report"],
