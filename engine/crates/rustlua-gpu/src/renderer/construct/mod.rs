@@ -1611,9 +1611,10 @@ pub(super) fn preprocessed_variant(
 /// 平台相关的 shader feature（仅原生目标定义）。
 ///
 /// - `DEPTH_TEXTURE_LOAD`：可以 `textureLoad` 深度纹理（GLSL 降级没有对应物；wasm 上要用
-///   硬件比较 PCF / 常数深度替代）。
+///   硬件比较 PCF / 常数深度替代）。原生 GL 的 depth-load 能力是独立问题，不能与 point cube 混判。
 /// - `CUBE_ARRAY_SHADOWS`：可以绑定并采样 `texture_depth_cube_array`（点光 cube 阴影）。
 ///   WebGL2 不支持 cube map array；wasm 上点光阴影不参与着色，绑定组也去掉那三个条目。
+///   wgpu-hal 的原生 GLES adapter 声明 `CUBE_ARRAY_TEXTURES`；ESM 排除 GL 是因为 depth-load，不能此外推。
 /// - `VERTEX_TANGENT`：PBR 顶点着色器可以把切线经 inter-stage 传给片元。WebGL2 的
 ///   inter-stage 分量上限是 31，PBR 原布局正好 32（3+4+2+3+4+4+12）；wasm 上不传切线，
 ///   片元用 `dpdx/dpdy` 重建切线基，布局降到 28。
@@ -1629,6 +1630,7 @@ pub(super) const PLATFORM_SHADER_FEATURES: &[&str] = &[];
 ///
 /// WebGL2 没有 cube map array（`CUBE_TEXTURES_ARRAY` feature），绑定组里出现 CubeArray 视图会让
 /// 网格管线创建失败。wasm 上这三条绑定连同着色器声明一起去掉；方向光 CSM 阴影不受影响。
+/// 这不是 ESM 的 depth-load 判定：原生 GL 的 point cube 保持启用，但尚缺真机运行验证。
 pub(super) fn platform_keeps_point_shadow_cube() -> bool {
     !cfg!(target_arch = "wasm32")
 }
