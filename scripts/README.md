@@ -60,6 +60,7 @@
 | `verify.ps1` | **唯一总门**：文档门、cargo 三件套、`game --check`/`editor --check`、headless 回归、发布闭包回归、微信产物静态验收、Web/基准门。入口只留参数、模式开关、编排骨架与结论行收口 |
 | `verify/verify/*.ps1` | `verify.ps1` 的阶段文件（`00-context` … `89-metrics`，顺序即语义）：由入口按顺序点源、同一作用域；每个文件是「完整语句的顺序表」，不写 `exit`、不用 `$PSScriptRoot`（点源语义下会悄悄变义，见入口头部） |
 | `check-verify-stages.ps1` | 阶段结构守卫 + 结论行自测（`verify.ps1` 预检第一步调用）：阶段文件可单独解析、无 `exit`/`$PSScriptRoot`/`param()`；入口点源齐全有序；`Write-VerifyResult` 的格式、单次输出、受限原因与日志落盘 |
+| `check-gpu-suite.ps1` | GPU 套件串行门：本机 `RUSTLUA_REQUIRE_GPU=1`，CI 无 GPU 时按 `gpu_skipped` 语义显式跳过；避免并行 GPU 测试的进程级异常退出 |
 | `verify-webgl.ps1` | WebGL 浏览器集成回归 |
 | `verify-webgl-bundle.ps1` | 验证真实发布出来的 WebGL 包能启动并跑通场景切换（含 grouped 产物的容器内容闭包） |
 | `verify-webgl-eh.ps1` | wasm 异常处理（EH）探针门 |

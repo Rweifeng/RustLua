@@ -10,8 +10,13 @@ if (-not $SkipTests) {
     Write-Step "AI deterministic replay"
     Invoke-Checked cargo @("test", "-p", "editor", "--bin", "editor", "--all-features", "ai_host::tests::replay_fixture_is_deterministic_across_fresh_sessions")
 
-    Write-Step "Workspace tests"
-    Invoke-Checked cargo @("test", "--workspace", "--all-features")
+    Write-Step "Workspace tests (excluding GPU crate)"
+    Invoke-Checked cargo @("test", "--workspace", "--all-features", "--exclude", "rustlua-gpu")
+
+    # M90-02：GPU 套件并行跑在本机 GT 1030 / WARP 上都出现过进程级异常退出（exit 2173）。
+    # 单独串行跑，且本机要求真实 GPU；CI 无 GPU 时按测试自身的 gpu_skipped 语义显式跳过。
+    Write-Step "GPU suite (single-thread, required GPU locally)"
+    Invoke-Checked powershell @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $projectRoot "scripts/verify/check-gpu-suite.ps1"))
 
 }
 
