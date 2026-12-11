@@ -984,7 +984,7 @@ R07-3 的 instanced quad 一直在世界 XY 平面上展开：2D 正交相机下
    `ssao_flag_is_reported_only_when_the_pass_actually_runs` /
    `ssr_flag_is_reported_only_when_the_pass_actually_runs`。
 4. **WebGL2 点光阴影短路**：没有 cube array 时 `point_shadows` 直接不录 pass（首次告警一次），
-   不再白跑 48 个面；受支持的原生后端恒真、行为不变。原生 GL 后端当前不受支持（ESM 已显式排除），点光阴影能力仍需按 backend 进一步收口。
+   不再白跑 48 个面；受支持的原生后端恒真、行为不变。原生 GL 的 ESM 因深度 `textureLoad` 无 GLSL 对应物而排除，但点光 cube 分支只用 `textureSampleCompare`/`textureSample`，不能此外推为不支持；wgpu-hal 的 GLES adapter 声明 `CUBE_ARRAY_TEXTURES`。当前原生 GL point cube 保持启用，尚缺真机运行验证。
 5. **`ibl_intensity` 接线**：见 §3.4。
 6. **`set_post_fx` 在默认 LDR 帧上生效（P3-R312，docs/86 D1）**：此前 `set_post_fx` 只写
    `self.vignette/self.grain`，离屏后处理路线只认 `PostProcess`，LDR 帧上暗角/颗粒静默无效。现在
