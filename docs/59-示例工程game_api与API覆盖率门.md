@@ -20,8 +20,8 @@
 
 旧的玩法型场景（`arena` / `production` / `menu` / `game3d` / `ui_layout` / `tilemap` /
 `effects` / `stress` / `resources` / `persistence` / `data_inventory` / `gameplay_api` /
-`ui_dynamic` / `physics3d`）已删除：**玩法样板继续由 `examples/game_jhyt` 承担**，
-`game_api` 只做 API 演示，两个工程的定位因此不再重叠。
+`ui_dynamic` / `physics3d`）已删除：`game_api` 只做 API 演示，`game_jhyt` 已迁出仓库，
+当前唯一随仓库发布的示例工程是 `game_api`。
 
 ## 2. 场景 ↔ 模块映射
 
@@ -91,7 +91,7 @@ examples/game_api/
 |---|---|
 | `sample_project_runs_every_scene_headless` | 场景文件从 `scenes/` **目录读**（不再手抄名单）：逐个加载 + 实例化 + 步进 3 步，任何 Lua 报错直接判红 |
 | `sample_project_scripts_all_compile` | `scripts/**/*.lua` 全部能编译（只编译不执行，秒级） |
-| `sample_project_demos_cover_every_lua_api` | **API 覆盖率**：运行期导出 `_G` 里的模块表与函数名（40 表 / 270 个），逐个要求在演示脚本里找到真实调用点 |
+| `sample_project_demos_cover_every_lua_api` | **API 覆盖率**：运行期导出 `_G` 里的模块表与函数名（52 表 / 446 个），逐个要求在演示脚本里找到真实调用点 |
 | `sample_project_scenes_cover_every_runtime_component` | **组件覆盖率**：`ComponentId::ALL`（32 个运行时组件）每个都要在某个场景里出现 |
 | `sample_project_index_menu_lists_every_scene` | `demos.lua` ↔ `scenes/*.scene` ↔ 入口菜单卡片三方一致 |
 | `sample_project_index_click_opens_the_demo` | 逐个走"点击卡片 → `scene.load` → 过渡 → 新场景的演示模块 `on_create` + 一帧 `update`" |
@@ -137,13 +137,13 @@ examples/game_api/
    每个场景逐实体断言"`parent` 作组织关系"与"`parent` 作局部空间"两种解释下世界位置相同，
    它**不读 `meta spatial`**。因此示例场景里的父子对都把父放在 (0,0,0)（父子同位置），
    要演示"子跟着父走"就在运行期用 `transform.move` 移动父。
-2. **不是每个组件都能写进场景**。`typed_scene` 只认识 `ComponentId::ALL` 里的 21 个组件，
+2. **不是每个组件都能写进场景**。`typed_scene` 只认识 `ComponentId::ALL` 里的 32 个组件，
    而 `compiles_every_project_scene_and_matches_serialized_extraction` 会断言"源组件数 ==
    typed 组件数"，所以下列组件的差异会被判红：
    - `Visibility`：**运行时没有 typed 分支**，场景里写了会导致数量不一致 → 只能由 Lua
      `visibility.set` 在运行期挂上（`main.scene` 就是这么演示的）；
    - `UiBindings` / `UiAnimation`：只有 schema（编辑器 UI Designer 侧），运行时不消费；
-   - `ButtonStates`：运行时零消费方（编辑器读），写进场景只是"给编辑器看的五态配置"。
+   - `ButtonStates`：运行时消费 tint/transition 等状态（`mesh_ui.rs` / `ui_input.rs`），场景配置不是"只给编辑器看"。
 
 ## 8. 重建过程中发现并修掉的真问题
 

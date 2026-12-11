@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "comment": "微信/Android 真机运行时证据登记（M90-02）。status=ok 必须给 required_evidence 的每一项；status=blocked 必须带 reason/since/review_by，过期仍 blocked 由 check-hardware-evidence-policy.mjs 判红。WebGL2 继续由 metrics/web-evidence.json 单独登记，同一门统一裁定。",
-  "updated": "2026-12-10",
+  "updated": "2026-12-11",
   "owner": "发布负责人（真机与工具链决策）",
   "platforms": {
     "wechat": {
@@ -10,7 +10,10 @@
       "since": "2026-12-10",
       "review_by": "2027-03-31",
       "required_evidence": ["device", "os", "wechat_version", "bundle_sha256", "runtime_report"],
-      "evidence": {}
+      "evidence": {
+        "static_report": "artifacts/logs/quality/verify-20261210-234430.log",
+        "environment_probe": "metrics/mobile-evidence/wechat-environment-20261211.md"
+      }
     },
     "android": {
       "status": "blocked",
@@ -18,7 +21,9 @@
       "since": "2026-12-10",
       "review_by": "2027-03-31",
       "required_evidence": ["device", "os", "apk_sha256", "install_run_report"],
-      "evidence": {}
+      "evidence": {
+        "environment_probe": "metrics/mobile-evidence/android-environment-20261211.md"
+      }
     }
   }
 }

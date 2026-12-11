@@ -225,8 +225,8 @@ RustLua 引擎编辑器 · 绿色版运行说明
      注意这是**开发态**运行（实时读 scenes\scripts\assets，会在工程目录下建 .cache\），
      目的是验证运行时能起来；samples\game_api 是交互式 API 演示，按 Q 退出。
   4) 命令行自检（不需要显卡、不需要开窗口）：
-       editor.exe --gui-smoke            合成输入 GUI 用例（29 个，全过退出码 0）
-       editor.exe --perf-baseline        性能基线与不变量（31 个场景）
+       editor.exe --gui-smoke            合成输入 GUI 用例（43 个，全过退出码 0）
+       editor.exe --perf-baseline        性能基线与不变量（37 个场景）
        editor.exe --project samples\game_api --check    工程审计（schema_errors 应为 0）
 
 三、跨机验收建议按这个顺序看

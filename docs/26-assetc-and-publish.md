@@ -45,15 +45,13 @@ wechat_appid = "wx0123456789abcdef"   # 微信小游戏 appid（编辑器发布�
 
 退出码：`0` 成功、`1` 失败。
 
-`package` 另有资源包形态：`--bundle none|single`（默认 `none` = 本文描述的目录形态）、
-`--fast`（单包用 zstd L3）。`--bundle single` 把整棵数据树收进
-`bundles/all-<hash8>.rlb`（块压缩 + 尾部索引），输出根只留 `project.toml` + 清单 +
-`package-report.json` 骨架。格式、分组与迁移计划见 [资源分包压缩与打包方案](67-资源分包压缩与打包方案.md)；
-单包形态下 `--compress` 无效果（压缩由容器逐块决定）、`--encrypt` 暂不支持（块级 AEAD 在批 F）。
-运行时**已能读单包**（批 B）：`game --pack <单包>` 启动时自动挂载 `bundles/*.rlb`，`--check` 走容器
-（输出 `game_bundles_mounted bundles=… entries=…` 后 `game_check_ok`）。
-但**发布脚本与默认值还没切**：`package.ps1` 与 `first-screen-pack.js` 仍在按目录形态操作 `pack/`，
-所以本文其余章节描述的仍是目录形态的行为（切换在批 C）。
+`package` 的资源包形态为 `--bundle none|single|grouped`（CLI 默认 `none` = 目录形态；
+`package.ps1` 默认 `grouped`）。`single` 把整棵数据树收进 `bundles/all-<hash8>.rlb`，
+`grouped` 按核心/资产等组生成多个容器；两者都使用块压缩 + 尾部索引，输出根保留
+`project.toml`、清单与 `package-report.json` 骨架。格式、分组与迁移计划见
+[资源分包压缩与打包方案](67-资源分包压缩与打包方案.md)。容器逐块决定压缩，`--compress`
+只用于目录形态且与容器形态互斥；`--encrypt` 在 `single/grouped` 下走块级 AEAD。
+运行时 `game --pack <容器包>` 会自动挂载 `bundles/*.rlb`，`--check` 走容器读取路径。
 
 ### 扫描范围
 
@@ -169,7 +167,7 @@ RustLua <flags> [12B nonce] <payload>
 4. 用 `game.exe --pack <pack> --check` 做无窗口完整性校验（退出码 0 = 通过）；`-SelfTest` 把包复制到带空格的临时目录再校验，验证目录隔离（无源码/无 target 依赖）。web 平台的 `-SelfTest` 改为断言静态产物齐全，并（小游戏）在隔离目录里跑一次无头运行时验证。
 5. 生成 `run.txt`（运行说明）、`build-info.txt`（引擎版本、toolchain、内容清单）。发布包判定标记由包内 `project.toml` 的 `release = true` 承担（旧 `release.toml` 已退役）：`package.ps1` 从工程根复制 `project.toml` 进 `pack/`，随后**由脚本向包内副本追加** `release = true`（工程源那份不带、也不该带这个键——它是发布形态标记，不是开发配置），追加后立刻回读该文件，读不到就 `throw`；`-PublishName` 自定义发布名时再追加 `publish_name` 键。只有 pc 形态注入：webgl/微信没有文件系统（`user_dir::platform_data_dir` 在 wasm 上是虚拟根 `/rustlua-user`），翻开 packaged 形态等于换掉它们 settings 的落点。第 4 步的 `game --check` 会打印 `player_data_roots packaged=… save_dir=… settings_dir=…`，发布后**必须看这一行**：2026-10-07 退役 `release.toml` 时漏了注入，PC 包实测以 `packaged=false` 运行（存档/日志写进 `pack/.cache`，`%APPDATA%\<app>\project.toml` 的玩家设置与首次播种整条不走），而当时的 build-info 文案已硬编码写着 `release=true`。
 
-**平台差异**：web 平台共用 `plugins/webgl/web-runtime.js`，该 JS 运行时只读明文 `pack/`，因此 `-Encrypt`/`-Compress` 仅对 PC 有效；对 web 平台传这两个开关会被脚本直接拒绝（避免产出跑不起来的包）。
+**平台差异**：web/微信在容器形态（`single/grouped`）下可读取块级压缩与 AEAD 解密后的资源；只有目录形态（`BundleMode=none`）拒绝 `-Encrypt`/`-Compress`，避免产出运行时读不了的明文目录包。
 
 **主包 + 单分包（小游戏默认形态）**。`-AssetPack subpackage`（微信平台不传时的默认值）先把首屏资源
 从 `pack/` **搬**到兄弟目录 `mainpack/`（搬运依据是 `scripts/build/first-screen-pack.js` 生成的 `pack.json`，
@@ -260,7 +258,7 @@ save_version=2
 ```
 
 - **构建阶段**：`scripts/build/package.ps1` 把所有产物写进 `.staging-*`（assetc 打包、运行器/字体/文档、
-  `release.toml`、`deps.txt`、`build-info.txt`、`run.txt`、pack 自检）。此阶段失败 → 丢弃 staging，
+  包内 `project.toml`（PC 注入 `release=true`）、`deps.txt`、`build-info.txt`、`run.txt`、pack 自检）。此阶段失败 → 丢弃 staging，
   打印 `==> Release failed before swap; existing release kept at <dir>`，旧版本原样可用。
 - **替换阶段**：旧内容整体重命名进 `.backup-*`（同卷重命名，原子），再把 staging 顶层项重命名进最终目录，
   最后删除 backup 与 staging；成功打印 `==> Release swapped in: N entries replaced, M entries moved aside`。

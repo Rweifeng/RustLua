@@ -1012,7 +1012,7 @@ LDR `set_post_fx` 的 D1 已在本轮修复，D2 的暗角入口收敛仍待处�
 
 ## 5. 编辑器支持
 
-- 编辑器 3D 视口（透视）支持轨道导航与 Gizmo（平移已实现，旋转/缩放后置，见 [ADR-0010](02-technical-decisions.md#adr-0010m9-编辑器-3d-gizmo-首版只做平移)）。
+- 编辑器 3D 视口（透视）支持轨道导航与平移/旋转/缩放 Gizmo；[ADR-0010](02-technical-decisions.md#adr-0010m9-编辑器-3d-gizmo-首版只做平移) 的“首版只做平移”是历史决策，现已被后续实现取代。
 - Inspector 可编辑 `Transform3D`、`MeshRenderer`、`Camera3D`、`Light`、`Collider3D` 字段；
   `Environment`（P3-R03-4）注册了 typed schema，由**通用** schema 编辑器接管（没有手写面板，
   也没有 match 分支），字段为 `map`（工程内相对路径 + `.rlenv`/`.hdr` 资产选择器）、

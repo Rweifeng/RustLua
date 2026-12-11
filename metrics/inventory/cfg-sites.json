@@ -1,15 +1,15 @@
 {
   "schema": 1,
-  "generated_at": "2026-11-26T05:10:51.835Z",
+  "generated_at": "2026-12-11T06:35:20.654Z",
   "counts": {
-    "wasm_attrs": 70,
-    "wasm_macros": 4,
-    "not_wasm_attrs": 88,
-    "platform": 69,
-    "feature": 94,
-    "test": 435,
+    "wasm_attrs": 72,
+    "wasm_macros": 7,
+    "not_wasm_attrs": 95,
+    "platform": 73,
+    "feature": 97,
+    "test": 446,
     "other": 6,
-    "total": 766
+    "total": 796
   },
   "sites": [
     {
@@ -843,6 +843,16 @@
       "attr_or_macro": "attr"
     },
     {
+      "key": "editor|crates/editor/src/main.rs|test||3",
+      "crate": "editor",
+      "file": "crates/editor/src/main.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 3,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
       "key": "editor|crates/editor/src/main.rs|windows, windows_subsystem = \"windows\"||1",
       "crate": "editor",
       "file": "crates/editor/src/main.rs",
@@ -859,6 +869,36 @@
       "predicate": "test",
       "item": "(none)",
       "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "editor|crates/editor/src/notifications.rs|test||1",
+      "crate": "editor",
+      "file": "crates/editor/src/notifications.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "editor|crates/editor/src/notifications.rs|test||2",
+      "crate": "editor",
+      "file": "crates/editor/src/notifications.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 2,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "editor|crates/editor/src/notifications.rs|test||3",
+      "crate": "editor",
+      "file": "crates/editor/src/notifications.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 3,
       "kind": "test",
       "attr_or_macro": "attr"
     },
@@ -1163,6 +1203,16 @@
       "attr_or_macro": "attr"
     },
     {
+      "key": "editor|crates/editor/src/panels/lua_debugger.rs|test||1",
+      "crate": "editor",
+      "file": "crates/editor/src/panels/lua_debugger.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
       "key": "editor|crates/editor/src/panels/lua_source_view.rs|test||1",
       "crate": "editor",
       "file": "crates/editor/src/panels/lua_source_view.rs",
@@ -1299,6 +1349,36 @@
       "predicate": "test",
       "item": "(none)",
       "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "editor|crates/editor/src/panels/scene_view/bounds_3d.rs|test||1",
+      "crate": "editor",
+      "file": "crates/editor/src/panels/scene_view/bounds_3d.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "editor|crates/editor/src/panels/scene_view/frame.rs|test||1",
+      "crate": "editor",
+      "file": "crates/editor/src/panels/scene_view/frame.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "editor|crates/editor/src/panels/scene_view/frame.rs|test||2",
+      "crate": "editor",
+      "file": "crates/editor/src/panels/scene_view/frame.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 2,
       "kind": "test",
       "attr_or_macro": "attr"
     },
@@ -2063,6 +2143,16 @@
       "attr_or_macro": "attr"
     },
     {
+      "key": "engine|crates/engine/src/host/mod.rs|test||3",
+      "crate": "engine",
+      "file": "crates/engine/src/host/mod.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 3,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
       "key": "engine|crates/engine/src/host/profile_capture.rs|test||1",
       "crate": "engine",
       "file": "crates/engine/src/host/profile_capture.rs",
@@ -2103,12 +2193,52 @@
       "attr_or_macro": "attr"
     },
     {
+      "key": "engine|crates/engine/src/host/runtime_scene/fonts.rs|not(target_arch = \"wasm32\")||2",
+      "crate": "engine",
+      "file": "crates/engine/src/host/runtime_scene/fonts.rs",
+      "predicate": "not(target_arch = \"wasm32\")",
+      "item": "(none)",
+      "occurrence": 2,
+      "kind": "not-wasm",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "engine|crates/engine/src/host/runtime_scene/fonts.rs|not(target_arch = \"wasm32\")||3",
+      "crate": "engine",
+      "file": "crates/engine/src/host/runtime_scene/fonts.rs",
+      "predicate": "not(target_arch = \"wasm32\")",
+      "item": "(none)",
+      "occurrence": 3,
+      "kind": "not-wasm",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "engine|crates/engine/src/host/runtime_scene/fonts.rs|not(target_arch = \"wasm32\")||4",
+      "crate": "engine",
+      "file": "crates/engine/src/host/runtime_scene/fonts.rs",
+      "predicate": "not(target_arch = \"wasm32\")",
+      "item": "(none)",
+      "occurrence": 4,
+      "kind": "not-wasm",
+      "attr_or_macro": "attr"
+    },
+    {
       "key": "engine|crates/engine/src/host/runtime_scene/fonts.rs|target_arch = \"wasm32\"||1",
       "crate": "engine",
       "file": "crates/engine/src/host/runtime_scene/fonts.rs",
       "predicate": "target_arch = \"wasm32\"",
       "item": "(none)",
       "occurrence": 1,
+      "kind": "wasm",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "engine|crates/engine/src/host/runtime_scene/fonts.rs|target_arch = \"wasm32\"||2",
+      "crate": "engine",
+      "file": "crates/engine/src/host/runtime_scene/fonts.rs",
+      "predicate": "target_arch = \"wasm32\"",
+      "item": "(none)",
+      "occurrence": 2,
       "kind": "wasm",
       "attr_or_macro": "attr"
     },
@@ -2793,6 +2923,16 @@
       "attr_or_macro": "attr"
     },
     {
+      "key": "game|crates/game/src/lib.rs|not(windows)||1",
+      "crate": "game",
+      "file": "crates/game/src/lib.rs",
+      "predicate": "not(windows)",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "platform",
+      "attr_or_macro": "attr"
+    },
+    {
       "key": "game|crates/game/src/lib.rs|target_os = \"android\"||1",
       "crate": "game",
       "file": "crates/game/src/lib.rs",
@@ -2830,6 +2970,36 @@
       "item": "(none)",
       "occurrence": 1,
       "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "game|crates/game/src/lib.rs|windows||1",
+      "crate": "game",
+      "file": "crates/game/src/lib.rs",
+      "predicate": "windows",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "platform",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "game|crates/game/src/main.rs|any(target_os = \"macos\", target_os = \"ios\", target_os = \"android\")||1",
+      "crate": "game",
+      "file": "crates/game/src/main.rs",
+      "predicate": "any(target_os = \"macos\", target_os = \"ios\", target_os = \"android\")",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "platform",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "game|crates/game/src/main.rs|not(any(target_os = \"macos\", target_os = \"ios\", target_os = \"android\"))||1",
+      "crate": "game",
+      "file": "crates/game/src/main.rs",
+      "predicate": "not(any(target_os = \"macos\", target_os = \"ios\", target_os = \"android\"))",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "platform",
       "attr_or_macro": "attr"
     },
     {
@@ -4973,12 +5143,52 @@
       "attr_or_macro": "attr"
     },
     {
+      "key": "rustlua-gpu|crates/rustlua-gpu/src/renderer/construct/esm.rs|target_arch = \"wasm32\"||1",
+      "crate": "rustlua-gpu",
+      "file": "crates/rustlua-gpu/src/renderer/construct/esm.rs",
+      "predicate": "target_arch = \"wasm32\"",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "wasm",
+      "attr_or_macro": "macro"
+    },
+    {
+      "key": "rustlua-gpu|crates/rustlua-gpu/src/renderer/construct/esm.rs|target_arch = \"wasm32\"||2",
+      "crate": "rustlua-gpu",
+      "file": "crates/rustlua-gpu/src/renderer/construct/esm.rs",
+      "predicate": "target_arch = \"wasm32\"",
+      "item": "(none)",
+      "occurrence": 2,
+      "kind": "wasm",
+      "attr_or_macro": "macro"
+    },
+    {
+      "key": "rustlua-gpu|crates/rustlua-gpu/src/renderer/construct/esm.rs|test||1",
+      "crate": "rustlua-gpu",
+      "file": "crates/rustlua-gpu/src/renderer/construct/esm.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
       "key": "rustlua-gpu|crates/rustlua-gpu/src/renderer/construct/mod.rs|not(target_arch = \"wasm32\")||1",
       "crate": "rustlua-gpu",
       "file": "crates/rustlua-gpu/src/renderer/construct/mod.rs",
       "predicate": "not(target_arch = \"wasm32\")",
       "item": "(none)",
       "occurrence": 1,
+      "kind": "not-wasm",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "rustlua-gpu|crates/rustlua-gpu/src/renderer/construct/mod.rs|not(target_arch = \"wasm32\")||10",
+      "crate": "rustlua-gpu",
+      "file": "crates/rustlua-gpu/src/renderer/construct/mod.rs",
+      "predicate": "not(target_arch = \"wasm32\")",
+      "item": "(none)",
+      "occurrence": 10,
       "kind": "not-wasm",
       "attr_or_macro": "attr"
     },
@@ -5033,6 +5243,36 @@
       "attr_or_macro": "attr"
     },
     {
+      "key": "rustlua-gpu|crates/rustlua-gpu/src/renderer/construct/mod.rs|not(target_arch = \"wasm32\")||7",
+      "crate": "rustlua-gpu",
+      "file": "crates/rustlua-gpu/src/renderer/construct/mod.rs",
+      "predicate": "not(target_arch = \"wasm32\")",
+      "item": "(none)",
+      "occurrence": 7,
+      "kind": "not-wasm",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "rustlua-gpu|crates/rustlua-gpu/src/renderer/construct/mod.rs|not(target_arch = \"wasm32\")||8",
+      "crate": "rustlua-gpu",
+      "file": "crates/rustlua-gpu/src/renderer/construct/mod.rs",
+      "predicate": "not(target_arch = \"wasm32\")",
+      "item": "(none)",
+      "occurrence": 8,
+      "kind": "not-wasm",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "rustlua-gpu|crates/rustlua-gpu/src/renderer/construct/mod.rs|not(target_arch = \"wasm32\")||9",
+      "crate": "rustlua-gpu",
+      "file": "crates/rustlua-gpu/src/renderer/construct/mod.rs",
+      "predicate": "not(target_arch = \"wasm32\")",
+      "item": "(none)",
+      "occurrence": 9,
+      "kind": "not-wasm",
+      "attr_or_macro": "attr"
+    },
+    {
       "key": "rustlua-gpu|crates/rustlua-gpu/src/renderer/construct/mod.rs|target_arch = \"wasm32\"||1",
       "crate": "rustlua-gpu",
       "file": "crates/rustlua-gpu/src/renderer/construct/mod.rs",
@@ -5041,6 +5281,26 @@
       "occurrence": 1,
       "kind": "wasm",
       "attr_or_macro": "attr"
+    },
+    {
+      "key": "rustlua-gpu|crates/rustlua-gpu/src/renderer/construct/mod.rs|target_arch = \"wasm32\"||2",
+      "crate": "rustlua-gpu",
+      "file": "crates/rustlua-gpu/src/renderer/construct/mod.rs",
+      "predicate": "target_arch = \"wasm32\"",
+      "item": "(none)",
+      "occurrence": 2,
+      "kind": "wasm",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "rustlua-gpu|crates/rustlua-gpu/src/renderer/construct/mod.rs|target_arch = \"wasm32\"||3",
+      "crate": "rustlua-gpu",
+      "file": "crates/rustlua-gpu/src/renderer/construct/mod.rs",
+      "predicate": "target_arch = \"wasm32\"",
+      "item": "(none)",
+      "occurrence": 3,
+      "kind": "wasm",
+      "attr_or_macro": "macro"
     },
     {
       "key": "rustlua-gpu|crates/rustlua-gpu/src/renderer/construct/mod.rs|test||1",
@@ -5159,6 +5419,16 @@
       "predicate": "test",
       "item": "(none)",
       "occurrence": 3,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "rustlua-gpu|crates/rustlua-gpu/src/renderer/mod.rs|test||4",
+      "crate": "rustlua-gpu",
+      "file": "crates/rustlua-gpu/src/renderer/mod.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 4,
       "kind": "test",
       "attr_or_macro": "attr"
     },
@@ -6943,6 +7213,26 @@
       "attr_or_macro": "attr"
     },
     {
+      "key": "rustlua-scripting|crates/rustlua-scripting/src/script/api/render_tuning.rs|feature = \"3d\"||17",
+      "crate": "rustlua-scripting",
+      "file": "crates/rustlua-scripting/src/script/api/render_tuning.rs",
+      "predicate": "feature = \"3d\"",
+      "item": "(none)",
+      "occurrence": 17,
+      "kind": "feature",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "rustlua-scripting|crates/rustlua-scripting/src/script/api/render_tuning.rs|feature = \"3d\"||18",
+      "crate": "rustlua-scripting",
+      "file": "crates/rustlua-scripting/src/script/api/render_tuning.rs",
+      "predicate": "feature = \"3d\"",
+      "item": "(none)",
+      "occurrence": 18,
+      "kind": "feature",
+      "attr_or_macro": "attr"
+    },
+    {
       "key": "rustlua-scripting|crates/rustlua-scripting/src/script/api/render_tuning.rs|feature = \"3d\"||2",
       "crate": "rustlua-scripting",
       "file": "crates/rustlua-scripting/src/script/api/render_tuning.rs",
@@ -7179,6 +7469,16 @@
       "predicate": "feature = \"3d\"",
       "item": "(none)",
       "occurrence": 2,
+      "kind": "feature",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "rustlua-scripting|crates/rustlua-scripting/src/script/tests/render_tuning.rs|feature = \"3d\"||1",
+      "crate": "rustlua-scripting",
+      "file": "crates/rustlua-scripting/src/script/tests/render_tuning.rs",
+      "predicate": "feature = \"3d\"",
+      "item": "(none)",
+      "occurrence": 1,
       "kind": "feature",
       "attr_or_macro": "attr"
     },

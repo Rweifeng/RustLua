@@ -8,7 +8,7 @@
 > 基线读数（2026-12-10 工作区）：
 > - 运行期 Lua API 面 **52 个模块表 / 446 个函数**（`rustlua-scripting/src/api_surface_snapshot/lua_api_surface.json`）；
 > - 运行时组件 **32 个**（`ComponentId::ALL`）；
-> - 能力图谱 **64 条能力 / 8 个分组**（`examples/game_api/scripts/capabilities.lua`，由门 `--check` 计数）；
+> - 能力图谱 **67 条能力 / 8 个分组**（`examples/game_api/scripts/capabilities.lua`，由门 `--check` 计数）；
 > - `cargo test -p engine --lib sample_project` **16 条工程门全绿**（12 条 2.0 门 + 4 条 3.0 门）。
 >
 > 前置阅读：[docs/74](74-game_api演示工程2.0.md)（Lab 框架与步骤模型）、
@@ -33,7 +33,7 @@
 
 | # | 标准 | 落地方式 | 怎么证明 |
 |---|---|---|---|
-| 1 | **能力可指认** | `scripts/capabilities.lua`：64 条能力，每条写 `scene` / `step` / `setting` / `components` / `api` / 证据 | `sample_project_capability_catalog_is_complete` |
+| 1 | **能力可指认** | `scripts/capabilities.lua`：67 条能力，每条写 `scene` / `step` / `setting` / `components` / `api` / 证据 | `sample_project_capability_catalog_is_complete` |
 | 2 | **能力不回退** | 每条能力的场景必须登记在 `demos.lua`、步骤必须真实存在于演示模块 | 同上（逐个 `require` 模块读 `M.steps`） |
 | 3 | **渲染能力有单一真源** | `RenderSettings` 的每个布尔开档必须在图谱里有 `setting` 条目；`[render]` 项目键与 `.sgraph` 真解析 | `sample_project_render_capabilities_are_demonstrated` |
 | 4 | **UI 能力分两层核对** | 运行时 UI 组件（`ComponentId::ALL`）+ `ui.*` 控件/状态 API 都必须被条目认领 | `sample_project_ui_capabilities_are_demonstrated` |

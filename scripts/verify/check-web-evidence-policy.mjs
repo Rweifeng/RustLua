@@ -22,6 +22,14 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..');
 const REGISTRY_REL = 'metrics/web-evidence.json';
+const REQUIRED_EVIDENCE = [
+  'runner',
+  'browser',
+  'bundle_sha256',
+  'runtime_report',
+  'screenshot',
+  'screenshot_sha256',
+];
 
 /** 读登记并做结构校验；返回 { status, blocked } 或抛错。 */
 export function readRegistry(repoRoot) {
@@ -43,6 +51,16 @@ export function readRegistry(repoRoot) {
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(blocked.review_by)) {
       throw new Error(`blocked.review_by 必须是 YYYY-MM-DD（实际 ${blocked.review_by}）`);
+    }
+  } else {
+    const evidence = data?.evidence;
+    if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) {
+      throw new Error('status=ok 时必须有 evidence 对象');
+    }
+    for (const key of REQUIRED_EVIDENCE) {
+      if (typeof evidence[key] !== 'string' || evidence[key].trim().length === 0) {
+        throw new Error(`status=ok 但缺少 evidence.${key}`);
+      }
     }
   }
   return { status, blocked: data?.blocked };
@@ -90,6 +108,7 @@ function selfTest() {
   const future = new Date(Date.now() + 24 * 3600 * 1000);
   const past = new Date(Date.now() - 24 * 3600 * 1000);
   const iso = (d) => d.toISOString().slice(0, 10);
+  const okEvidence = Object.fromEntries(REQUIRED_EVIDENCE.map((key) => [key, `self-test-${key}`]));
 
   // 1 绿：blocked 且未到期
   {
@@ -113,12 +132,12 @@ function selfTest() {
     const errs = audit(reg, new Date());
     cases.push({ name: 'blocked_expired_is_red', ok: errs.length === 1, errors: errs });
   }
-  // 3 绿：status=ok
+  // 3 绿：status=ok 且必填证据齐全
   {
-    const root = write('green-ok', { schema: 1, status: 'ok' });
+    const root = write('green-ok', { schema: 1, status: 'ok', evidence: okEvidence });
     const reg = readRegistry(root);
     const errs = audit(reg, new Date());
-    cases.push({ name: 'ok_is_green', ok: errs.length === 0, errors: errs });
+    cases.push({ name: 'ok_with_all_evidence_is_green', ok: errs.length === 0, errors: errs });
   }
   // 4 红：格式坏（缺 review_by）
   {
@@ -135,6 +154,17 @@ function selfTest() {
     }
     cases.push({ name: 'malformed_is_red', ok: threw, errors: [] });
   }
+  // 5 红：status=ok 但缺硬件证据字段
+  {
+    const root = write('red-ok-missing-evidence', { schema: 1, status: 'ok', evidence: {} });
+    let threw = false;
+    try {
+      readRegistry(root);
+    } catch {
+      threw = true;
+    }
+    cases.push({ name: 'ok_missing_evidence_is_red', ok: threw, errors: [] });
+  }
 
   fs.rmSync(dir, { recursive: true, force: true });
   const failed = cases.filter((c) => !c.ok);
@@ -146,7 +176,7 @@ function selfTest() {
     console.error(`web_evidence_policy_selftest_failed cases=${cases.length} failed=${failed.length}`);
     return 2;
   }
-  console.log(`web_evidence_policy_selftest_ok cases=${cases.length}（1 绿 + 3 红）`);
+  console.log(`web_evidence_policy_selftest_ok cases=${cases.length}（2 绿 + 3 红）`);
   return 0;
 }
 
