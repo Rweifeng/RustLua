@@ -62,11 +62,11 @@
 | `check-verify-stages.ps1` | 阶段结构守卫 + 结论行自测（`verify.ps1` 预检第一步调用）：阶段文件可单独解析、无 `exit`/`$PSScriptRoot`/`param()`；入口点源齐全有序；`Write-VerifyResult` 的格式、单次输出、受限原因与日志落盘 |
 | `check-gpu-suite.ps1` | GPU 套件串行门：本机 `RUSTLUA_REQUIRE_GPU=1`，CI 无 GPU 时按 `gpu_skipped` 语义显式跳过；避免并行 GPU 测试的进程级异常退出 |
 | `verify-webgl.ps1` | WebGL 浏览器集成回归 |
-| `verify-webgl-bundle.ps1` | 验证真实发布出来的 WebGL 包能启动并跑通场景切换（含 grouped 产物的容器内容闭包） |
+| `verify-webgl-bundle.ps1` | 验证真实 WebGL 包的 wasm boot、引擎宿主身份、启动场景与 grouped 容器闭包；旧 JS 世界 scene-verify 已随 B8 退役 |
 | `verify-webgl-eh.ps1` | wasm 异常处理（EH）探针门 |
 | `verify-wechat-minigame.ps1` | 微信小游戏发布包静态布局/配额 + 容器内容闭包（`assetc closure`，`-CdnDir` 可核对远端组）+ 无头运行验证 |
 | `verify-wasm-lua.ps1` | wasm Lua 运行期验证（no-modules 桥 + gpu2d 宿主画布探针） |
-| `check-tree-quiet.ps1` | 树稳定性探针（`verify.ps1` 预检第一步）：源文件在最近 `QuietSeconds`（默认 60）秒内被写过就退 **3 = blocked**——半保存态会让 25–45 分钟的读数假红；扫不到任何文件退 1（配错的守卫不放行）；CI 与 `-QuietSeconds 0` 显式跳过；`-SelfTest` 三例反证打印 `tree_quiet_selftest_ok cases=3` |
+| `check-tree-quiet.ps1` | 树稳定性探针（`verify.ps1` 预检第一步）：源文件在最近 `QuietSeconds`（默认 60）秒内被写过就退 **3 = blocked**——半保存态会让 25–45 分钟的读数假红；扫不到任何文件退 1（配错的守卫不放行）；CI 与 `-TreeQuietSeconds 0` 显式跳过；`-SelfTest` 三例反证打印 `tree_quiet_selftest_ok cases=3` |
 | `check-docs.ps1` | 文档一致性门（编号/H1/索引/链接/历史路径/BOM/解析） |
 | `check-doc-claims.mjs` | 人写摘要数字 vs 机器事实：README/docs 的「N 个模块表 / M 个 Lua 函数 / K 个运行时组件」必须等于 Lua API 快照、`ComponentId::ALL` 与 `sample_project` 门数（`doc_claims_ok tables=… funcs=… components=… gates=… code_consts=… claims=…`；除了 API 计数/组件数/门数，还核对**文档里写的代码常量**与源码常量一致——`docs/64` 的 `DEFAULT_CALLBACK_ERROR_LIMIT` 就是第一例；`tasks/plan/` 的"当前只剩 Mxx"也要与目录里的里程碑集合双向一致；`--self-test` 的 12 例反证会红） |
 | `check-flaky-skips.mjs` | `RUSTLUA_SKIP_CI_FLAKY` 跳过账本门：新增跳过未登记 / 登记过期（reader 里已无该 env 或用例名）/ 字段缺失都判红（`flaky_skip_gate_ok`，`--self-test` 打印 `flaky_skip_gate_selftest_ok`） |
