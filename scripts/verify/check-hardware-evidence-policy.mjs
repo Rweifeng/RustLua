@@ -64,6 +64,13 @@ export function readMobileRegistry(repoRoot) {
       if (!isIsoDate(entry.review_by)) {
         throw new Error(`${platform}.review_by 必须是 YYYY-MM-DD（实际 ${entry.review_by}）`);
       }
+      const evidence = entry.evidence;
+      if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence) || Object.keys(evidence).length === 0) {
+        throw new Error(`${platform}.status=blocked 时必须有非空 evidence 对象（至少一条静态/环境证据路径）`);
+      }
+      for (const [key, value] of Object.entries(evidence)) {
+        if (!isNonEmptyString(value)) throw new Error(`${platform}.evidence.${key} 必须是非空路径字符串`);
+      }
     } else {
       if (!entry.evidence || typeof entry.evidence !== 'object' || Array.isArray(entry.evidence)) {
         throw new Error(`${platform}.status=ok 时必须有 evidence 对象`);
@@ -143,6 +150,7 @@ function selfTest() {
     since: '2026-01-01',
     review_by: reviewBy,
     required_evidence: ['device', 'runtime_report'],
+    evidence: { environment_probe: 'self-test-environment.md' },
   });
   const okEntry = () => ({
     status: 'ok',
@@ -185,6 +193,23 @@ function selfTest() {
       threw = true;
     }
     cases.push({ name: 'ok_missing_evidence_is_red', ok: threw, errors: [] });
+  }
+  {
+    const root = writeMobile('red-blocked-missing-evidence', mobileRegistry({
+      status: 'blocked',
+      reason: 'self-test',
+      since: '2026-01-01',
+      review_by: iso(future),
+      required_evidence: ['device', 'runtime_report'],
+      evidence: {},
+    }, okEntry()));
+    let threw = false;
+    try {
+      readMobileRegistry(root);
+    } catch {
+      threw = true;
+    }
+    cases.push({ name: 'blocked_missing_evidence_is_red', ok: threw, errors: [] });
   }
   {
     const root = writeWeb('red-web-expired', {
