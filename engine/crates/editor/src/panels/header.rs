@@ -291,6 +291,17 @@ impl EditorApp {
         });
     }
 
+    /// 菜单：关闭项目 —— 走 E06 网关，脏文档先弹"保存/放弃/取消"。
+    ///
+    /// 与「退出」的区别：这一步只关工程、不关编辑器，所以关完还能再新建/打开别的工程。
+    pub(crate) fn close_project_menu(&mut self) {
+        if !self.project_loaded {
+            self.status = "没有打开的项目".to_owned();
+            return;
+        }
+        self.request_document_change(crate::actions::PendingChange::CloseProject);
+    }
+
     /// 帮助 > 版本说明窗口。
     pub(crate) fn draw_about_window(&mut self, context: &egui::Context) {
         if !self.show_about {

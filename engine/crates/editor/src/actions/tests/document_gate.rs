@@ -305,3 +305,99 @@ fn e06_save_failure_keeps_dirty_and_pending() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+/// M92-02 阶段 1：干净文档关闭项目**立即执行**，且关完真的回到"没有工程"的启动态。
+///
+/// 关掉之后工程根必须指向一个不存在的目录（而不是空 `PathBuf`）：空路径会让
+/// `root.join("atlas.json")` 变成相对 CWD 的路径，在仓库根启动编辑器时会读到仓库自己的文件。
+#[test]
+fn close_project_is_immediate_when_clean() {
+    let (mut app, root) = open_sample_production("close-clean");
+    app.document.current_scene.as_mut().unwrap().mark_dirty();
+    assert!(app.save_scene(), "先存干净：{}", app.status);
+
+    app.close_project_menu();
+    assert!(
+        app.pending_document_change.is_none(),
+        "干净文档不需要确认就应关闭"
+    );
+    assert!(!app.project_loaded, "关闭后必须回到未加载工程的状态");
+    assert!(
+        app.document.current_scene.is_none(),
+        "关闭后不应还挂着一份文档"
+    );
+    assert_eq!(app.status, "已关闭项目");
+    assert!(
+        !app.project.root.join("project.toml").is_file(),
+        "关闭后的工程根不得再命中任何工程文件：{}",
+        app.project.root.display()
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
+/// M92-02 阶段 1：脏文档关闭项目必须挂在 E06 网关上——确认前不丢文档，取消什么都不变，
+/// 放弃才真的关。这条守的是"不允许静默丢失未保存改动"。
+#[test]
+fn close_project_with_unsaved_changes_waits_for_the_gate() {
+    let (mut app, root) = open_sample_production("close-dirty");
+    app.document.current_scene.as_mut().unwrap().mark_dirty();
+    let before = app.document.current_scene.as_ref().unwrap().clone();
+
+    app.close_project_menu();
+    assert_eq!(
+        app.pending_document_change,
+        Some(PendingChange::CloseProject),
+        "脏文档必须挂起等待确认"
+    );
+    assert_eq!(
+        app.document.current_scene.as_ref().unwrap(),
+        &before,
+        "确认前不得改动或丢弃文档"
+    );
+    assert!(app.project_loaded, "确认前工程仍然开着");
+
+    // 取消：文档、工程、pending 全部原样。
+    assert!(app.resolve_pending_change(&test_context(), PendingDecision::Cancel));
+    assert!(app.pending_document_change.is_none());
+    assert!(app.project_loaded && app.document.current_scene.is_some());
+
+    // 再次请求 → 放弃 → 真的关闭。
+    app.close_project_menu();
+    assert!(app.resolve_pending_change(&test_context(), PendingDecision::Discard));
+    assert!(!app.project_loaded);
+    assert!(app.document.current_scene.is_none());
+
+    let _ = fs::remove_dir_all(root);
+}
+
+/// M92-02 阶段 1：「保存并继续」在关闭项目这条路上同样先落盘再关；
+/// 关掉之后磁盘文件是干净的，文档不再挂着。
+#[test]
+fn close_project_save_path_saves_then_closes() {
+    let (mut app, root) = open_sample_production("close-save");
+    let path = app
+        .document
+        .current_scene
+        .as_ref()
+        .unwrap()
+        .path
+        .clone()
+        .expect("磁盘打开的文档应有路径");
+    app.document.current_scene.as_mut().unwrap().mark_dirty();
+
+    app.close_project_menu();
+    assert_eq!(
+        app.pending_document_change,
+        Some(PendingChange::CloseProject)
+    );
+    assert!(app.resolve_pending_change(&test_context(), PendingDecision::Save));
+    assert!(!app.project_loaded);
+    assert!(app.document.current_scene.is_none());
+    assert!(
+        !editor::SceneDocument::open(&path).unwrap().is_dirty(),
+        "关闭前保存过的文档在磁盘上必须是干净态"
+    );
+
+    let _ = fs::remove_dir_all(root);
+}

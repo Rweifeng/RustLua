@@ -136,6 +136,8 @@ pub(crate) enum PendingChange {
     },
     /// 切换游戏项目（新建 / 打开 / 最近项目；走后台导入）。
     SwitchProject { path: String },
+    /// 关闭当前工程，回到"没有打开工程"的启动态（工程内的文档/选择/缓存一起收口）。
+    CloseProject,
     /// 关闭编辑器窗口（用户点窗口 X / 菜单退出）。
     QuitEditor,
 }
@@ -150,6 +152,7 @@ impl PendingChange {
             Self::CreateScene { name } => format!("新建场景 {name}"),
             Self::Recover { .. } => "恢复崩溃快照".to_owned(),
             Self::SwitchProject { path } => format!("切换到项目：{}", path),
+            Self::CloseProject => "关闭项目".to_owned(),
             Self::QuitEditor => "关闭编辑器".to_owned(),
         }
     }

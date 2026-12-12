@@ -129,6 +129,7 @@ impl EditorApp {
                 self.import_path = path;
                 self.start_import();
             }
+            PendingChange::CloseProject => self.perform_close_project(),
             PendingChange::QuitEditor => {}
         }
     }

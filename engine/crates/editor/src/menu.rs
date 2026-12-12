@@ -263,6 +263,8 @@ pub(crate) enum MenuAction {
     NewScene,
     NewProject,
     OpenProject,
+    /// 文件 ▸ 关闭项目：回到"没有打开工程"的启动态（走 E06 未保存确认网关）。
+    CloseProject,
     SaveScene,
     ProjectSettings,
     /// 文件 ▸ 渲染设置…：项目级生产画质项（`project.toml` 的 `[render]` 段）。
@@ -374,6 +376,10 @@ const FILE_MENU: &[MenuRow] = &[
     MenuRow::Item(MenuItem::new("新建项目…", MenuAction::NewProject)),
     MenuRow::Item(MenuItem::new("打开项目…", MenuAction::OpenProject)),
     MenuRow::RecentProjects,
+    MenuRow::Separator,
+    MenuRow::Item(
+        MenuItem::new("关闭项目", MenuAction::CloseProject).gate(MenuGate::ProjectLoaded),
+    ),
     MenuRow::Separator,
     MenuRow::Item(
         MenuItem::new("保存场景", MenuAction::SaveScene)
@@ -874,6 +880,7 @@ impl EditorApp {
                 self.create_new_project(crate::panels::header::ProjectTemplate::Blank)
             }
             MenuAction::OpenProject => self.open_project_menu(),
+            MenuAction::CloseProject => self.close_project_menu(),
             MenuAction::SaveScene => {
                 self.dispatch(editor::EditorCommand::Save);
             }

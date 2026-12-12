@@ -117,67 +117,9 @@ impl EditorApp {
                     self.recovery = outcome.recovery;
                     self.recovery_scan = outcome.recovery_scan;
                     self.resources = outcome.resources;
-                    self.resource_tree_cache = None;
-                    // 项目切换：清空旧项目缩略图缓存并让后台解码结果失效。
-                    self.thumbnails.clear();
-                    self.thumbnail_worker.clear();
-                    // 贴图预览窗同理：路径按旧项目根解析，跨项目必须整窗作废。
-                    self.texture_preview.clear();
-                    // Lua 源码查看器缓存的也是旧工程里的文件，换工程后整窗作废。
-                    self.lua_source_view.clear();
-                    // 模型预览的几何体与纹理也按旧项目根解析，同一口径整份作废。
-                    self.model_preview.clear();
-                    // 导入设置的草稿也是按旧工程根解析出来的档位，换工程后整份作废。
-                    self.import_settings.clear();
-                    // 断链清单是"某一次扫描的快照"，换工程后逐条都不再指向前工程的东西。
-                    self.broken_refs.clear();
-                    // 结构差异窗的条目来自上一份工程的文件比较，换工程后整份作废。
-                    self.prefab_structure.clear();
-                    // 层级徽标的覆盖计数按旧工程根去找源预制体，换工程后整份作废。
-                    self.prefab_badges.clear();
-                    // 搜索索引同样是"某一次重建的快照"：路径按旧工程根解析，整份作废
-                    // （下次开窗会按新工程重新建索引）。
-                    self.project_search.clear();
-                    // 全局 Undo 账本记的是"上一份工程里谁最后改过"，换工程后整本作废：
-                    // 各归属的栈深会直接跳到另一份工程的数，不摘就会把新工程的第一次撤销
-                    // 派给一个已经不存在的面板。
-                    self.clear_undo_ledger();
-                    // M79 P1-4：in-context 口袋里的场景文档属于**上一份工程**，换工程后
-                    // 「返回场景」会返回到一个已经不存在的工程，口袋整份作废。
-                    self.prefab_stage = None;
-                    // 源预制体 缓存按项目根解析出的绝对路径缓存，跨项目清空避免残留。
-                    self.prefab_source_cache.clear();
-                    // M79 P2：整实例覆盖列表是"源 vs 实例"的 diff，源缓存清了它就必须跟着作废。
-                    self.invalidate_prefab_override_cache();
-                    // 字体图集按项目缓存（project.toml `font` 键）：切换项目后重建。
-                    self.scene_font_atlas = None;
-                    self.scene_vector_atlas = None;
-                    // Scene View renderer 内部缓存项目 root；跨项目必须重建，
-                    // 否则相对纹理路径会解析到上一个项目。
-                    self.reset_scene_render_resources();
-                    // 自定义字体缓存按项目路径缓存，同样随项目切换清空。
-                    self.custom_font_atlases.lock().unwrap().clear();
-                    self.custom_vector_atlases.lock().unwrap().clear();
-                    // 项目设置缓冲按项目读取，切换后重置为默认（下次打开再读取）。
-                    self.project_settings = Default::default();
-                    // 发布面板的「发布名 / 微信 appid」同样按项目读取：不重新播种的话，
-                    // 面板里还是上一个工程的值，点发布或关面板就会把它写进新工程的 project.toml。
-                    self.publish.reseed(&self.project.root);
-                    // 图集面板的配置同样按工程读取：不重播的话会拿上一个工程的
-                    // `atlas.json` 去扫新工程，甚至把它保存进新工程。
-                    self.atlas
-                        .reseed(&crate::util::strip_verbatim_prefix(&self.project.root));
-                    // 分包配置同样按工程读取：否则会把上一个工程的 bundles.json 存进新工程。
-                    self.bundles
-                        .reseed(&crate::util::strip_verbatim_prefix(&self.project.root));
-                    self.history.clear();
-                    self.autosave.reset();
-                    self.play_session = None;
-                    // E03 项目切换：整个文档被替换，清空统一选择模型。
-                    self.selection.clear(editor::SelectionSource::Playback);
-                    // H06：项目状态文件随新工程根切换；若新工程暂无场景则清空。
-                    self.load_hierarchy_collapsed();
-                    self.delete_target = crate::DeleteTarget::None;
+                    // 换工程与关工程的收尾必须是同一套：否则会出现"关掉工程再打开另一份，
+                    // 某面板还拿着上一份工程的绝对路径"。
+                    self.reset_project_scoped_state();
                     self.project_loaded = true;
                     self.status = format!("已导入游戏工程：{}", display_path(&self.project.root));
                     let root = self.project.root.clone();
@@ -202,6 +144,105 @@ impl EditorApp {
     /// 打开最近项目（项目菜单用）：E06 先经未保存确认网关，确认后走后台导入流程。
     pub(crate) fn open_recent_project(&mut self, path: String) {
         self.request_document_change(crate::actions::PendingChange::SwitchProject { path });
+    }
+
+    /// 换工程 / 关工程的公共收尾：所有"按旧工程根解析"的缓存、句柄与面板草稿一起作废。
+    ///
+    /// **不碰身份字段**（`project` / `document` / `recovery` / `resources`）：两个入口各自
+    /// 决定"换成什么"，这里只清派生状态。抽出来的理由很具体——切换项目与关闭项目若各写
+    /// 一份清理列表，两份一旦漂移就会出现"关掉工程再打开另一份，某面板还拿着上一份工程的
+    /// 绝对路径去读盘"。
+    pub(crate) fn reset_project_scoped_state(&mut self) {
+        self.resource_tree_cache = None;
+        // 项目切换：清空旧项目缩略图缓存并让后台解码结果失效。
+        self.thumbnails.clear();
+        self.thumbnail_worker.clear();
+        // 贴图预览窗同理：路径按旧项目根解析，跨项目必须整窗作废。
+        self.texture_preview.clear();
+        // Lua 源码查看器缓存的也是旧工程里的文件，换工程后整窗作废。
+        self.lua_source_view.clear();
+        // 模型预览的几何体与纹理也按旧项目根解析，同一口径整份作废。
+        self.model_preview.clear();
+        // 导入设置的草稿也是按旧工程根解析出来的档位，换工程后整份作废。
+        self.import_settings.clear();
+        // 断链清单是"某一次扫描的快照"，换工程后逐条都不再指向前工程的东西。
+        self.broken_refs.clear();
+        // 结构差异窗的条目来自上一份工程的文件比较，换工程后整份作废。
+        self.prefab_structure.clear();
+        // 层级徽标的覆盖计数按旧工程根去找源预制体，换工程后整份作废。
+        self.prefab_badges.clear();
+        // 搜索索引同样是"某一次重建的快照"：路径按旧工程根解析，整份作废
+        // （下次开窗会按新工程重新建索引）。
+        self.project_search.clear();
+        // 全局 Undo 账本记的是"上一份工程里谁最后改过"，换工程后整本作废：
+        // 各归属的栈深会直接跳到另一份工程的数，不摘就会把新工程的第一次撤销
+        // 派给一个已经不存在的面板。
+        self.clear_undo_ledger();
+        // M79 P1-4：in-context 口袋里的场景文档属于**上一份工程**，换工程后
+        // 「返回场景」会返回到一个已经不存在的工程，口袋整份作废。
+        self.prefab_stage = None;
+        // 源预制体 缓存按项目根解析出的绝对路径缓存，跨项目清空避免残留。
+        self.prefab_source_cache.clear();
+        // M79 P2：整实例覆盖列表是"源 vs 实例"的 diff，源缓存清了它就必须跟着作废。
+        self.invalidate_prefab_override_cache();
+        // 字体图集按项目缓存（project.toml `font` 键）：切换项目后重建。
+        self.scene_font_atlas = None;
+        self.scene_vector_atlas = None;
+        // Scene View renderer 内部缓存项目 root；跨项目必须重建，
+        // 否则相对纹理路径会解析到上一个项目。
+        self.reset_scene_render_resources();
+        // 自定义字体缓存按项目路径缓存，同样随项目切换清空。
+        self.custom_font_atlases.lock().unwrap().clear();
+        self.custom_vector_atlases.lock().unwrap().clear();
+        // 项目设置缓冲按项目读取，切换后重置为默认（下次打开再读取）。
+        self.project_settings = Default::default();
+        // 发布面板的「发布名 / 微信 appid」同样按项目读取：不重新播种的话，
+        // 面板里还是上一个工程的值，点发布或关面板就会把它写进新工程的 project.toml。
+        self.publish.reseed(&self.project.root);
+        // 图集面板的配置同样按工程读取：不重播的话会拿上一个工程的
+        // `atlas.json` 去扫新工程，甚至把它保存进新工程。
+        self.atlas
+            .reseed(&crate::util::strip_verbatim_prefix(&self.project.root));
+        // 分包配置同样按工程读取：否则会把上一个工程的 bundles.json 存进新工程。
+        self.bundles
+            .reseed(&crate::util::strip_verbatim_prefix(&self.project.root));
+        self.history.clear();
+        self.autosave.reset();
+        self.play_session = None;
+        // E03 项目切换：整个文档被替换，清空统一选择模型。
+        self.selection.clear(editor::SelectionSource::Playback);
+        // H06：项目状态文件随新工程根切换；若新工程暂无场景则清空。
+        self.load_hierarchy_collapsed();
+        self.delete_target = crate::DeleteTarget::None;
+    }
+
+    /// 关闭当前工程：回到"没有打开工程"的启动态。
+    ///
+    /// 有未保存改动时**走不到这里**——`request_document_change` 会先挂起
+    /// `PendingChange::CloseProject` 让顶层确认窗裁决（保存/放弃/取消）。
+    ///
+    /// 关闭后的工程根指向一个**不存在**的临时目录而不是空路径：空 `PathBuf` 会让
+    /// `root.join("x")` 变成相对 CWD 的路径，在仓库根启动编辑器时就会去读仓库自己的
+    /// `atlas.json` / `project.toml`。用绝对且不存在的目录，所有按根读盘的入口都拿不到东西。
+    pub(crate) fn perform_close_project(&mut self) {
+        // 运行中的预览先停：它的世界里住着这份工程的场景、脚本与 GPU 资源。
+        if self.play_session.is_some() {
+            self.stop();
+        }
+        let closed = ProjectInfo {
+            root: std::env::temp_dir().join("rustlua-closed-project"),
+            version: String::new(),
+            directories: Vec::new(),
+        };
+        self.project = closed.clone();
+        self.document = editor::ProjectDocument::open(closed);
+        self.resources = editor::ResourceBrowserState::new();
+        // 恢复扫描跟着工程走：关掉工程后不能还拿旧工程的 `.temp` 去提示"恢复"。
+        self.recovery = editor::RecoveryManager::new(self.project.root.join(".temp"));
+        self.recovery_scan = editor::RecoveryScan::default();
+        self.reset_project_scoped_state();
+        self.project_loaded = false;
+        self.status = "已关闭项目".to_owned();
     }
 }
 
