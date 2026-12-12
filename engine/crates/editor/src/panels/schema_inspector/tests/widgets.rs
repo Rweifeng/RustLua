@@ -278,3 +278,11 @@ fn migrated_mesh_renderer_enforces_the_schema_rule() {
         CommandResult::Applied
     );
 }
+/// 组件折叠的开合语义：点一下取反、没点不动。
+#[test]
+fn component_header_click_toggles_its_collapsed_state() {
+    assert!(crate::EditorApp::toggled_collapse(false, true));
+    assert!(!crate::EditorApp::toggled_collapse(true, true));
+    assert!(!crate::EditorApp::toggled_collapse(false, false));
+    assert!(crate::EditorApp::toggled_collapse(true, false));
+}

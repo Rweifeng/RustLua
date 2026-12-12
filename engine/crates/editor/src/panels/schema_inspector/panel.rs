@@ -83,6 +83,13 @@ impl EditorApp {
             .unwrap_or_default()
     }
 
+    /// 组件头点击后的折叠状态：点一下取反，没点保持原状。
+    ///
+    /// 单独抽出来是为了可测：折叠本身是 egui 临时数据里的视图态，帧级布局难在单测里合成，
+    /// 但"点一下是折叠还是展开"这条语义可以钉住。
+    pub(crate) fn toggled_collapse(current: bool, clicked: bool) -> bool {
+        if clicked { !current } else { current }
+    }
     /// 画"schema 驱动组件"区：只有接管名单里、且实体确实拥有的组件才出现。
     pub(crate) fn draw_schema_driven_components(&mut self, ui: &mut egui::Ui) {
         let Some(selected) = self.selection.primary() else {
@@ -140,14 +147,33 @@ impl EditorApp {
         let mut active_toggles: Vec<(&'static str, Vec<editor::SchemaComponentToggle>)> =
             Vec::new();
         let mut current_component: Option<&'static str> = None;
+        // 当前组件是否折叠。折叠状态存在 egui 临时数据里（按 实体 + 组件 分别记）：
+        // 它是**视图态**，不该写进文档、也不该进撤销栈。
+        let mut current_collapsed = false;
         for (index, row) in rows.iter().enumerate() {
             if current_component != Some(row.component) {
                 current_component = Some(row.component);
                 ui.add_space(2.0);
-                ui.label(format!(
-                    "▸ {}",
-                    crate::util::component_display_name(row.component)
-                ));
+                let collapse_key =
+                    egui::Id::new(("schema_component_collapsed", selected, row.component));
+                let collapsed =
+                    ui.data(|data| data.get_temp::<bool>(collapse_key).unwrap_or(false));
+                let arrow = if collapsed { "▸" } else { "▾" };
+                let response = ui.selectable_label(
+                    false,
+                    format!(
+                        "{arrow} {}",
+                        crate::util::component_display_name(row.component)
+                    ),
+                );
+                if response.clicked() {
+                    ui.data_mut(|data| data.insert_temp(collapse_key, !collapsed));
+                }
+                current_collapsed = Self::toggled_collapse(collapsed, response.clicked());
+                if current_collapsed {
+                    // 折叠时连组件级开关/预设一起收起，只留标题行。
+                    continue;
+                }
                 // 编辑器态开关（不写文档）：如 Transform/Transform3D 的"锁定比例"。
                 let mut open_toggles = Vec::new();
                 for toggle in editor::component_toggles(row.component) {
@@ -197,6 +223,9 @@ impl EditorApp {
                         pending_action = Some((row.component.to_owned(), action.fields.clone()));
                     }
                 }
+            }
+            if current_collapsed {
+                continue;
             }
             let key = egui::Id::new(("schema_field", selected, row.path.as_str()));
             // P1：Play 中**取值可以改**（Unity 式运行中调参）——写入的是运行态镜像，
