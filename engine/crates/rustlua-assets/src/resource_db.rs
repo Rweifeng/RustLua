@@ -135,6 +135,18 @@ pub struct AssetRecord {
     pub cache_path: PathBuf,
     /// Content fingerprint of the last successful import (empty until imported).
     pub content_hash: String,
+    /// Content fingerprint of the artifact produced by the last successful import
+    /// (empty until imported). This is the *product* hash: two sources with the same
+    /// content can still produce different products when import settings change.
+    pub product_hash: String,
+    /// Fingerprint of the import-settings snapshot used by the last successful import.
+    pub import_settings_hash: String,
+    /// Import target/platform of the last successful import (`native`, `web`, `wechat`).
+    pub platform: String,
+    /// True when the asset is `Invalid` for a reason of its **own** (an unresolvable
+    /// reference written in its source), not merely because a dependency is broken.
+    /// Dependency propagation must not revoke this state.
+    pub self_invalid: bool,
     /// Source file mtime in unix nanoseconds when it was last seen.
     pub last_modified: u64,
     /// Unix seconds of the last successful import.
@@ -155,6 +167,8 @@ pub struct ResourceDatabase {
 
 enum SchemaVersion {
     V2,
+    V3,
+    V4,
 }
 
 /// 原子保存用的临时文件名：**每个写入者唯一**。
@@ -238,6 +252,10 @@ impl ResourceDatabase {
                 .join("cache")
                 .join(id.to_string()),
             content_hash: String::new(),
+            product_hash: String::new(),
+            import_settings_hash: String::new(),
+            platform: String::new(),
+            self_invalid: false,
             last_modified: 0,
             last_success: 0,
             last_error_at: 0,
@@ -251,11 +269,37 @@ impl ResourceDatabase {
 
     /// Records a successful import: status becomes `Ready` and the content
     /// fingerprint and cache artifact are stored.
+    ///
+    /// This is the compatibility entry point that only knows the source fingerprint;
+    /// new callers should use [`Self::mark_imported`] so the product hash, import-settings
+    /// fingerprint and platform are persisted as part of the same identity.
     pub fn mark_ready(
         &mut self,
         id: AssetId,
         cache_path: impl Into<PathBuf>,
         content_hash: impl Into<String>,
+    ) -> Result<(), ResourceDbError> {
+        self.mark_imported(
+            id,
+            cache_path,
+            content_hash,
+            String::new(),
+            String::new(),
+            String::new(),
+        )
+    }
+
+    /// Records a successful import together with the full identity snapshot:
+    /// source fingerprint, product fingerprint, import-settings fingerprint and
+    /// the import target/platform.
+    pub fn mark_imported(
+        &mut self,
+        id: AssetId,
+        cache_path: impl Into<PathBuf>,
+        content_hash: impl Into<String>,
+        product_hash: impl Into<String>,
+        import_settings_hash: impl Into<String>,
+        platform: impl Into<String>,
     ) -> Result<(), ResourceDbError> {
         let record = self
             .records
@@ -264,6 +308,10 @@ impl ResourceDatabase {
         record.status = ResourceState::Ready;
         record.cache_path = cache_path.into();
         record.content_hash = content_hash.into();
+        record.product_hash = product_hash.into();
+        record.import_settings_hash = import_settings_hash.into();
+        record.platform = platform.into();
+        record.self_invalid = false;
         record.error = None;
         record.last_success = unix_seconds();
         Ok(())
@@ -280,9 +328,45 @@ impl ResourceDatabase {
             .get_mut(&id)
             .ok_or(ResourceDbError::NotFound(id))?;
         record.status = ResourceState::ImportFailed;
+        record.self_invalid = false;
         record.error = Some(error.into());
         record.last_error_at = unix_seconds();
         Ok(())
+    }
+
+    /// Marks an asset `Invalid` with a readable reason (e.g. an unresolvable
+    /// reference). Unlike `mark_failed`, this does not claim the source itself
+    /// failed to import.
+    pub fn mark_invalid(
+        &mut self,
+        id: AssetId,
+        error: impl Into<String>,
+    ) -> Result<(), ResourceDbError> {
+        let record = self
+            .records
+            .get_mut(&id)
+            .ok_or(ResourceDbError::NotFound(id))?;
+        record.status = ResourceState::Invalid;
+        record.self_invalid = true;
+        record.error = Some(error.into());
+        record.last_error_at = unix_seconds();
+        Ok(())
+    }
+
+    /// Clears the "invalid for its own reasons" flag on every record.
+    ///
+    /// Called before re-applying unresolved-reference diagnostics: a reference that
+    /// was broken last scan but fixed this scan must return to a consumable state.
+    /// Returns how many records were actually cleared.
+    pub fn clear_self_invalid(&mut self) -> usize {
+        let mut cleared = 0;
+        for record in self.records.values_mut() {
+            if record.self_invalid {
+                record.self_invalid = false;
+                cleared += 1;
+            }
+        }
+        cleared
     }
 
     /// Reconciles recorded assets against a fresh scan. New paths are handled by
@@ -320,6 +404,8 @@ impl ResourceDatabase {
                     } else {
                         ResourceState::Ready
                     };
+                    // 物理态变化后引用要重新解析，旧的"自身无效"不能继续钉住。
+                    record.self_invalid = false;
                 }
                 ResourceState::Ready
                 | ResourceState::Stale
@@ -329,6 +415,7 @@ impl ResourceDatabase {
                 {
                     // Invalid 的源内容变化时物理态优先：转 Stale 重导，传播会重算依赖。
                     record.status = ResourceState::Stale;
+                    record.self_invalid = false;
                 }
                 _ => {}
             }
@@ -408,7 +495,8 @@ impl ResourceDatabase {
             .get_mut(&id)
             .expect("path index and records stay in sync")
             .source_path = new.clone();
-        self.by_path.insert(new, id);
+        self.by_path.insert(new.clone(), id);
+        self.append_migration("move", id, &old, Some(&new));
         Ok(id)
     }
 
@@ -418,14 +506,154 @@ impl ResourceDatabase {
         let id = self
             .by_path
             .remove(&path)
-            .ok_or(ResourceDbError::PathNotFound(path))?;
+            .ok_or_else(|| ResourceDbError::PathNotFound(path.clone()))?;
         self.records.remove(&id);
+        self.append_migration("delete", id, &path, None);
         Ok(self
             .records
             .values()
             .filter(|r| r.dependencies.contains(&id))
             .map(|r| r.id)
             .collect())
+    }
+
+    /// 改名/移动/删除的可复核迁移日志（`.cache/migrations.log`）。
+    ///
+    /// 任务契约允许两种做法之一："同步所有引用"或"提供明确迁移记录"。编辑器走前者
+    /// （改写场景/预制体引用），但在编辑器之外发生的移动（`git mv`、资源管理器拖动、
+    /// 脚本批处理）没有任何地方留下痕迹。这份日志就是那条痕迹：每行
+    /// `<unix 秒>\t<move|delete>\t<asset id>\t<旧路径>\t<新路径>`，只追加不改写。
+    pub fn migration_log_path(&self) -> PathBuf {
+        self.root
+            .join(rustlua_infra::PROJECT_WORK_DIR)
+            .join("migrations.log")
+    }
+
+    /// 读回迁移日志原文（不存在 = 空串）。供证据脚本与测试复核。
+    pub fn migration_log(&self) -> Result<String, ResourceDbError> {
+        let path = self.migration_log_path();
+        if !path.is_file() {
+            return Ok(String::new());
+        }
+        Ok(fs::read_to_string(path)?)
+    }
+
+    fn append_migration(&self, op: &str, id: AssetId, from: &Path, to: Option<&Path>) {
+        use std::io::Write;
+        let path = self.migration_log_path();
+        if let Some(parent) = path.parent()
+            && fs::create_dir_all(parent).is_err()
+        {
+            return;
+        }
+        let line = format!(
+            "{}\t{}\t{}\t{}\t{}\n",
+            unix_seconds(),
+            op,
+            id,
+            escape(&from.to_string_lossy()),
+            escape(
+                &to.map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            )
+        );
+        match fs::OpenOptions::new().create(true).append(true).open(&path) {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(line.as_bytes()) {
+                    tracing::warn!("写迁移日志失败 {}: {error}", path.display());
+                }
+            }
+            Err(error) => tracing::warn!("打开迁移日志失败 {}: {error}", path.display()),
+        }
+    }
+
+    /// 是否存在"上次导入过、这次不在盘上、且带内容指纹"的候选（外部移动认领用）。
+    ///
+    /// 扫描器只有在存在候选时才去读新文件的字节算指纹——正常工程零额外 IO。
+    pub fn has_move_candidates(&self) -> bool {
+        self.records.values().any(|record| {
+            matches!(
+                record.status,
+                ResourceState::Missing | ResourceState::Orphaned
+            ) && !record.content_hash.is_empty()
+        })
+    }
+
+    /// 盘上移动（编辑器之外）的内容认领：新路径与某条 `Missing/Orphaned` 记录
+    /// **kind 相同且源内容 hash 相同**时，保留原 `AssetId`、把路径搬过去并记迁移日志。
+    ///
+    /// 为什么必须做：`reconcile` 只按路径匹配，盘上改名会被当成"删旧 + 建新"——
+    /// 旧记录 `Missing`、消费者 `Invalid`，新文件拿一个新 ID，场景里的引用永久断链。
+    /// 这会直接违反阶段 1 的"重命名、移动必须同步引用或留下迁移记录"。
+    ///
+    /// 同内容多候选（复制粘贴出来的两份）不猜：歧义时不认领，返回 `None` 并告警，
+    /// 让正常的"删旧建新"路径继续走——猜错会把两份不同的资源合成一个身份。
+    pub fn adopt_moved_source(
+        &mut self,
+        new_source: impl AsRef<Path>,
+        kind: ResourceKind,
+        content_hash: &str,
+    ) -> Result<Option<AssetId>, ResourceDbError> {
+        if content_hash.is_empty() {
+            return Ok(None);
+        }
+        let new_path = self.normalize(new_source)?;
+        // 先找候选：没有唯一命中就**什么都不改**（包括新路径上的占位记录）。
+        let candidates: Vec<(AssetId, PathBuf)> = self
+            .records
+            .values()
+            .filter(|record| {
+                matches!(
+                    record.status,
+                    ResourceState::Missing | ResourceState::Orphaned
+                ) && record.kind == kind
+                    && record.content_hash == content_hash
+            })
+            .map(|record| (record.id, record.source_path.clone()))
+            .collect();
+        let (id, old_path) = match candidates.as_slice() {
+            [(id, old_path)] => (*id, old_path.clone()),
+            [] => return Ok(None),
+            _ => {
+                tracing::warn!(
+                    path = %new_path.display(),
+                    candidates = candidates.len(),
+                    "内容相同的缺失记录不止一条：拒绝猜测身份，按删旧建新处理"
+                );
+                return Ok(None);
+            }
+        };
+        if let Some(placeholder) = self.by_path.get(&new_path).copied() {
+            // 扫描器先注册新路径、再按内容认领：新路径上通常有一个刚建的占位记录。
+            // 只有当它是"从未导入、无产物、无依赖、也无人依赖"的空白记录时才允许合并，
+            // 否则宁可放弃认领也不能把两份真实资源合成一个身份。
+            let removable = self.records.get(&placeholder).is_some_and(|record| {
+                record.status == ResourceState::Discovered
+                    && record.content_hash.is_empty()
+                    && record.product_hash.is_empty()
+                    && record.dependencies.is_empty()
+                    && self.consumers_of(placeholder).is_empty()
+            });
+            if !removable {
+                return Ok(None);
+            }
+            self.by_path.remove(&new_path);
+            self.records.remove(&placeholder);
+        }
+        self.move_resource(&old_path, &new_path)?;
+        let record = self
+            .records
+            .get_mut(&id)
+            .expect("adopted record must still exist");
+        // 产物按 AssetId 命名，内容没变时缓存仍有效；产物文件不在盘上则退回待导入。
+        record.status = if self.root.join(&record.cache_path).is_file() {
+            ResourceState::Ready
+        } else {
+            ResourceState::Discovered
+        };
+        record.self_invalid = false;
+        record.error = None;
+        Ok(Some(id))
     }
 
     pub fn get(&self, id: AssetId) -> Option<&AssetRecord> {
@@ -468,7 +696,7 @@ impl ResourceDatabase {
             fs::create_dir_all(parent)?;
         }
         let temp = unique_temp_path(&self.db_path);
-        let mut output = String::from("# rustlua-resource-db-v2\n");
+        let mut output = String::from("# rustlua-resource-db-v4\n");
         let mut records: Vec<_> = self.records.values().collect();
         records.sort_by_key(|r| r.id.to_string());
         for r in records {
@@ -476,7 +704,7 @@ impl ResourceDatabase {
                 continue;
             };
             output.push_str(&format!(
-                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 r.id,
                 escape(&r.source_path.to_string_lossy()),
                 r.kind.token(),
@@ -492,7 +720,11 @@ impl ResourceDatabase {
                     .map(ToString::to_string)
                     .collect::<Vec<_>>()
                     .join(","),
-                escape(r.error.as_deref().unwrap_or(""))
+                escape(r.error.as_deref().unwrap_or("")),
+                escape(&r.product_hash),
+                escape(&r.import_settings_hash),
+                escape(&r.platform),
+                u8::from(r.self_invalid)
             ));
         }
         // 写临时文件 + rename 才是原子保存；失败时把临时文件收掉，避免留下垃圾。
@@ -520,18 +752,30 @@ impl ResourceDatabase {
     fn load(&mut self) -> Result<(), ResourceDbError> {
         let text = fs::read_to_string(&self.db_path)?;
         match header_version(&text)? {
-            SchemaVersion::V2 => self.load_v2(&text)?,
+            SchemaVersion::V2 => self.load_fields(&text, 12, SchemaVersion::V2)?,
+            SchemaVersion::V3 => self.load_fields(&text, 15, SchemaVersion::V3)?,
+            SchemaVersion::V4 => self.load_fields(&text, 16, SchemaVersion::V4)?,
         }
         Ok(())
     }
 
-    fn load_v2(&mut self, text: &str) -> Result<(), ResourceDbError> {
+    /// Reads a database of `expected_fields` columns per record.
+    ///
+    /// v2 rows are upgraded in memory to the full identity (empty product/settings/platform);
+    /// the next save writes v3. A v2 file is therefore readable but never ambiguous:
+    /// "unknown identity" is an empty string, not a guessed value.
+    fn load_fields(
+        &mut self,
+        text: &str,
+        expected_fields: usize,
+        version: SchemaVersion,
+    ) -> Result<(), ResourceDbError> {
         for (line_no, line) in text.lines().enumerate() {
             if line.starts_with('#') || line.trim().is_empty() {
                 continue;
             }
             let fields: Vec<_> = line.split('\t').collect();
-            if fields.len() != 12 {
+            if fields.len() != expected_fields {
                 return Err(ResourceDbError::Malformed { line: line_no + 1 });
             }
             let id = fields[0].parse()?;
@@ -560,6 +804,22 @@ impl ResourceDatabase {
                     let e = unescape(fields[11])?;
                     (!e.is_empty()).then_some(e)
                 },
+                product_hash: match version {
+                    SchemaVersion::V2 => String::new(),
+                    SchemaVersion::V3 | SchemaVersion::V4 => unescape(fields[12])?,
+                },
+                import_settings_hash: match version {
+                    SchemaVersion::V2 => String::new(),
+                    SchemaVersion::V3 | SchemaVersion::V4 => unescape(fields[13])?,
+                },
+                platform: match version {
+                    SchemaVersion::V2 => String::new(),
+                    SchemaVersion::V3 | SchemaVersion::V4 => unescape(fields[14])?,
+                },
+                self_invalid: match version {
+                    SchemaVersion::V2 | SchemaVersion::V3 => false,
+                    SchemaVersion::V4 => fields[15] == "1",
+                },
             };
             self.by_path.insert(path, id);
             self.records.insert(id, record);
@@ -572,6 +832,8 @@ fn header_version(text: &str) -> Result<SchemaVersion, ResourceDbError> {
     if let Some(header) = text.lines().find(|line| line.starts_with('#')) {
         return match header {
             "# rustlua-resource-db-v2" => Ok(SchemaVersion::V2),
+            "# rustlua-resource-db-v3" => Ok(SchemaVersion::V3),
+            "# rustlua-resource-db-v4" => Ok(SchemaVersion::V4),
             other => Err(ResourceDbError::UnsupportedSchemaVersion(
                 other.trim().to_owned(),
             )),
@@ -579,7 +841,7 @@ fn header_version(text: &str) -> Result<SchemaVersion, ResourceDbError> {
     }
     if text.trim().is_empty() {
         // An empty file is treated as an empty database.
-        return Ok(SchemaVersion::V2);
+        return Ok(SchemaVersion::V4);
     }
     Err(ResourceDbError::Malformed { line: 1 })
 }
@@ -1097,6 +1359,175 @@ mod tests {
             &[PathBuf::from("scenes")],
         );
         assert_eq!(db.get(id).unwrap().status, ResourceState::Stale);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// v2 库必须**可读**（升级不破坏存量工程），但写回时升到 v4 并带上新身份列。
+    #[test]
+    fn v2_database_is_upgraded_to_v4_on_save() {
+        let root = temp("v2-upgrade");
+        let db_path = root
+            .join(rustlua_infra::PROJECT_WORK_DIR)
+            .join("resources.db");
+        fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+        let id = AssetId::from_seed("assets/hero.png:texture-1");
+        fs::write(
+            &db_path,
+            format!(
+                "# rustlua-resource-db-v2\n{id}\tassets/hero.png\ttexture\tready\ttexture-1\t.cache/cache/{id}\th1\t7\t8\t0\t\t\n"
+            ),
+        )
+        .unwrap();
+        let db = ResourceDatabase::open(&root).unwrap();
+        let record = db.get(id).unwrap();
+        assert_eq!(record.content_hash, "h1");
+        assert_eq!(record.product_hash, "");
+        assert_eq!(record.platform, "");
+        db.save().unwrap();
+        let text = fs::read_to_string(&db_path).unwrap();
+        assert!(text.starts_with("# rustlua-resource-db-v4\n"));
+        let line = text.lines().find(|line| !line.starts_with('#')).unwrap();
+        assert_eq!(line.split('\t').count(), 16, "v4 行必须是 16 列：{line}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// 自身无效（引用写错）不能被依赖传播撤销；引用修好后由 `clear_self_invalid` 释放。
+    #[test]
+    fn self_invalid_survives_propagation_until_cleared() {
+        let root = temp("self-invalid");
+        let mut db = ResourceDatabase::open(&root).unwrap();
+        let scene = db
+            .register("scenes/main.scene", ResourceKind::Scene, "scene-1")
+            .unwrap();
+        db.mark_invalid(scene, "引用不存在：assets/ghost.png")
+            .unwrap();
+        db.propagate_invalidation();
+        let record = db.get(scene).unwrap();
+        assert_eq!(record.status, ResourceState::Invalid);
+        assert!(
+            record.error.as_deref().unwrap_or("").contains("ghost.png"),
+            "自身无效的原因必须保留：{:?}",
+            record.error
+        );
+        assert_eq!(db.clear_self_invalid(), 1);
+        db.mark_ready(scene, ".cache/cache/main", "h1").unwrap();
+        db.save().unwrap();
+        let reloaded = ResourceDatabase::open(&root).unwrap();
+        assert_eq!(reloaded.get(scene).unwrap().status, ResourceState::Ready);
+        assert!(!reloaded.get(scene).unwrap().self_invalid);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn mark_imported_persists_product_settings_and_platform() {
+        let root = temp("identity-roundtrip");
+        let mut db = ResourceDatabase::open(&root).unwrap();
+        let id = db
+            .register("assets/hero.png", ResourceKind::Texture, "texture-1")
+            .unwrap();
+        db.mark_imported(
+            id,
+            ".cache/cache/web/hero.bin",
+            "source-hash",
+            "product-hash",
+            "settings-hash",
+            "web",
+        )
+        .unwrap();
+        db.save().unwrap();
+        let db = ResourceDatabase::open(&root).unwrap();
+        let record = db.get(id).unwrap();
+        assert_eq!(record.content_hash, "source-hash");
+        assert_eq!(record.product_hash, "product-hash");
+        assert_eq!(record.import_settings_hash, "settings-hash");
+        assert_eq!(record.platform, "web");
+        assert_eq!(record.status, ResourceState::Ready);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// 盘上改名（编辑器之外）必须保留身份与消费者，并留下可复核的迁移日志。
+    #[test]
+    fn adopt_moved_source_preserves_identity_consumers_and_journal() {
+        let root = temp("adopt-move");
+        let mut db = ResourceDatabase::open(&root).unwrap();
+        let texture = db
+            .register("assets/hero.png", ResourceKind::Texture, "texture-1")
+            .unwrap();
+        let scene = db
+            .register("scenes/main.scene", ResourceKind::Scene, "scene-1")
+            .unwrap();
+        db.set_dependencies(scene, vec![texture]).unwrap();
+        let artifact = ".cache/cache/hero.bin";
+        fs::create_dir_all(root.join(".cache/cache")).unwrap();
+        fs::write(root.join(artifact), b"product").unwrap();
+        db.mark_ready(texture, artifact, "h1").unwrap();
+        // 旧路径从扫描里消失 → Missing（编辑器之外的 move 在 reconcile 后就是这个形态）。
+        db.reconcile(
+            &[DiskAsset {
+                path: "scenes/main.scene".into(),
+                modified: 5,
+            }],
+            &[PathBuf::from("assets"), PathBuf::from("scenes")],
+        );
+        assert_eq!(db.get(texture).unwrap().status, ResourceState::Missing);
+        assert!(db.has_move_candidates());
+
+        let adopted = db
+            .adopt_moved_source("assets/player.png", ResourceKind::Texture, "h1")
+            .unwrap();
+        assert_eq!(adopted, Some(texture), "移动后的资源必须保留原 ID");
+        let record = db.get(texture).unwrap();
+        assert_eq!(record.source_path, PathBuf::from("assets/player.png"));
+        assert_eq!(record.status, ResourceState::Ready);
+        assert_eq!(
+            db.consumers_of(texture),
+            vec![scene],
+            "消费者仍指向原 ID，引用不能断"
+        );
+        let journal = db.migration_log().unwrap();
+        assert!(journal.contains("\tmove\t"), "迁移日志缺少 move：{journal}");
+        assert!(journal.contains("assets/hero.png"));
+        assert!(journal.contains("assets/player.png"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// 同内容多候选是歧义，不能猜：不认领，交回"删旧建新"路径。
+    #[test]
+    fn adopt_moved_source_refuses_ambiguous_matches() {
+        let root = temp("adopt-ambiguous");
+        let mut db = ResourceDatabase::open(&root).unwrap();
+        let a = db
+            .register("assets/a.png", ResourceKind::Texture, "texture-1")
+            .unwrap();
+        let b = db
+            .register("assets/b.png", ResourceKind::Texture, "texture-1")
+            .unwrap();
+        db.mark_ready(a, ".cache/cache/a.bin", "same").unwrap();
+        db.mark_ready(b, ".cache/cache/b.bin", "same").unwrap();
+        db.reconcile(&[], &[PathBuf::from("assets")]);
+        assert_eq!(db.get(a).unwrap().status, ResourceState::Missing);
+        assert_eq!(db.get(b).unwrap().status, ResourceState::Missing);
+        assert_eq!(
+            db.adopt_moved_source("assets/c.png", ResourceKind::Texture, "same")
+                .unwrap(),
+            None
+        );
+        assert!(db.find_by_path("assets/c.png").unwrap().is_none());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn delete_is_recorded_in_the_migration_journal() {
+        let root = temp("delete-journal");
+        let mut db = ResourceDatabase::open(&root).unwrap();
+        let id = db
+            .register("assets/gone.png", ResourceKind::Texture, "texture-1")
+            .unwrap();
+        db.remove("assets/gone.png").unwrap();
+        let journal = db.migration_log().unwrap();
+        assert!(journal.contains("\tdelete\t"));
+        assert!(journal.contains(&id.to_string()));
+        assert!(journal.contains("assets/gone.png"));
         let _ = fs::remove_dir_all(root);
     }
 }

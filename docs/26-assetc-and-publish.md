@@ -34,8 +34,8 @@ wechat_appid = "wx0123456789abcdef"   # 微信小游戏 appid（编辑器发布�
 
 | 命令 | 作用 |
 |---|---|
-| `scan <项目>` | 扫描并注册资源到 ResourceDatabase |
-| `import <项目>` | 增量导入资源到 ImportCache |
+| `scan <项目>` | 扫描并注册资源到 ResourceDatabase（含外部改名/移动的内容认领与迁移日志） |
+| `import <项目> [--target native\|web\|wechat]` | 增量导入资源到 ImportCache；平台进缓存键，非 native 产物落 `.cache/cache/<target>/` |
 | `clean <项目>` | 清空导入缓存 |
 | `list <项目>` | 列出已注册资源 |
 | `benchmark <项目>` | 输出各类资产压缩/解压基准 |
@@ -56,6 +56,16 @@ wechat_appid = "wx0123456789abcdef"   # 微信小游戏 appid（编辑器发布�
 ### 扫描范围
 
 `scan` 覆盖 `project.toml`、`scenes/`、`scripts/`、`assets/`、`data/`；跳过本地工作目录 `.cache`、`.temp`、`.git`、`target`。`data/` 是随包发布的只读工程数据（玩家存档仍写用户数据目录）。资源族统一为 `ResourceKind`（[resource_kind.rs](../engine/crates/rustlua-assets/src/resource_kind.rs)）。
+
+**外部改名/移动的身份认领**：reconcile 之后，新路径若与某条 `Missing/Orphaned` 记录
+`kind + 源内容 hash` 相同，则保留原 `AssetId` 并把路径搬过去，同时在
+`.cache/migrations.log` 记一行 `move`；删除记 `delete`。认领只保证"身份别丢"——
+场景/预制体文本里的旧路径不会自动改写，因此 `apply_unresolved` 仍把引用者标成
+`Invalid`（`引用不存在：…`），作者修好引用后恢复。
+
+**增量导入**：`import` 的缓存键含平台 target、导入设置指纹、直接依赖指纹；
+第二次无变化导入必须零产物改动，上游源变化只重建下游消费者。契约与验收命令见
+[导入缓存](15-import-cache.md)。
 
 ### 打包内容（`package`）
 

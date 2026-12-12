@@ -192,7 +192,9 @@ pub use preview::{
     ArtifactEntry, ArtifactPreview, EntrySource, PackageDiff, diff_packages, diff_text,
     preview_text,
 };
-pub use scan::{collect_data_files, collect_files, ensure_project, import, scan};
+pub use scan::{
+    collect_data_files, collect_files, ensure_project, import, import_with_target, scan,
+};
 
 /// 跨模块共用的**内部**项：保持拆分前"同文件里直接可见"的调用形状，只有可见性从私有变成
 /// `pub(crate)`，没有对外新增任何符号面。

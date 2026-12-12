@@ -21,6 +21,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::resource_kind::ResourceKind;
+
 /// 入库文件名（工程根下）。与 `atlas.json` 同族：作者写、运行时读、必须可 review。
 pub const RESOURCE_META_FILE: &str = "resources.meta";
 const RESOURCE_META_HEADER: &str = "# rustlua-resource-meta-v1";
@@ -319,6 +321,48 @@ impl ResourceMeta {
     pub fn font_settings(&self, path: impl AsRef<Path>) -> FontImportSettings {
         let key = path.as_ref().to_string_lossy().replace('\\', "/");
         self.fonts.get(&key).copied().unwrap_or_default()
+    }
+
+    /// 一份**稳定、可哈希**的导入设置快照（导入缓存的设置键）。
+    ///
+    /// 为什么要进缓存键：缓存命中过去只看源字节 + 导入器版本。设置变了（例如将来加入
+    /// mipmap / 预乘 alpha / 压缩档）产物理应重出，但源字节没变——旧缓存会把旧产物
+    /// 当命中去复用，症状是"改了设置画面不变，清缓存才好"。今天四族设置里贴图采样
+    /// 运行期换绑定组、模型缩放乘矩阵、音量/字重在播放与排版期生效，所以**产物字节
+    /// 暂时不依赖它们**；这份 token 仍然进键，是让"设置 → 产物"的依赖从第一天起就是
+    /// 闭合的，将来加真正改字节的设置不需要再改缓存协议。
+    ///
+    /// 浮点用 `to_bits` 而不是 `{}` 格式化：`0.1 + 0.2` 这类值不能被十进制展示误差
+    /// 混成一个键，也不受区域设置影响。
+    #[must_use]
+    pub fn import_settings_token(&self, path: impl AsRef<Path>, kind: ResourceKind) -> String {
+        let key = path.as_ref().to_string_lossy().replace('\\', "/");
+        match kind {
+            ResourceKind::Texture => {
+                let settings = self.texture_settings(&key);
+                format!(
+                    "texture:filter={},wrap={}",
+                    settings.filter.token(),
+                    settings.wrap.token()
+                )
+            }
+            ResourceKind::Model => {
+                let settings = self.model_settings(&key);
+                format!("model:scale_bits={:08x}", settings.scale.to_bits())
+            }
+            ResourceKind::Audio => {
+                let settings = self.audio_settings(&key);
+                format!("audio:gain_bits={:08x}", settings.gain.to_bits())
+            }
+            ResourceKind::Font => {
+                let settings = self.font_settings(&key);
+                match settings.weight {
+                    Some(weight) => format!("font:weight={weight}"),
+                    None => "font:weight=inherit".to_owned(),
+                }
+            }
+            other => format!("{}:default", other.token()),
+        }
     }
 
     /// 资源改名/移动后**迁移它的设置键**（A1）。
@@ -1060,6 +1104,46 @@ mod tests {
         assert!(
             matches!(error, ResourceMetaError::OutOfRange { .. }),
             "{error:?}"
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
+    /// 导入设置 token 必须对"会改产物的设置"敏感，对无关资源类型稳定。
+    #[test]
+    fn import_settings_token_tracks_relevant_settings_only() {
+        let root = temp_root("settings-token");
+        let mut meta = ResourceMeta::open(&root).expect("open");
+        let texture = "assets/hero.png";
+        let baseline = meta.import_settings_token(texture, ResourceKind::Texture);
+        assert_eq!(
+            baseline,
+            meta.import_settings_token(texture, ResourceKind::Texture),
+            "同一份设置必须得到同一个 token"
+        );
+        meta.set_texture_settings(
+            texture,
+            TextureImportSettings::new(TextureFilter::Linear, TextureWrap::Repeat),
+        )
+        .expect("texture");
+        let changed = meta.import_settings_token(texture, ResourceKind::Texture);
+        assert_ne!(baseline, changed, "贴图采样设置变化必须改变 token");
+        // 其它路径不受影响（否则会变成"改一张图全工程重导"）。
+        assert_eq!(
+            baseline,
+            meta.import_settings_token("assets/other.png", ResourceKind::Texture),
+            "只有被改的那条路径该换 token"
+        );
+        assert_eq!(
+            baseline,
+            ResourceMeta::open(&root)
+                .expect("reload")
+                .import_settings_token("assets/untouched.png", ResourceKind::Texture),
+            "未登记路径必须是默认 token"
+        );
+        assert_ne!(
+            meta.import_settings_token(texture, ResourceKind::Texture),
+            meta.import_settings_token(texture, ResourceKind::Model),
+            "不同资源类型不能共用一个 token"
         );
         fs::remove_dir_all(root).ok();
     }

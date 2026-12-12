@@ -1,10 +1,10 @@
-# M4-01 资源数据库（M12 升级至 Schema v2）
+# M4-01 资源数据库（M92-04 升级至 Schema v4）
 
-资源数据库位于项目根目录 `.cache/resources.db`。每条记录拥有稳定 UUID，记录源文件相对路径、资源类型、生命周期状态、导入器版本、缓存路径、内容指纹与最近一次导入时间。
+资源数据库位于项目根目录 `.cache/resources.db`。每条记录拥有稳定 UUID，记录源文件相对路径、资源类型、生命周期状态、导入器版本、缓存路径、源内容指纹、产物指纹、导入设置指纹、平台变体和最近一次导入时间。
 
-## Schema v2（M12-00）
+## Schema v4（M92-04；v2/v3 可读并自动升级）
 
-v2 由 v1 的 7 列升级为 **12 列 TSV**，文件头为 `# rustlua-resource-db-v2`：
+v4 由 v2 的 12 列扩到 **16 列 TSV**，文件头为 `# rustlua-resource-db-v4`：
 
 | 列 | 字段 | 说明 |
 |---|---|---|
@@ -13,20 +13,46 @@ v2 由 v1 的 7 列升级为 **12 列 TSV**，文件头为 `# rustlua-resource-d
 | 3 | kind | 资源类型 token（`texture/audio/script/scene/prefab/atlas/model/font/environment/material/animation/other`） |
 | 4 | status | 生命周期状态（见下） |
 | 5 | importer_version | 导入器版本（`texture-1` 等，来自 ImporterRegistry） |
-| 6 | cache_path | 缓存产物路径（项目相对，`.cache/cache/...`） |
-| 7 | content_hash | 上次成功导入的内容指纹（未导入为空串） |
+| 6 | cache_path | 缓存产物路径（项目相对，`.cache/cache/...`；非 native 平台带 `<target>/` 段） |
+| 7 | content_hash | 上次成功导入的**源内容**指纹（未导入为空串） |
 | 8 | last_modified | 源文件 mtime（unix 纳秒），变更检测用 |
 | 9 | last_success | 上次成功导入的 unix 秒 |
 | 10 | last_error_at | 上次失败导入的 unix 秒 |
 | 11 | dependencies | 依赖资源 UUID 逗号分隔 |
 | 12 | error | 最近一次错误信息（无错误为空串） |
+| 13 | product_hash | 产物字节指纹（缓存命中时逐字节核对，M92-04） |
+| 14 | import_settings_hash | 导入设置 token 的哈希（`resources.meta`，M92-04） |
+| 15 | platform | 上次成功导入的平台变体（`native/web/wechat`） |
+| 16 | self_invalid | `1` = 自身引用写错（`Invalid` 不能由依赖传播撤销）；`0` = 正常 |
 
 ### 恢复
 
-- `load()` 先读文件头，只接受 v2 的 12 列 TSV；v1、未知版本 →
-  `UnsupportedSchemaVersion`；列数不符 → `Malformed`。
+- `load()` 先读文件头：v2（12 列）/v3（15 列）/v4（16 列）都可读，v2/v3 缺失的身份列为空串（不是猜的值），下次 `save()` 写成 v4；v1 与未知版本 → `UnsupportedSchemaVersion`；列数不符 → `Malformed`。
 - `open_recoverable(root)`：`open` 失败时把损坏库改名 `.corrupt-<时间戳>`，返回空库重建（完整备份/回滚属 M12-05）。
-- `save()` 先写 `.tmp` 再原子替换正式文件，避免半写入。
+- `save()` 先写 `.tmp` 再原子替换正式文件，避免半写入；临时文件名每写入者唯一（并发保存两者都成功）。
+
+### 迁移记录（`.cache/migrations.log`）
+
+资源库内的改名/移动/删除会追加一行、只增不改：
+
+```
+<unix 秒>\t<move|delete>\t<asset id>\t<旧路径>\t<新路径>
+```
+
+它回答两类问题：**编辑器之外**发生的 `git mv`/资源管理器拖动留下了什么；以及"这个新路径为什么沿用了旧 UUID"。
+迁移日志是审计证据，不参与运行期解析。
+
+### 外部移动认领（`adopt_moved_source`）
+
+`reconcile` 只按路径匹配，盘上改名会被当成"删旧 + 建新"（旧记录 `missing`、消费者 `invalid`）。扫描器在
+reconcile 之后按**内容 hash + kind** 给新路径寻找唯一候选，命中则保留原 `AssetId` 并写迁移日志；同内容多候选
+（复制出来的两份）**拒绝猜测**，仍走删旧建新。
+
+认领只解决"身份别丢"，**不会改写场景/预制体文本里的旧路径**：因此引用者仍会被 `apply_unresolved` 标成
+`invalid`（原因"引用不存在"），修好引用后下一次扫描恢复。两条语义必须同时成立才是诚实的行为：
+
+- `sample_project_rename_breaks_dependencies_until_consumers_are_updated`（ID 保留 + 断链仍报）；
+- `external_move_is_adopted_by_content_and_keeps_identity`（认领 + 迁移日志）。
 
 ## 生命周期状态（ResourceState）
 
@@ -40,10 +66,15 @@ v2 由 v1 的 7 列升级为 **12 列 TSV**，文件头为 `# rustlua-resource-d
 | `stale` | 源文件在磁盘上已变化（mtime 变更），重导可修复 |
 | `missing` | 源文件已不在磁盘 |
 | `orphaned` | 源文件移动到扫描根之外 |
-| `invalid` | 源文件没变但**依赖断了**（依赖缺失/导入失败/已变更），重导自身无法修复（M12-02） |
+| `invalid` | 源文件没变但**依赖断了**（依赖缺失/导入失败/已变更）**或自身引用写错**，重导自身无法修复（M12-02 / M92-04） |
 | `import_queued` / `importing` / `removed` | 瞬态，save 时折回 `discovered` 或丢弃 |
 
 `invalid` 与 `stale` 语义分离：`stale` = 自己变了、重导可修复；`invalid` = 依赖断了、等依赖恢复后传播自动撤销。`invalid` 不进入编辑器的待导入队列（重导消费者无用），依赖恢复后 `propagate_invalidation` 撤销回 `ready`/`discovered`。
+
+`invalid` 有两种来源，由 `self_invalid` 区分：
+
+- **依赖断**（`self_invalid=0`）：依赖恢复后传播自动撤销；
+- **自身引用写错**（`self_invalid=1`，`apply_unresolved` 写入）：`recompute_edges` 解析不到的引用（如改名后场景里还写旧路径）会把消费者标 `invalid` 并留下"引用不存在：…"文案；传播**不能**撤销它，下一次扫描 `clear_self_invalid` + 重新解析后才会恢复。过去两个调用点都忽略了 `recompute_edges` 的返回值，导致"引用了一个从未存在过的路径"完全静默。
 
 ### 状态机（`reconcile(&[DiskAsset], scan_roots)`）
 
@@ -61,17 +92,21 @@ v2 由 v1 的 7 列升级为 **12 列 TSV**，文件头为 `# rustlua-resource-d
 ## 设计约定
 
 - 数据库只保存项目相对路径，避免机器绝对路径导致项目不可移植；
-- `move_resource` 只更新路径索引，不生成新 UUID，因此场景引用不会丢失；
+- `move_resource` 只更新路径索引，不生成新 UUID，因此场景引用不会丢失，并写迁移日志；
 - `register(source, kind, importer_version)` 对同一路径幂等，且**已存在路径也会刷新 kind/version**，保证索引始终反映当前导入器配置；
-- `mark_ready(id, cache_path, content_hash)` / `mark_failed(id, error)` 回写导入结果；
+- `mark_ready(id, cache_path, content_hash)` 是只认源指纹的兼容入口；
+  `mark_imported(id, cache_path, content_hash, product_hash, settings_hash, platform)` 回写完整身份（M92-04）；
+- `mark_failed(id, error)` 回写导入失败；`mark_invalid(id, error)` 回写"自身无效"（引用写错）并置 `self_invalid`；
 - 导入失败使用 `import_failed` 和 `error` 字段保留诊断信息；
-- 删除时返回依赖该资源的 UUID，供编辑器阻止删除或显示提示。
+- 删除时返回依赖该资源的 UUID，供编辑器阻止删除或显示提示；删除也写迁移日志。
 
 ## 依赖图与失效传播（M12-02）
 
 ### 依赖边
 
-`dependencies` 列存依赖资源的 UUID（逗号分隔）。`recompute_edges(db, read_source)` 每次对全部 Scene/Prefab/Atlas/LuaScript 记录重新提取引用并**全量覆盖**依赖边（幂等）；未解析的引用返回为 `UnresolvedRef`，调用方按断链处理，但不建边。
+`dependencies` 列存依赖资源的 UUID（逗号分隔）。`recompute_edges(db, read_source)` 每次对全部 Scene/Prefab/Atlas/LuaScript 记录重新提取引用并**全量覆盖**依赖边（幂等）；未解析的引用返回为 `UnresolvedRef`（带 `consumer`），调用方用 `apply_unresolved` 把它们写回消费者：状态 `invalid`、`self_invalid=1`、`error="引用不存在：<路径>（<原文>）"`。**不建边**——断链引用不能伪装成一条指向某资源的边。
+
+判红范围（扫描器负责过滤）：只对**扫描根内且类型可导入**的引用报断链；`ui/` 文档、工程外路径不归资源库管，否则编辑器会把 UI 文档引用误报成断链。
 
 图集的两种边：`.atlas` 的 `texture=` 行 → 合并纹理（`atlas → texture`）；场景/脚本里的
 `图集路径#区域名` 引用在建边前去掉 `#区域名` 后缀（`scene → atlas`），因为区域只在使用点解析。
@@ -98,7 +133,8 @@ rank-max 不动点，单向（依赖→消费者）、幂等、可撤销。状�
 | 2 | ready |
 
 - `final_rank = max(自身物理态, 最差依赖)`，落到 invalid/import_failed/stale/discovered 时改写状态并写 error 文案；
-- 仅当**依赖**才是拖后腿因子（`dep_worst > 自身物理态 rank`）才写依赖 error，否则保留原 error（导入失败诊断、循环依赖文案）；
+- 仅当**依赖**才是拖后腿因子（`dep_worst > 自身物理态 rank`）才写依赖 error，否则保留原 error（导入失败诊断、循环依赖文案、`引用不存在` 文案）；
+- `self_invalid=1` 的记录直接保持 `invalid`，**不参与撤销**（自身引用修好前依赖恢复也没用）；
 - 依赖全部健康时撤销 `invalid`：有 content_hash 回 `ready`，否则回 `discovered`；
 - 调用方约束：必须在 `reconcile` 或 `run_import_batch`（内部已 mark_ready/mark_failed）之后立即调用，保证快照即物理态。
 
@@ -108,7 +144,7 @@ rank-max 不动点，单向（依赖→消费者）、幂等、可撤销。状�
 
 ### 挂接点
 
-- 编辑器 `refresh()`：`register → reconcile → recompute_edges → propagate_invalidation → save`；`pending_imports` 排除 `invalid`（断链重导无用，等依赖恢复撤销）；
+- 编辑器 `refresh()`：`register → reconcile → 外部移动认领 → recompute_edges → clear_self_invalid/apply_unresolved → propagate_invalidation → save`；`pending_imports` 排除 `invalid`（断链重导无用，等依赖恢复撤销）；
 - 编辑器 `spawn_resource_import`：批次后 `propagate_invalidation + save`（导入恢复依赖 → 消费者从 invalid 撤销）；
 - assetc `scan()`：与编辑器 refresh 同时序，重建条目反映 invalid/missing；`import()` 批次后传播+保存；
 - assetc `--check-deps`：`check_dependencies(project)` 对每个 invalid 消费者沿依赖下探到断链根，输出 `scenes/main.scene → assets/textures/player.png (缺失)` 完整链路；成环截断标注「循环依赖」。

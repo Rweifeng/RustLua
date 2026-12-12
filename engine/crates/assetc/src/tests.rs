@@ -10,6 +10,7 @@ use std::{
 
 use super::*;
 use crate::{deps::*, package::*, scan::*};
+use rustlua_assets::resource_db::ResourceDatabase;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
@@ -277,6 +278,148 @@ fn import_does_not_abort_on_single_bad_asset() {
         .collect();
     assert!(!good.is_empty(), "other assets still imported");
     assert!(good.iter().all(|outcome| outcome.error.is_none()));
+    cleanup(&root);
+}
+
+/// 阶段 2 验收：无变化的第二次导入 = 零产物改动（字节与 mtime 都不动）。
+#[test]
+fn second_import_without_changes_leaves_every_artifact_untouched() {
+    let root = temp_project("import-zero-change");
+    let first = import(&root).unwrap();
+    assert!(first.iter().all(|outcome| outcome.error.is_none()));
+    let snapshots: Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> = first
+        .iter()
+        .map(|outcome| {
+            let path = root.join(outcome.cache_path.as_ref().expect("cache path"));
+            let bytes = fs::read(&path).expect("artifact bytes");
+            let mtime = fs::metadata(&path)
+                .expect("artifact metadata")
+                .modified()
+                .expect("mtime");
+            (path, bytes, mtime)
+        })
+        .collect();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let second = import(&root).unwrap();
+    assert!(
+        second.iter().all(|outcome| outcome.reused),
+        "第二次导入必须全部命中：{second:?}"
+    );
+    for (path, bytes, mtime) in snapshots {
+        assert_eq!(fs::read(&path).unwrap(), bytes, "产物字节必须零改动");
+        assert_eq!(
+            fs::metadata(&path).unwrap().modified().unwrap(),
+            mtime,
+            "命中不得重写产物：{}",
+            path.display()
+        );
+    }
+    cleanup(&root);
+}
+
+/// 阶段 2 验收：上游依赖变化时，只重建下游消费者与上游自身，无关资源保持命中。
+#[test]
+fn import_rebuilds_only_downstream_when_a_dependency_source_changes() {
+    let root = temp_project("import-downstream");
+    fs::write(root.join("scripts/lib.lua"), "return {}\n").unwrap();
+    fs::write(
+        root.join("scripts/main.lua"),
+        "local lib = require('lib')\nreturn lib\n",
+    )
+    .unwrap();
+    let first = import(&root).unwrap();
+    assert!(first.iter().all(|outcome| outcome.error.is_none()));
+    // 改上游：main.lua 的源字节没变，但它的依赖指纹必须变。
+    fs::write(root.join("scripts/lib.lua"), "return { value = 1 }\n").unwrap();
+    let second = import(&root).unwrap();
+    let by_path = |suffix: &str| {
+        second
+            .iter()
+            .find(|outcome| outcome.path.ends_with(suffix))
+            .unwrap_or_else(|| panic!("缺少 {suffix}：{second:?}"))
+    };
+    assert!(!by_path("lib.lua").reused, "上游自身必须重导");
+    assert!(!by_path("main.lua").reused, "下游消费者必须按依赖失效重建");
+    assert!(by_path("red-1x1.png").reused, "无关资源不能被上游变化牵连");
+    cleanup(&root);
+}
+
+/// 阶段 1 验收：编辑器之外的盘上改名保留 AssetId、消费者不断链、留下迁移日志。
+#[test]
+fn external_move_is_adopted_by_content_and_keeps_identity() {
+    let root = temp_project("import-move");
+    let first = import(&root).unwrap();
+    assert!(first.iter().all(|outcome| outcome.error.is_none()));
+    let database = ResourceDatabase::open(&root).unwrap();
+    let original_id = database
+        .find_by_path("assets/textures/red-1x1.png")
+        .unwrap()
+        .expect("texture registered")
+        .id;
+    drop(database);
+    fs::rename(
+        root.join("assets/textures/red-1x1.png"),
+        root.join("assets/textures/moved.png"),
+    )
+    .unwrap();
+    let entries = scan(&root).unwrap();
+    let moved = entries
+        .iter()
+        .find(|entry| entry.path.ends_with("moved.png"))
+        .expect("moved asset scanned");
+    assert_eq!(
+        moved.asset_id.as_deref(),
+        Some(original_id.to_string().as_str()),
+        "盘上移动必须保留原 AssetId"
+    );
+    let second = import(&root).unwrap();
+    assert!(
+        second
+            .iter()
+            .find(|outcome| outcome.path.ends_with("moved.png"))
+            .expect("moved outcome")
+            .reused,
+        "内容没变：移动后的资源应命中缓存"
+    );
+    let journal = fs::read_to_string(root.join(".cache/migrations.log")).unwrap();
+    assert!(journal.contains("\tmove\t"), "迁移日志缺少 move：{journal}");
+    assert!(journal.contains("assets/textures/red-1x1.png"));
+    assert!(journal.contains("assets/textures/moved.png"));
+    cleanup(&root);
+}
+
+/// 阶段 1/2 验收：平台 target 进缓存键，产物落 target 子目录，资源库记录平台与产物指纹。
+#[test]
+fn target_scoped_import_records_platform_and_product_hash() {
+    use rustlua_assets_import::ImportTarget;
+    let root = temp_project("import-target");
+    let outcomes = import_with_target(&root, ImportTarget::Web).unwrap();
+    assert!(outcomes.iter().all(|outcome| outcome.error.is_none()));
+    for outcome in &outcomes {
+        let cache_path = outcome.cache_path.as_ref().expect("cache path");
+        assert!(
+            cache_path
+                .components()
+                .any(|component| component.as_os_str() == "web"),
+            "web 产物必须落进 target 子目录：{}",
+            cache_path.display()
+        );
+    }
+    let database = ResourceDatabase::open(&root).unwrap();
+    for record in database.iter() {
+        if record.status == rustlua_assets::resource_db::ResourceState::Ready {
+            assert_eq!(record.platform, "web");
+            assert!(
+                !record.product_hash.is_empty(),
+                "产物指纹必须入库：{}",
+                record.source_path.display()
+            );
+            assert!(!record.import_settings_hash.is_empty());
+        }
+    }
+    // 再跑 native 不报错，两个平台的记录并存。
+    let native = import(&root).unwrap();
+    assert!(native.iter().all(|outcome| outcome.error.is_none()));
     cleanup(&root);
 }
 
@@ -1081,17 +1224,23 @@ fn sample_project_rename_breaks_dependencies_until_consumers_are_updated() {
         outcomes.iter().all(|outcome| outcome.error.is_none()),
         "sample project import should succeed before rename: {outcomes:?}"
     );
+    let database = ResourceDatabase::open(&root).unwrap();
+    let original_id = database
+        .find_by_path("assets/textures/slime.png")
+        .unwrap()
+        .expect("texture registered")
+        .id;
+    drop(database);
 
     fs::rename(&old_path, &new_path).unwrap();
 
+    // 外部改名：身份与迁移记录都保住了，但**资源文本里的旧路径不会自动改写**，
+    // 所以消费者仍然必须报"引用不存在"。两条一起成立才算把边界说清：
+    // 认领解决的是"身份不要丢"，不是"引用自动修好"。
     let broken = check_dependencies(&root).unwrap();
     assert!(
         !broken.is_empty(),
-        "renaming a referenced texture should surface broken links"
-    );
-    assert!(
-        broken.iter().all(|link| link.reason == "缺失"),
-        "renamed-away texture should report missing root: {broken:?}"
+        "renaming a referenced texture should surface stale references"
     );
     let consumers: Vec<_> = broken.iter().map(|link| link.consumer.clone()).collect();
     assert!(
@@ -1105,6 +1254,21 @@ fn sample_project_rename_breaks_dependencies_until_consumers_are_updated() {
     assert!(
         consumers.contains(&PathBuf::from("scenes/api_gameplay.scene")),
         "gameplay scene should become invalid after texture rename: {consumers:?}"
+    );
+    let database = ResourceDatabase::open(&root).unwrap();
+    assert_eq!(
+        database
+            .find_by_path(new_rel)
+            .unwrap()
+            .expect("renamed texture registered")
+            .id,
+        original_id,
+        "外部改名必须保留原 AssetId"
+    );
+    let journal = fs::read_to_string(root.join(".cache/migrations.log")).unwrap();
+    assert!(
+        journal.contains("\tmove\t"),
+        "外部改名必须留下迁移记录：{journal}"
     );
 
     // 修复：**逐个消费方**把旧路径改成新路径。消费方清单**从断链报告里取**，

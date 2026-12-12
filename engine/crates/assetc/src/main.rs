@@ -11,7 +11,9 @@ fn usage() {
          \n\
          命令:\n\
          \x20 assetc scan <项目目录>           扫描并注册资源到 ResourceDatabase\n\
-         \x20 assetc import <项目目录>         增量导入资源到 ImportCache\n\
+         \x20 assetc import <项目目录> [--target native|web|wechat]\n\
+         \x20                              增量导入资源到 ImportCache（平台进缓存键；\n\
+         \x20                              非 native 产物落 .cache/cache/<target>/）\n\
          \x20 assetc verify <目录形态包> <容器形态包>  逐条目比对两种打包形态（docs/67 P0-2）\n\
          \x20 assetc closure <发布根> [--plan <bundle_plan.json>] [--cdn <远端目录>] [--json]\n\
          \x20                              按计划表核对最终产物：容器存在、索引可解析、\n\
@@ -62,7 +64,17 @@ fn run(args: &[String]) -> anyhow::Result<String> {
         }
         Some("import") => {
             let project = arg(args, 2, "项目目录")?;
-            assetc::import(&project).map(|outcomes| summarize_import(&outcomes))
+            let target = match args.iter().position(|value| value == "--target") {
+                Some(index) => {
+                    let raw = args
+                        .get(index + 1)
+                        .ok_or_else(|| anyhow!("--target 缺少取值（native|web|wechat）"))?;
+                    rustlua_assets_import::ImportTarget::parse(raw)
+                        .ok_or_else(|| anyhow!("未知 --target: {raw}（只认 native|web|wechat）"))?
+                }
+                None => rustlua_assets_import::ImportTarget::Native,
+            };
+            assetc::import_with_target(&project, target).map(|outcomes| summarize_import(&outcomes))
         }
         Some("verify") => {
             let loose = arg(args, 2, "目录形态包")?;

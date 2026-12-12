@@ -245,7 +245,8 @@ impl ResourceBrowserState {
         let mut disk_assets = Vec::with_capacity(found.len());
         // 已注册到数据库的条目延迟到 reconcile+传播后再重建，确保 UI 展示的
         // 状态反映最新数据库（依赖断链标 Invalid、文件删除标 Missing 等）。
-        let mut registered: Vec<(PathBuf, ResourceKind, AssetId)> = Vec::new();
+        // 第四列 = "本轮新建的记录"（外部移动会先建占位，再由内容认领合并回原 ID）。
+        let mut registered: Vec<(PathBuf, ResourceKind, AssetId, bool)> = Vec::new();
         // 本轮看到的文件签名：判断"已尝试过的资源内容是否又变了"。
         self.current_signatures.clear();
         for (path, modified) in found {
@@ -288,8 +289,9 @@ impl ResourceBrowserState {
                 .get(kind)
                 .map(rustlua_assets::importer::Importer::version)
                 .unwrap_or(kind.token());
+            let was_registered = database.find_by_path(&relative).ok().flatten().is_some();
             match database.register(&relative, kind, importer_version) {
-                Ok(asset_id) => registered.push((relative, kind, asset_id)),
+                Ok(asset_id) => registered.push((relative, kind, asset_id, !was_registered)),
                 Err(error) => {
                     self.entries.push(ResourceEntry {
                         path: relative,
@@ -310,12 +312,45 @@ impl ResourceBrowserState {
             }
         }
         database.reconcile(&disk_assets, &scan_roots);
+        // 编辑器之外发生的改名/移动（git mv、资源管理器拖动）：按内容 hash 认领回原
+        // AssetId 并写迁移日志。只解决"身份别丢"，场景文本里的旧路径仍由
+        // apply_unresolved 报出来，等作者改引用。
+        if database.has_move_candidates() {
+            for (relative, kind, asset_id, newly_registered) in registered.iter_mut() {
+                if !*newly_registered {
+                    continue;
+                }
+                let Ok(bytes) = fs::read(project_root.join(&*relative)) else {
+                    continue;
+                };
+                let content_hash = rustlua_assets::hash::content_hash(&bytes);
+                if let Ok(Some(adopted)) =
+                    database.adopt_moved_source(&*relative, *kind, &content_hash)
+                {
+                    *asset_id = adopted;
+                    *newly_registered = false;
+                }
+            }
+        }
 
         // 重算依赖边并传播失效：场景/预制体/脚本引用的资源被删除、导入失败
         // 或已变更时，消费者标 Invalid/Stale；依赖恢复后撤销回可消费状态。
-        recompute_edges(&mut database, &|path| {
+        let unresolved = recompute_edges(&mut database, &|path| {
             fs::read_to_string(project_root.join(path)).ok()
         });
+        // 引用了根本不存在的路径（写错/外部改名后未改引用）也必须标 Invalid。
+        // 先清上一轮标记，修好引用才能恢复；UI 文档是编辑器文档、不是可导入资产。
+        database.clear_self_invalid();
+        let unresolved: Vec<_> = unresolved
+            .into_iter()
+            .filter(|missing| {
+                !is_ui_document(&missing.path)
+                    && scan_roots
+                        .iter()
+                        .any(|root_dir| missing.path.starts_with(root_dir))
+            })
+            .collect();
+        rustlua_assets::dependency::apply_unresolved(&mut database, &unresolved);
         database.propagate_invalidation();
 
         if let Err(error) = database.save() {
@@ -324,7 +359,7 @@ impl ResourceBrowserState {
         }
 
         // 用 reconcile+传播后的最新状态重建条目，并恢复按路径排序的展示顺序。
-        for (relative, kind, asset_id) in registered {
+        for (relative, kind, asset_id, _) in registered {
             let record = database
                 .get(asset_id)
                 .expect("registered asset must be present in database");
@@ -735,6 +770,36 @@ mod tests {
             id
         );
         assert_eq!(browser.refresh_count(), 2);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// 编辑器之外发生的移动（`git mv`/资源管理器）：保留 AssetId 并写迁移日志。
+    #[test]
+    fn external_move_keeps_database_identity_and_journals_the_move() {
+        let root = temp_root("external-move");
+        file(&root, "assets/player.png", b"png");
+        let mut browser = ResourceBrowserState::new();
+        browser.refresh(&root).unwrap();
+        let id = browser.entries()[0].asset_id.expect("player registered");
+        // 导入过才有内容指纹可供认领（现实里编辑器会先跑后台导入）。
+        let mut database = ResourceDatabase::open(&root).unwrap();
+        let content_hash = rustlua_assets::hash::content_hash(b"png");
+        database
+            .mark_ready(id, ".cache/cache/player", content_hash)
+            .unwrap();
+        database.save().unwrap();
+        drop(database);
+
+        fs::rename(root.join("assets/player.png"), root.join("assets/hero.png")).unwrap();
+        browser.refresh(&root).unwrap();
+        let moved = browser
+            .entries()
+            .iter()
+            .find(|entry| entry.path_string() == "assets/hero.png")
+            .expect("renamed asset visible");
+        assert_eq!(moved.asset_id, Some(id), "外部移动必须保留原 AssetId");
+        let journal = fs::read_to_string(root.join(".cache/migrations.log")).unwrap();
+        assert!(journal.contains("\tmove\t"), "迁移日志缺少 move：{journal}");
         let _ = fs::remove_dir_all(root);
     }
 

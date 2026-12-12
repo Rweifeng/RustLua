@@ -28,7 +28,11 @@ pub mod import_cache;
 pub mod importers;
 
 pub use batch::{
-    ImportItemResult, ImportSummary, run_import_batch, run_import_batch_with_progress,
+    BatchOptions, ImportItemResult, ImportSummary, run_import_batch, run_import_batch_with_options,
+    run_import_batch_with_progress,
+};
+pub use import_cache::{
+    ImportCache, ImportCacheError, ImportReport, ImportRequest, ImportTarget, PreparedImport,
 };
 pub use importers::{builtin, core_importers};
 

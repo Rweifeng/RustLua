@@ -33,6 +33,8 @@ pub enum DependencyRef {
 /// the scanned roots, or misspelled). Callers treat it as a broken link.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UnresolvedRef {
+    /// 谁引用了它；`apply_unresolved` 用它把消费者标成 `Invalid`。
+    pub consumer: AssetId,
     pub path: PathBuf,
     pub raw: String,
 }
@@ -90,6 +92,7 @@ pub fn resolve_refs(
             .or_else(|| db.find_by_path_ci(&candidate));
         let Some(id) = id else {
             unresolved.push(UnresolvedRef {
+                consumer: self_id,
                 path: candidate,
                 raw,
             });
@@ -202,6 +205,46 @@ pub fn recompute_edges(
     unresolved
 }
 
+/// 把解析不掉的引用写回消费者记录：`Invalid` + 可读原因。
+///
+/// `recompute_edges` 只返回断链，不修改状态；过去两个调用点（`assetc scan`、编辑器
+/// 资源刷新）都忽略了返回值，于是"源文件里写了一个不存在的路径"这种断链**不会**被
+/// 诊断出来——只有依赖某个已注册但 Missing 的资源才会红。M92-04 阶段 1 的断链诊断
+/// 要求两条都红，所以这里补上写入侧。
+///
+/// 同一消费者多个断链合并成一行（排序去重，保证同一输入得到同一 error 文案）。
+/// 返回被标记的消费者数量。
+pub fn apply_unresolved(db: &mut ResourceDatabase, unresolved: &[UnresolvedRef]) -> usize {
+    use std::collections::HashMap;
+    let mut by_consumer: HashMap<AssetId, Vec<String>> = HashMap::new();
+    for missing in unresolved {
+        by_consumer
+            .entry(missing.consumer)
+            .or_default()
+            .push(format!(
+                "{}（{}）",
+                missing.path.to_string_lossy().replace('\\', "/"),
+                missing.raw
+            ));
+    }
+    let mut consumers: Vec<AssetId> = by_consumer.keys().copied().collect();
+    consumers.sort_by_key(AssetId::to_string);
+    let mut applied = 0;
+    for consumer in consumers {
+        if db.get(consumer).is_none() {
+            continue;
+        }
+        let mut missing = by_consumer.remove(&consumer).unwrap_or_default();
+        missing.sort();
+        missing.dedup();
+        let error = format!("引用不存在：{}", missing.join("；"));
+        if db.mark_invalid(consumer, error).is_ok() {
+            applied += 1;
+        }
+    }
+    applied
+}
+
 /// Propagates dependency invalidation over a snapshot of records.
 ///
 /// Pure function, idempotent and reversible: a consumer's state is the rank-max
@@ -219,8 +262,12 @@ pub fn propagate(
         .map(|(id, record)| (*id, record.status))
         .collect();
     // 循环依赖 error 先写入；传播只在状态变化时覆盖，保持 Ready 的环内节点保留循环文案。
-    let mut errors: HashMap<AssetId, Option<String>> =
-        records.keys().map(|id| (*id, None)).collect();
+    // 自身已有的 error（导入失败、引用缺失）从记录带入：依赖健康时**保留**它，
+    // 而不是在传播时悄悄清空——"源在、依赖也在、但引用写错了"必须留下原因。
+    let mut errors: HashMap<AssetId, Option<String>> = records
+        .iter()
+        .map(|(id, record)| (*id, record.error.clone()))
+        .collect();
     for cycle in detect_cycles(records) {
         let text = cycle_error_text(&cycle);
         for id in cycle {
@@ -237,6 +284,12 @@ pub fn propagate(
             }
             if physical_rank(record) == 7 {
                 continue; // 自身源缺失：保持 Missing/Orphaned，不因依赖改变。
+            }
+            if record.self_invalid {
+                // 自身引用写错/指向不存在的路径：这是该资源自己的缺陷，依赖恢复
+                // 不能把它撤销回 Ready（下一次重算引用成功时由 clear_self_invalid 释放）。
+                current.insert(*id, ResourceState::Invalid);
+                continue;
             }
             let (dep_worst, worst_dep) = worst_dependency(records, &current, *id);
             let final_rank = physical_rank(record).max(dep_worst);

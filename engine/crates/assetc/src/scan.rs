@@ -5,8 +5,10 @@ use anyhow::anyhow;
 use rustlua_assets::dependency::recompute_edges;
 use rustlua_assets::resource_db::{AssetId, DiskAsset, ResourceDatabase, ResourceState};
 use rustlua_assets::resource_kind::ResourceKind;
+use rustlua_assets_import::batch::BatchOptions;
 use rustlua_assets_import::import_cache::ImportCache;
-use rustlua_assets_import::run_import_batch;
+use rustlua_assets_import::import_cache::ImportTarget;
+use rustlua_assets_import::run_import_batch_with_options;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -204,7 +206,8 @@ pub fn scan(project: &Path) -> anyhow::Result<Vec<ScanEntry>> {
     let mut disk_assets = Vec::with_capacity(scanned_files.len());
     // 已注册记录延迟到 reconcile+传播后再重建，让 scan 输出反映最新状态
     // （依赖断链标 invalid、文件删除标 missing）。
-    let mut registered: Vec<(PathBuf, String, AssetId)> = Vec::new();
+    // 第四列 = "本轮新建的记录"（可能是外部移动留下的占位，reconcile 后由内容认领合并）。
+    let mut registered: Vec<(PathBuf, String, AssetId, bool)> = Vec::new();
     for (path, modified) in scanned_files {
         let relative = path
             .strip_prefix(project)
@@ -226,13 +229,14 @@ pub fn scan(project: &Path) -> anyhow::Result<Vec<ScanEntry>> {
             });
             continue;
         }
+        let was_registered = database.find_by_path(&relative).ok().flatten().is_some();
         let kind_token = kind.token().to_owned();
         let importer_version = registry
             .get(kind)
             .map(|importer| importer.version())
             .unwrap_or("none");
         match database.register(&relative, kind, importer_version) {
-            Ok(id) => registered.push((relative, kind_token, id)),
+            Ok(id) => registered.push((relative, kind_token, id, !was_registered)),
             Err(error) => entries.push(ScanEntry {
                 path: relative,
                 kind: kind_token,
@@ -249,14 +253,51 @@ pub fn scan(project: &Path) -> anyhow::Result<Vec<ScanEntry>> {
         }
     }
     database.reconcile(&disk_assets, &scan_roots);
+    // 盘上改名/移动（git mv、资源管理器拖动、脚本批处理）：reconcile 之后旧记录已是
+    // Missing/Orphaned，新路径刚拿到一个占位记录。按内容 hash 认领回原 AssetId，
+    // 场景/预制体里的引用才不会断；认领动作写进 `.cache/migrations.log`。
+    // 没有缺失记录时零额外读盘。
+    if database.has_move_candidates() {
+        for (relative, _, id, newly_registered) in registered.iter_mut() {
+            if !*newly_registered {
+                continue;
+            }
+            let relative_path = relative.clone();
+            let Ok(bytes) = fs::read(project.join(&relative_path)) else {
+                continue;
+            };
+            let kind = ResourceKind::from_path(&relative_path);
+            let content_hash = rustlua_assets::hash::content_hash(&bytes);
+            if let Ok(Some(adopted)) =
+                database.adopt_moved_source(&relative_path, kind, &content_hash)
+            {
+                *id = adopted;
+                *newly_registered = false;
+            }
+        }
+    }
     // 重算依赖边并传播失效（场景/脚本引用的资源缺失 → 消费者标 invalid）。
-    recompute_edges(&mut database, &|path| {
+    let unresolved = recompute_edges(&mut database, &|path| {
         fs::read_to_string(project.join(path)).ok()
     });
+    // 引用了不存在的路径（写错/外部改名后未改引用）同样要红：只靠依赖边会漏掉。
+    // 先清掉上一轮的"自身无效"，再按本轮引用结果重标（修好引用要能恢复）。
+    database.clear_self_invalid();
+    // 只对"扫描根内、且类型可导入"的引用判红：UI 文档/工程外路径不归资源库管。
+    let unresolved: Vec<_> = unresolved
+        .into_iter()
+        .filter(|missing| {
+            ResourceKind::from_path(&missing.path) != ResourceKind::Other
+                && scan_roots
+                    .iter()
+                    .any(|root_dir| missing.path.starts_with(root_dir))
+        })
+        .collect();
+    rustlua_assets::dependency::apply_unresolved(&mut database, &unresolved);
     database.propagate_invalidation();
     database.save()?;
     // 用 reconcile+传播后的最新状态重建条目，保持按路径排序。
-    for (relative, kind_token, id) in registered {
+    for (relative, kind_token, id, _) in registered {
         let record = database
             .get(id)
             .expect("registered asset must be present in database");
@@ -272,10 +313,21 @@ pub fn scan(project: &Path) -> anyhow::Result<Vec<ScanEntry>> {
     Ok(entries)
 }
 
-/// 增量导入所有已注册资源。
+/// 增量导入所有已注册资源（native 平台，历史入口）。
 ///
 /// 单坏项不中断整个批次：失败资源在结果中以 `error` 记录，其余资源照常导入。
 pub fn import(project: &Path) -> anyhow::Result<Vec<ImportOutcome>> {
+    import_with_target(project, ImportTarget::Native)
+}
+
+/// 增量导入所有已注册资源到指定平台变体。
+///
+/// 平台进导入缓存键：`web`/`wechat` 的产物落在 `.cache/cache/<target>/`，
+/// native 路径保持历史形态；同一工程可以同时保留多平台产物。
+pub fn import_with_target(
+    project: &Path,
+    target: ImportTarget,
+) -> anyhow::Result<Vec<ImportOutcome>> {
     let entries = scan(project)?;
     let mut database = ResourceDatabase::open(project)?;
     let mut cache = ImportCache::open(project)?;
@@ -288,13 +340,15 @@ pub fn import(project: &Path) -> anyhow::Result<Vec<ImportOutcome>> {
         })
         .collect();
     let cancel = AtomicBool::new(false);
-    let summary = run_import_batch(
+    let summary = run_import_batch_with_options(
         project,
         &mut database,
         &mut cache,
         &registry,
         &items,
         &cancel,
+        BatchOptions { target, workers: 0 },
+        |_, _| {},
     );
     // 导入后依赖可能已就绪：重新传播失效，让消费者从 invalid 撤销回可消费状态。
     database.propagate_invalidation();
