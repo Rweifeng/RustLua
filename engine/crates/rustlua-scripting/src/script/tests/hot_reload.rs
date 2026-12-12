@@ -934,3 +934,106 @@ fn pause_and_resume_hooks_fire_only_when_defined() {
 
     let _ = fs::remove_dir_all(root);
 }
+/// M92-03 阶段 3：重载的"状态迁移契约"= **组件里的状态保留、Lua 里的状态重建**。
+///
+/// 判据用实体的 `Transform.x`（组件状态）跨重载保留，同时新版 chunk 的字段默认值真的生效
+/// —— 不是"旧全局变量被偷偷留着"（那会掩盖作者删掉的字段）。
+#[test]
+fn reload_keeps_component_state_and_applies_new_chunk_defaults() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "rustlua-reload-state-{}-{nonce}",
+        std::process::id()
+    ));
+    let scripts = root.join("scripts");
+    fs::create_dir_all(&scripts).unwrap();
+    fs::write(
+        scripts.join("mover.lua"),
+        "speed = 2\n\
+         function on_update(id, dt)\n\
+           local t = transform.get(id)\n\
+           transform.set(id, t.x + speed * dt, t.y)\n\
+         end\n",
+    )
+    .unwrap();
+
+    let mut scene = rustlua_scene::scene::Scene::new("reload-state");
+    let entity = rustlua_scene::scene::SceneEntityId(1);
+    scene.add_entity(entity, "Walker", None).unwrap();
+    scene.entities.get_mut(&entity).unwrap().components.insert(
+        "Transform".into(),
+        "position=0,0,0;rotation=0,0,0,1;scale=1,1,1".into(),
+    );
+    scene
+        .entities
+        .get_mut(&entity)
+        .unwrap()
+        .components
+        .insert("Script".into(), "file=scripts/mover.lua".into());
+
+    let mut runtime = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
+    runtime.set_project_root(root.clone());
+    runtime.instantiate_scene(&scene).unwrap();
+    runtime.call_entity_scripts(1.0).unwrap();
+    let position_x = |runtime: &LuaRuntime| {
+        let runtime_entity = *runtime
+            .state
+            .borrow()
+            .entity_state
+            .with(|entities| entities.scene_entities.clone())
+            .get(&entity)
+            .expect("运行时实体");
+        let state = runtime.state.borrow();
+        let world = state.world().expect("world handle");
+        world
+            .get::<Transform>(runtime_entity)
+            .unwrap()
+            .expect("有 Transform")
+            .position
+            .x
+    };
+    assert!((position_x(&runtime) - 2.0).abs() < 1e-4, "v1：2/秒");
+
+    // v2：改默认值并新增字段；组件里的 x 必须保留（2），新默认值必须生效（5+1=6）。
+    fs::write(
+        scripts.join("mover.lua"),
+        "speed = 5\n\
+         accel = 1\n\
+         function on_update(id, dt)\n\
+           local t = transform.get(id)\n\
+           transform.set(id, t.x + (speed + accel) * dt, t.y)\n\
+         end\n",
+    )
+    .unwrap();
+    assert_eq!(runtime.reload_entity_scripts().unwrap(), 1);
+    runtime.call_entity_scripts(1.0).unwrap();
+    assert!(
+        (position_x(&runtime) - 8.0).abs() < 1e-4,
+        "组件状态保留（2）+ 新 chunk 默认值（6/秒）：实际 {}",
+        position_x(&runtime)
+    );
+
+    // 反向证明：Lua 全局不迁移。v3 删掉 `accel` 再重载，若旧全局还被留着，这里会继续 +6
+    // 而不是掉到 +5。
+    fs::write(
+        scripts.join("mover.lua"),
+        "speed = 5\n\
+         function on_update(id, dt)\n\
+           local t = transform.get(id)\n\
+           transform.set(id, t.x + speed * dt, t.y)\n\
+         end\n",
+    )
+    .unwrap();
+    assert_eq!(runtime.reload_entity_scripts().unwrap(), 1);
+    runtime.call_entity_scripts(1.0).unwrap();
+    assert!(
+        (position_x(&runtime) - 13.0).abs() < 1e-4,
+        "旧全局不得残留（8 + 5）：实际 {}",
+        position_x(&runtime)
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
