@@ -138,6 +138,15 @@ impl AppearanceSettings {
     }
 }
 
+/// 一个持久化的 Lua 断点：工程根相对路径 + 1 基行号。
+///
+/// 只存相对路径（绝对路径换机器就废，且会把用户目录写进工程）；行号 0、重复项、
+/// `..` 越界路径在 `clamp` 里被丢弃。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BreakpointLayout {
+    pub path: String,
+    pub line: u32,
+}
 /// One persisted layout.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditorLayout {
@@ -171,6 +180,11 @@ pub struct EditorLayout {
     pub assistant: Option<AssistantLayout>,
     /// 设备模拟设置（机型预设 / 触摸 / 摇杆 / 竖屏锁定）。`None` = 未启用设备模拟。
     pub device_sim: Option<DeviceSimLayout>,
+    /// Lua 断点（工程根相对路径 + 行号）。空 = 没有断点。
+    ///
+    /// 断点属于**工程**而不是编辑器会话：重启编辑器、重开同一工程要能继续调试。
+    /// 跨工程由 `reset_project_scoped_state` + 本工程的 layout 回填来隔离。
+    pub breakpoints: Vec<BreakpointLayout>,
 }
 
 impl Default for EditorLayout {
@@ -209,6 +223,7 @@ impl Default for EditorLayout {
             dock_tree: None,
             assistant: None,
             device_sim: None,
+            breakpoints: Vec::new(),
         }
     }
 }
@@ -271,6 +286,25 @@ impl EditorLayout {
         if self.version < LAYOUT_VERSION {
             self.version = LAYOUT_VERSION;
         }
+        // 断点：只留工程内相对路径 + 正行号，去重后排序并限量（布局文件是用户可编辑的，
+        // 不能信任里面的路径——绝对路径换机器就废，`..` 会指到工程外）。
+        let mut seen = std::collections::BTreeSet::new();
+        self.breakpoints.retain(|point| {
+            let path = point.path.trim();
+            !path.is_empty()
+                && point.line > 0
+                && !Path::new(path).is_absolute()
+                && !path.starts_with("..")
+                && !path.contains(':')
+                && seen.insert((path.to_owned(), point.line))
+        });
+        for point in &mut self.breakpoints {
+            point.path = point.path.trim().replace('\\', "/");
+        }
+        self.breakpoints
+            .sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
+        self.breakpoints.truncate(512);
+
         for (key, width) in self.panel_widths.iter_mut() {
             let fallback = Self::default().panel_width(key);
             if !width.is_finite() {
@@ -374,6 +408,11 @@ impl EditorLayout {
                 "joystick": device_sim.joystick,
                 "lock_portrait": device_sim.lock_portrait,
             })),
+            "breakpoints": self
+                .breakpoints
+                .iter()
+                .map(|point| serde_json::json!({ "path": point.path, "line": point.line }))
+                .collect::<Vec<_>>(),
         })
     }
 
@@ -479,6 +518,20 @@ impl EditorLayout {
                 stored.lock_portrait = lock_portrait;
             }
             layout.device_sim = Some(stored);
+        }
+        if let Some(points) = value.get("breakpoints").and_then(|v| v.as_array()) {
+            for point in points {
+                let Some(path) = point.get("path").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let Some(line) = point.get("line").and_then(serde_json::Value::as_u64) else {
+                    continue;
+                };
+                layout.breakpoints.push(BreakpointLayout {
+                    path: path.to_owned(),
+                    line: u32::try_from(line).unwrap_or(0),
+                });
+            }
         }
         layout.clamp();
         layout
@@ -805,6 +858,58 @@ mod tests {
         value.as_object_mut().expect("object").remove("assistant");
         assert_eq!(EditorLayout::from_json(&value).assistant, None);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn breakpoints_round_trip_and_reject_foreign_paths() {
+        let mut layout = EditorLayout {
+            breakpoints: vec![
+                BreakpointLayout {
+                    path: "scripts/main.lua".to_owned(),
+                    line: 12,
+                },
+                BreakpointLayout {
+                    path: "scripts/main.lua".to_owned(),
+                    line: 12,
+                },
+                BreakpointLayout {
+                    path: "C:\\other\\x.lua".to_owned(),
+                    line: 3,
+                },
+                BreakpointLayout {
+                    path: "../outside.lua".to_owned(),
+                    line: 4,
+                },
+                BreakpointLayout {
+                    path: "scripts/a.lua".to_owned(),
+                    line: 0,
+                },
+                BreakpointLayout {
+                    path: "scripts/b.lua".to_owned(),
+                    line: 7,
+                },
+            ],
+            ..EditorLayout::default()
+        };
+        layout.clamp();
+        assert_eq!(
+            layout.breakpoints.len(),
+            2,
+            "重复项/绝对路径/越界路径/0 行必须被丢掉：{:?}",
+            layout.breakpoints
+        );
+        assert_eq!(layout.breakpoints[0].path, "scripts/b.lua");
+        assert_eq!(layout.breakpoints[1].path, "scripts/main.lua");
+
+        let json = layout.to_json();
+        assert_eq!(json["breakpoints"].as_array().map(Vec::len), Some(2));
+        let loaded = EditorLayout::from_json(&json);
+        assert_eq!(loaded.breakpoints, layout.breakpoints);
+        assert_eq!(
+            loaded.to_json(),
+            json,
+            "save→load→save 的断点部分必须字节稳定"
+        );
     }
 
     #[test]

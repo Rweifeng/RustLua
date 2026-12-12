@@ -48,10 +48,10 @@ pub use play_control::{
 };
 
 pub use layout::{
-    AppearanceSettings, AssistantLayout, DeviceSimLayout, EditorLayout, LAYOUT_VERSION, LayoutLoad,
-    PANEL_ASSISTANT, PANEL_CONSOLE, PANEL_GAME_VIEW, PANEL_GRAPH, PANEL_HIERARCHY, PANEL_INSPECTOR,
-    PANEL_RESOURCE, PANEL_SCENE_VIEW, PANEL_TIMELINE, PANEL_UI_STUDIO, layout_path, load_layout,
-    reset_layout, save_layout,
+    AppearanceSettings, AssistantLayout, BreakpointLayout, DeviceSimLayout, EditorLayout,
+    LAYOUT_VERSION, LayoutLoad, PANEL_ASSISTANT, PANEL_CONSOLE, PANEL_GAME_VIEW, PANEL_GRAPH,
+    PANEL_HIERARCHY, PANEL_INSPECTOR, PANEL_RESOURCE, PANEL_SCENE_VIEW, PANEL_TIMELINE,
+    PANEL_UI_STUDIO, layout_path, load_layout, reset_layout, save_layout,
 };
 
 pub use file_watcher::{

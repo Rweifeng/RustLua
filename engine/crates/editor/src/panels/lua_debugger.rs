@@ -525,3 +525,43 @@ fn pause_notification_without_a_preview_is_a_noop() {
     assert_eq!(app.status, before);
     assert!(app.preview.is_none());
 }
+/// 断点属于工程：随布局落盘、重开能读回；切工程必须清掉旧工程的断点。
+#[test]
+fn breakpoints_persist_in_the_project_layout_and_clear_on_project_switch() {
+    let root =
+        std::env::temp_dir().join(format!("rustlua-bp-layout-{}", crate::util::test_token()));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut app = crate::EditorApp::new(
+        editor::ProjectInfo {
+            root: root.clone(),
+            version: "test".to_owned(),
+            directories: Vec::new(),
+        },
+        None,
+        rustlua_infra::logging::LogSink::new(64),
+    );
+    app.project_loaded = true;
+    app.lua_debug.breakpoints.insert(LuaBreakpoint {
+        path: "scripts/main.lua".to_owned(),
+        line: 3,
+    });
+    app.persist_layout();
+
+    let loaded = editor::load_layout(&root);
+    assert!(
+        loaded.reason().is_none(),
+        "布局应能读回：{:?}",
+        loaded.reason()
+    );
+    assert_eq!(loaded.layout().breakpoints.len(), 1);
+    assert_eq!(loaded.layout().breakpoints[0].path, "scripts/main.lua");
+    assert_eq!(loaded.layout().breakpoints[0].line, 3);
+
+    // 切工程：旧工程断点必须清掉（新工程的断点由新布局回填）。
+    app.reset_project_scoped_state();
+    assert!(
+        app.lua_debug.breakpoints.is_empty(),
+        "换工程后不得保留旧工程的断点"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}

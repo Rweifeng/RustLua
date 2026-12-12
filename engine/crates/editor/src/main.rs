@@ -2006,6 +2006,16 @@ impl EditorApp {
         self.gizmo_pivot = crate::scene_interaction::GizmoPivot::parse(&self.layout.gizmo_pivot)
             .unwrap_or_default();
         self.preview_resolution = self.layout.preview_resolution;
+        // 断点从布局回填（只保留工程内相对路径，`clamp` 已清洗过）。
+        self.lua_debug.breakpoints = self
+            .layout
+            .breakpoints
+            .iter()
+            .map(|point| crate::panels::lua_debugger::LuaBreakpoint {
+                path: point.path.clone(),
+                line: point.line,
+            })
+            .collect();
         self.game_view_zoom =
             crate::panels::game_view::GameViewZoom::parse(&self.layout.game_view_zoom)
                 .unwrap_or_default();
@@ -2221,6 +2231,16 @@ impl EditorApp {
         }
         .to_owned();
         self.layout.scene_zoom = self.scene_zoom;
+        // 断点属于工程：随布局落盘，重开编辑器继续调试（相对路径，见 BreakpointLayout）。
+        self.layout.breakpoints = self
+            .lua_debug
+            .breakpoints
+            .iter()
+            .map(|point| editor::BreakpointLayout {
+                path: point.path.clone(),
+                line: point.line,
+            })
+            .collect();
         self.layout.gizmo_space = self.gizmo_space.as_str().to_owned();
         self.layout.gizmo_pivot = self.gizmo_pivot.as_str().to_owned();
         self.layout.preview_resolution = self.preview_resolution;

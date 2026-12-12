@@ -161,6 +161,8 @@ impl EditorApp {
         self.texture_preview.clear();
         // Lua 源码查看器缓存的也是旧工程里的文件，换工程后整窗作废。
         self.lua_source_view.clear();
+        // 断点是**旧工程**里的相对路径；不清会让同名路径在新工程里意外命中。
+        self.lua_debug.breakpoints.clear();
         // 模型预览的几何体与纹理也按旧项目根解析，同一口径整份作废。
         self.model_preview.clear();
         // 导入设置的草稿也是按旧工程根解析出来的档位，换工程后整份作废。
