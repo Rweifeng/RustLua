@@ -122,6 +122,9 @@ impl RuntimeScene {
     /// "实体脚本变了没有"。静默返回 `Unchanged` 并继续重载实体脚本，否则这类工程的
     /// 每一次去抖检查都会变成一条假红字。
     pub fn reload_scripts(&mut self) -> anyhow::Result<(ReloadStatus, usize)> {
+        // 组合事务：先预检实体脚本（只编译），有错就整批不换——工程级 VM 也保持旧版，
+        // 避免"工程脚本已换新、实体脚本重载失败"的半新半旧。
+        self.script.preflight_entity_scripts()?;
         let status = if self.script.has_project_script() {
             self.script.reload_if_changed()?
         } else {

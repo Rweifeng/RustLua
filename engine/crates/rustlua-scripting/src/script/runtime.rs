@@ -488,6 +488,42 @@ impl LuaRuntime {
                 reason: error.to_string(),
             })
     }
+    /// 预检所有指纹变化的每实体脚本：只编译、不提交（返回会变的重载文件数）。
+    ///
+    /// 给"工程级 + 实体级"组合重载用：先预检实体脚本，若有语法/加载错误就**整批不换**，
+    /// 工程级虚拟机也保持旧版；否则会出现"工程脚本已换新、实体脚本重载失败"的半新半旧
+    /// （M92-03 阶段 3 的组合事务）。代价是变更文件会被编译两次（预检一次、提交一次），
+    /// 热重载是低频路径，接受。
+    pub fn preflight_entity_scripts(&self) -> Result<usize, LuaBridgeError> {
+        let root = {
+            let state = self.state.borrow();
+            state
+                .project_root
+                .borrow()
+                .ok()
+                .and_then(|root| root.path().map(Path::to_path_buf))
+        };
+        let Some(root) = root else {
+            return Ok(0);
+        };
+        let mut changed = 0;
+        for file in self.entity_scripts.keys() {
+            let path = root.join(file);
+            let source = read_project_script(&path)?;
+            let fingerprint = file_fingerprint(&path, &source)?;
+            if self
+                .entity_scripts
+                .get(file)
+                .is_some_and(|state| state.fingerprint == fingerprint)
+            {
+                continue;
+            }
+            let _ = self.load_entity_script(&path, file)?;
+            changed += 1;
+        }
+        Ok(changed)
+    }
+
     /// 热重载：文件指纹变了的脚本重新读入并替换 Lua 状态（返回重载的文件数）。
     ///
     /// 重载会**清掉该文件 Lua 状态里的一切**（顶层局部变量、模块缓存），因此文档写明：每实体

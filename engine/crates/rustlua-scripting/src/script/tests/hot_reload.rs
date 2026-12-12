@@ -1225,3 +1225,67 @@ fn shutdown_calls_despawn_and_destroy_once() {
 
     let _ = fs::remove_dir_all(root);
 }
+/// M92-03 阶段 3：组合重载的预检——实体脚本写坏时，工程级 VM 也不许先换。
+#[test]
+fn preflight_keeps_every_vm_when_an_entity_script_is_broken() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "rustlua-reload-preflight-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir_all(root.join("scripts")).unwrap();
+    let main = root.join("scripts/main.lua");
+    fs::write(&main, "marker = 'v1'\nfunction update() end\n").unwrap();
+    fs::write(
+        root.join("scripts/e.lua"),
+        "function on_update(id, dt) end\n",
+    )
+    .unwrap();
+
+    let mut scene = rustlua_scene::scene::Scene::new("preflight");
+    let entity = rustlua_scene::scene::SceneEntityId(1);
+    scene.add_entity(entity, "Walker", None).unwrap();
+    scene.entities.get_mut(&entity).unwrap().components.insert(
+        "Transform".into(),
+        "position=0,0,0;rotation=0,0,0,1;scale=1,1,1".into(),
+    );
+    scene
+        .entities
+        .get_mut(&entity)
+        .unwrap()
+        .components
+        .insert("Script".into(), "file=scripts/e.lua".into());
+
+    let mut runtime = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
+    runtime.set_project_root(root.clone());
+    runtime.execute_project_script(&main).unwrap();
+    runtime.instantiate_scene(&scene).unwrap();
+    runtime.call_entity_scripts(0.0).unwrap();
+
+    // 工程脚本改 v2 + 实体脚本写坏：预检必须失败，且工程级 VM 仍是 v1。
+    fs::write(&main, "marker = 'v2'\nfunction update() end\n").unwrap();
+    fs::write(root.join("scripts/e.lua"), "function on_update(").unwrap();
+    assert!(
+        runtime.preflight_entity_scripts().is_err(),
+        "坏掉的实体脚本必须在预检里报错"
+    );
+    let marker: String = runtime.lua.globals().get("marker").unwrap();
+    assert_eq!(marker, "v1", "预检失败时不得先换工程级 VM（组合事务）");
+
+    // 修好之后：预检 1 个、工程级重载、实体级重载各成功。
+    fs::write(
+        root.join("scripts/e.lua"),
+        "function on_update(id, dt) end\n",
+    )
+    .unwrap();
+    assert_eq!(runtime.preflight_entity_scripts().unwrap(), 1);
+    assert_eq!(runtime.reload_if_changed().unwrap(), ReloadStatus::Reloaded);
+    assert_eq!(runtime.reload_entity_scripts().unwrap(), 1);
+    let marker: String = runtime.lua.globals().get("marker").unwrap();
+    assert_eq!(marker, "v2");
+
+    let _ = fs::remove_dir_all(root);
+}
