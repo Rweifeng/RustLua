@@ -112,6 +112,7 @@ if (SURFACE_OVERRIDE) {
 const meta = JSON.parse(readText(META_JSON));
 const metaModules = meta.modules ?? {};
 const metaFunctions = meta.functions ?? {};
+const metaClasses = meta.classes ?? {};
 const metaProblems = [];
 const REMOVE_IN_PATTERN = /^\d+\.\d+(\.\d+)?$/;
 /** 校验一条分级条目；`where` 只用于报错定位。 */
@@ -120,7 +121,7 @@ function checkMetaEntry(where, entry) {
     metaProblems.push(`${where}：分级条目必须是对象`);
     return;
   }
-  if (!API_STATUSES.has(entry.status)) {
+  if (entry.status !== undefined && !API_STATUSES.has(entry.status)) {
     metaProblems.push(
       `${where}：status=${JSON.stringify(entry.status)} 不是 ${[...API_STATUSES].join('/')} 之一`,
     );
@@ -163,12 +164,42 @@ for (const [key, entry] of Object.entries(metaFunctions)) {
   } else if (!modules.get(module).includes(func)) {
     metaProblems.push(`lua_api_meta.json 的函数级例外 ${key} 指向不存在的函数`);
   }
+  if (entry.returns !== undefined) {
+    if (typeof entry.returns !== 'string' || !(entry.returns in metaClasses)) {
+      metaProblems.push(`${key}：returns=${JSON.stringify(entry.returns)} 没有对应的 classes 定义`);
+    }
+  }
   checkMetaEntry(`函数 ${key}`, entry);
 }
+const LUA_TYPES = new Set([
+  'any', 'boolean', 'integer', 'number', 'string', 'table', 'fun(...)',
+]);
+const referencedClasses = new Set(
+  Object.values(metaFunctions)
+    .map((entry) => entry.returns)
+    .filter((name) => typeof name === 'string'),
+);
+for (const [name, entry] of Object.entries(metaClasses)) {
+  const fields = entry.fields;
+  if (typeof fields !== 'object' || fields === null || Object.keys(fields).length === 0) {
+    metaProblems.push(`class ${name}：fields 必须是非空对象`);
+    continue;
+  }
+  for (const [field, type] of Object.entries(fields)) {
+    if (typeof type !== 'string' || !LUA_TYPES.has(type)) {
+      metaProblems.push(`class ${name}.${field}：类型 ${JSON.stringify(type)} 不在 ${[...LUA_TYPES].join('/')} 里`);
+    }
+  }
+  if (!referencedClasses.has(name)) {
+    metaProblems.push(`class ${name} 没有被任何函数的 returns 引用（死类型）`);
+  }
+}
+
 /** 生效的分级：函数级例外优先，否则继承模块。 */
 function effectiveStatus(module, func) {
-  const entry = metaFunctions[`${module}.${func}`] ?? metaModules[module] ?? { status: 'stable' };
-  return entry;
+  const base = metaModules[module] ?? { status: 'stable' };
+  const entry = metaFunctions[`${module}.${func}`];
+  return entry === undefined ? base : { ...base, ...entry };
 }
 // ------------------------------------------------------------------ 绑定源码解析
 //
@@ -564,7 +595,8 @@ function luaTypeOf(rustType) {
  * `goto` 是 Lua 5.4 保留字，整份定义文件解析失败。改发 `---@type fun(...)` +
  * `map["goto"] = function(...) end`，字段名走字符串下标，LuaLS 仍把它认成 `map.goto`。
  */
-function metaFunction(module, func, sig) {
+function metaFunction(module, func, sig, returns) {
+  const returnType = returns === undefined ? 'any' : returns;
   const identifier = /^[A-Za-z_]\w*$/;
   /** `[{name, type}]`，仅在 `shape === 'typed'` 时非空。 */
   let typed = [];
@@ -599,7 +631,8 @@ function metaFunction(module, func, sig) {
   const args = shape === 'unknown' ? '...' : typed.map((p) => p.name).join(', ');
   if (LUA_KEYWORDS.has(func)) {
     // 关键字名只能走字符串下标 + `---@type`（注解行里的 `---@param` 对下标赋值不生效）。
-    const signature = shape === 'unknown' ? 'fun(...): any' : `fun(${argList}): any`;
+    const signature =
+      shape === 'unknown' ? `fun(...): ${returnType}` : `fun(${argList}): ${returnType}`;
     return [`---@type ${signature}`, `${module}["${func}"] = function(${args}) end`];
   }
   const lines = shape === 'typed'
@@ -607,7 +640,7 @@ function metaFunction(module, func, sig) {
     : shape === 'unknown'
       ? ['---@param ... any']
       : [];
-  lines.push('---@return any');
+  lines.push(`---@return ${returnType}`);
   lines.push(`function ${module}.${func}(${args}) end`);
   return lines;
 }
@@ -670,9 +703,16 @@ for (const [module, list] of [...modules.entries()].sort((a, b) => a[0].localeCo
     if (moduleEntry.note) out.push(`> 说明：${moduleEntry.note}`);
     out.push('');
   }
+  // 只列"与模块分级不同"的函数级例外；`returns` 这类条目没有 status，缺省继承模块，
+  // 不能渲染成 `undefined`（M92-03 阶段 5 踩过）。
   const statusExceptions = Object.entries(metaFunctions)
     .filter(([key]) => key.startsWith(`${module}.`))
-    .map(([key, entry]) => `\`${key}\` = \`${entry.status}\``);
+    .map(([key]) => {
+      const func = key.slice(module.length + 1);
+      const status = effectiveStatus(module, func).status;
+      return status === moduleEntry.status ? null : `\`${key}\` = \`${status}\``;
+    })
+    .filter((line) => line !== null);
   if (statusExceptions.length > 0) {
     out.push(`> 函数级稳定性例外：${statusExceptions.join('；')}`, '');
   }
@@ -693,7 +733,7 @@ for (const [module, list] of [...modules.entries()].sort((a, b) => a[0].localeCo
         metaLines.push(`---@deprecated ${why.replace(/\n/g, ' ')}`);
       }
       if (note !== null) metaLines.push(`--- ${note}`);
-      metaLines.push(...metaFunction(module, func, binding?.sig));
+      metaLines.push(...metaFunction(module, func, binding?.sig, metaFunctions[`${module}.${func}`]?.returns));
       metaLines.push('');
     }
     // 人工说明保留，但标题里的签名跟着源码走（绑定参数变了，文档桩立刻反映）。
@@ -739,7 +779,16 @@ const metaHeader = surfaceSubset
       '-- 并保证 `.luarc.json` 的 `workspace.library` 挂着它。',
       '',
     ];
-const metaExpected = `${[...metaHeader, ...metaLines].join('\n').replace(/\n+$/, '')}\n`;
+const classLines = [];
+for (const [name, entry] of Object.entries(metaClasses)) {
+  if (entry.description) classLines.push(`--- ${entry.description}`);
+  classLines.push(`---@class ${name}`);
+  for (const [field, type] of Object.entries(entry.fields)) {
+    classLines.push(`---@field ${field} ${type}`);
+  }
+  classLines.push('');
+}
+const metaExpected = `${[...metaHeader, ...classLines, ...metaLines].join('\n').replace(/\n+$/, '')}\n`;
 const metaCurrent = fs.existsSync(surfaceMetaPath) ? readText(surfaceMetaPath) : null;
 if (metaCurrent !== metaExpected) {
   if (CHECK) {

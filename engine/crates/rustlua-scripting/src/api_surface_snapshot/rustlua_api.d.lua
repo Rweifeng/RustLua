@@ -7,6 +7,60 @@
 -- 装进工程：编辑器菜单「项目 → 导出 Lua 类型提示（LuaLS）」会把这份写到工程根 `.cache/`，
 -- 并保证 `.luarc.json` 的 `workspace.library` 挂着它。
 
+--- ui.panel_get(id) 的返回表（不存在时返回 nil）
+---@class UiPanelRect
+---@field x number
+---@field y number
+---@field width number
+---@field height number
+---@field r number
+---@field g number
+---@field b number
+---@field a number
+---@field visible boolean
+
+--- ui.image_get(id) 的返回表（不存在时返回 nil）
+---@class UiImageRect
+---@field x number
+---@field y number
+---@field width number
+---@field height number
+---@field texture string
+---@field r number
+---@field g number
+---@field b number
+
+--- ui.text_get(id) 的返回表（不存在时返回 nil）
+---@class UiTextRect
+---@field text string
+---@field x number
+---@field y number
+---@field scale number
+---@field size number
+---@field visible boolean
+
+--- ui.measure_text(text, size) 的与渲染同口径的度量结果
+---@class UiTextMetrics
+---@field width number
+---@field height number
+---@field lines integer
+---@field glyphs integer
+---@field missing table
+---@field missing_count integer
+
+--- calendar.now() 的日期时间表
+---@class CalendarNow
+---@field absolute_day integer
+---@field day integer
+---@field season integer
+---@field year integer
+---@field minute integer
+
+--- day.now() 的日循环时间表
+---@class DayNow
+---@field day integer
+---@field minute integer
+
 --- animation：运行期 API 面基线里的 13 个函数
 animation = {}
 
@@ -230,7 +284,7 @@ calendar = {}
 ---@return any
 function calendar.configure(options) end
 
----@return any
+---@return CalendarNow
 function calendar.now() end
 
 ---@param day integer
@@ -459,7 +513,7 @@ function data.schema(path, spec) end
 --- day：运行期 API 面基线里的 2 个函数
 day = {}
 
----@return any
+---@return DayNow
 function day.now() end
 
 ---@return any
@@ -2303,12 +2357,12 @@ function ui.hide(id) end
 function ui.image(id, x, y, width, height, texture, r, g, b, slice) end
 
 ---@param id string
----@return any
+---@return UiImageRect
 function ui.image_get(id) end
 
 ---@param text string
 ---@param size number?
----@return any
+---@return UiTextMetrics
 function ui.measure_text(text, size) end
 
 ---@param id string
@@ -2346,7 +2400,7 @@ function ui.nav_stack(command) end
 function ui.panel(id, x, y, width, height, r, g, b, a) end
 
 ---@param id string
----@return any
+---@return UiPanelRect
 function ui.panel_get(id) end
 
 --- 读写 `Progress` 组件的进度值；进度条是**只读展示型控件**，指针与键盘不会改它。
@@ -2446,7 +2500,7 @@ function ui.text(id, text) end
 function ui.text_at(id, x, y, text, scale, font_size) end
 
 ---@param id string
----@return any
+---@return UiTextRect
 function ui.text_get(id) end
 
 --- 文本输入状态与 IME 最小支持。光标/选区都以**字符**下标表示（不是字节），中文与 emoji

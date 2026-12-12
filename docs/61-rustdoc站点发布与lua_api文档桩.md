@@ -82,6 +82,19 @@ powershell -File scripts/docgen/gen-rustdoc.ps1      # cargo doc → 可发布�
   再生成 no-op 比较）。
 - 当前分级：49 个模块 `stable`，`tag` / `interact` / `container` 为 `deprecated`（`remove_in = 0.2`，
   无直接替代，理由见分级表）；这三个模块的 10 个函数在 `.d.lua` 里带 `---@deprecated`。
+## 七点五、返回类型与 `@class`（M92-03 阶段 5）
+
+返回类型的事实源仍是**人工声明**（绑定源码的 Rust 返回类型推不出 Lua 表结构），但不再是
+"全部 `any`"：
+
+- `lua_api_meta.json` 的 `classes` 定义结构表（当前 6 个：`UiPanelRect`/`UiImageRect`/
+  `UiTextRect`/`UiTextMetrics`/`CalendarNow`/`DayNow`），`functions.<模块.函数>.returns` 指向它们；
+- 生成器把 class 发成 `---@class` + `---@field`，并在对应函数上发 `---@return <Class>`；
+- 门：`--check` 校验 `returns` 引用的 class 存在、class 字段非空且类型在允许集合内、没有
+  "定义了却没人引用"的死类型；Rust 侧 `lua_api_meta_declares_a_status_for_every_api` 镜像同一套；
+  `typed_return_classes_are_declared_and_referenced` 钉住"class 有定义且被 `---@return` 引用"。
+- 边界：其余 440 个函数仍是 `---@return any`；返回值结构在绑定源码里没有机器可读事实，
+  继续靠人工补 class（每加一个都要有文档正文的字段说明作依据）。
 ## 六、边界（没做的事）
 
 - **282 个函数仍是桩**（446 个里已写 164 条说明）；起点已不是"全是桩"，但仍未完成。签名是**从绑定源码推断**的，`Option<f32>` / `?` 这类标记需人工核对成 Lua 侧口径（Lua 里没有 `Option`，实际是"可省略参数"）。

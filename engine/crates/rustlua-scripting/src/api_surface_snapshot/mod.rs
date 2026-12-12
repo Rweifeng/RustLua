@@ -172,6 +172,19 @@ fn lua_api_meta_declares_a_status_for_every_api() {
     let mut issues: Vec<String> = Vec::new();
 
     let modules = meta["modules"].as_object().expect("`modules` 应为对象");
+    let classes = meta["classes"].as_object().cloned().unwrap_or_default();
+    let lua_types = [
+        "any", "boolean", "integer", "number", "string", "table", "fun(...)",
+    ];
+    let referenced_classes: std::collections::BTreeSet<String> = meta["functions"]
+        .as_object()
+        .map(|functions| {
+            functions
+                .values()
+                .filter_map(|entry| entry["returns"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
     for name in baseline.keys() {
         if !modules.contains_key(name) {
             issues.push(format!("模块 `{name}` 没有稳定性声明"));
@@ -185,8 +198,9 @@ fn lua_api_meta_declares_a_status_for_every_api() {
                 .all(|part| !part.is_empty() && part.chars().all(|ch| ch.is_ascii_digit()))
     };
     let check_entry = |where_: &str, entry: &serde_json::Value, issues: &mut Vec<String>| {
+        // 函数级条目可以只写 `returns`（status 缺省继承模块）；写了就必须合法。
         let status = entry["status"].as_str().unwrap_or("");
-        if !statuses.contains(&status) {
+        if entry["status"].is_string() && !statuses.contains(&status) {
             issues.push(format!(
                 "{where_}：status={status:?} 不是 {statuses:?} 之一"
             ));
@@ -230,7 +244,35 @@ fn lua_api_meta_declares_a_status_for_every_api() {
             }
             _ => {}
         }
+        if let Some(returns) = entry["returns"].as_str()
+            && !classes.contains_key(returns)
+        {
+            issues.push(format!(
+                "函数级例外 `{key}` 的 returns=`{returns}` 没有对应的 classes 定义"
+            ));
+        }
         check_entry(&format!("函数 {key}"), entry, &mut issues);
+    }
+    for (name, entry) in classes {
+        let fields = entry["fields"].as_object();
+        match fields {
+            Some(fields) if !fields.is_empty() => {
+                for (field, ty) in fields {
+                    let ty = ty.as_str().unwrap_or("");
+                    if !lua_types.contains(&ty) {
+                        issues.push(format!(
+                            "class {name}.{field}：类型 {ty:?} 不在 {lua_types:?} 里"
+                        ));
+                    }
+                }
+            }
+            _ => issues.push(format!("class `{name}` 的 fields 必须是非空对象")),
+        }
+        if !referenced_classes.contains(name.as_str()) {
+            issues.push(format!(
+                "class `{name}` 没有被任何函数的 returns 引用（死类型）"
+            ));
+        }
     }
 
     assert!(

@@ -187,9 +187,14 @@ mod tests {
             .expect("rustlua_api.d.lua 必须能被 Lua 5.4 解析");
         let declarations = count_functions(LUA_API_META);
         assert!(declarations > 200, "类型定义只剩 {declarations} 个函数？");
+        // 返回注解可以是 `any`，也可以是已声明的 @class（M92-03 起 6 个结构表有类型）。
         let annotated = LUA_API_META
             .lines()
-            .filter(|line| *line == "---@return any" || line.starts_with("---@type fun("))
+            .filter(|line| {
+                line.strip_prefix("---@return ")
+                    .is_some_and(|rest| !rest.trim().is_empty())
+                    || line.starts_with("---@type fun(")
+            })
             .count();
         assert_eq!(
             annotated, declarations,
@@ -214,12 +219,22 @@ mod tests {
                 continue;
             }
             let before = lines.get(index.saturating_sub(1)).copied().unwrap_or("");
+            let is_return_annotation = |line: &str| {
+                line.strip_prefix("---@return ")
+                    .is_some_and(|rest| !rest.trim().is_empty())
+            };
             if line.ends_with("() end") {
                 zero += 1;
-                assert_eq!(before, "---@return any", "{line} 的上一条不该是参数注解");
+                assert!(
+                    is_return_annotation(before),
+                    "{line} 的上一条不该是参数注解：{before}"
+                );
             } else if line.ends_with("(...) end") {
                 unknown += 1;
-                assert_eq!(before, "---@return any", "{line} 的上一条应是返回注解");
+                assert!(
+                    is_return_annotation(before),
+                    "{line} 的上一条应是返回注解：{before}"
+                );
                 assert_eq!(
                     lines.get(index.saturating_sub(2)).copied().unwrap_or(""),
                     "---@param ... any",
@@ -231,6 +246,31 @@ mod tests {
         assert!(
             unknown > 0 && unknown < 20,
             "未知参数声明 {unknown} 个：突然变多说明签名解析器坏了，别把具名参数降级成 `...`"
+        );
+    }
+
+    /// 结构返回（`ui.panel_get` 等 6 个）必须同时有 `---@class` 定义和被 `---@return` 引用：
+    /// 只发 class 不发引用（或反之）在 LuaLS 里等于没有类型。
+    #[test]
+    fn typed_return_classes_are_declared_and_referenced() {
+        let classes: Vec<&str> = LUA_API_META
+            .lines()
+            .filter_map(|line| line.strip_prefix("---@class "))
+            .collect();
+        assert!(
+            classes.len() >= 6,
+            "结构返回的 @class 至少 6 个（当前 {}）",
+            classes.len()
+        );
+        for class in classes {
+            assert!(
+                LUA_API_META.contains(&format!("---@return {class}")),
+                "@class {class} 定义了却没有任何 `---@return {class}` 引用"
+            );
+        }
+        assert!(
+            LUA_API_META.contains("---@field visible boolean"),
+            "UiPanelRect 的 visible 字段应被声明为 boolean"
         );
     }
 

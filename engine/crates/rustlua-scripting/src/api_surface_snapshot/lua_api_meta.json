@@ -171,5 +171,92 @@
       "status": "stable"
     }
   },
-  "functions": {}
+  "functions": {
+    "ui.panel_get": {
+      "returns": "UiPanelRect"
+    },
+    "ui.image_get": {
+      "returns": "UiImageRect"
+    },
+    "ui.text_get": {
+      "returns": "UiTextRect"
+    },
+    "ui.measure_text": {
+      "returns": "UiTextMetrics"
+    },
+    "calendar.now": {
+      "returns": "CalendarNow"
+    },
+    "day.now": {
+      "returns": "DayNow"
+    }
+  },
+  "classes": {
+    "UiPanelRect": {
+      "description": "ui.panel_get(id) 的返回表（不存在时返回 nil）",
+      "fields": {
+        "x": "number",
+        "y": "number",
+        "width": "number",
+        "height": "number",
+        "r": "number",
+        "g": "number",
+        "b": "number",
+        "a": "number",
+        "visible": "boolean"
+      }
+    },
+    "UiImageRect": {
+      "description": "ui.image_get(id) 的返回表（不存在时返回 nil）",
+      "fields": {
+        "x": "number",
+        "y": "number",
+        "width": "number",
+        "height": "number",
+        "texture": "string",
+        "r": "number",
+        "g": "number",
+        "b": "number"
+      }
+    },
+    "UiTextRect": {
+      "description": "ui.text_get(id) 的返回表（不存在时返回 nil）",
+      "fields": {
+        "text": "string",
+        "x": "number",
+        "y": "number",
+        "scale": "number",
+        "size": "number",
+        "visible": "boolean"
+      }
+    },
+    "UiTextMetrics": {
+      "description": "ui.measure_text(text, size) 的与渲染同口径的度量结果",
+      "fields": {
+        "width": "number",
+        "height": "number",
+        "lines": "integer",
+        "glyphs": "integer",
+        "missing": "table",
+        "missing_count": "integer"
+      }
+    },
+    "CalendarNow": {
+      "description": "calendar.now() 的日期时间表",
+      "fields": {
+        "absolute_day": "integer",
+        "day": "integer",
+        "season": "integer",
+        "year": "integer",
+        "minute": "integer"
+      }
+    },
+    "DayNow": {
+      "description": "day.now() 的日循环时间表",
+      "fields": {
+        "day": "integer",
+        "minute": "integer"
+      }
+    }
+  }
 }
