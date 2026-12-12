@@ -471,3 +471,105 @@ fn a_2d_rotation_drag_measures_the_sweep_around_the_pivot() {
     );
     assert_eq!(app.history.undo_len(), 0, "拖动中不得写历史");
 }
+/// 2D 变换手柄命中：X/Y 臂末端与中心自由手柄，Rotate 工具没有手柄。
+#[test]
+fn scene_2d_gizmo_handles_hit_the_axis_arms() {
+    let anchor = egui::pos2(200.0, 200.0);
+    assert_eq!(
+        scene_2d_gizmo_hit(
+            anchor,
+            anchor + egui::vec2(SCENE_2D_HANDLE_ARM, 0.0),
+            SceneTool::Move
+        ),
+        Some(GizmoAxis::X)
+    );
+    assert_eq!(
+        scene_2d_gizmo_hit(
+            anchor,
+            anchor + egui::vec2(0.0, -SCENE_2D_HANDLE_ARM),
+            SceneTool::Move
+        ),
+        Some(GizmoAxis::Y)
+    );
+    assert_eq!(
+        scene_2d_gizmo_hit(anchor, anchor, SceneTool::Move),
+        Some(GizmoAxis::Free),
+        "中心手柄优先"
+    );
+    assert_eq!(
+        scene_2d_gizmo_hit(anchor, anchor + egui::vec2(30.0, 30.0), SceneTool::Move),
+        None,
+        "手臂中点不算命中（只有末端方块）"
+    );
+    assert_eq!(
+        scene_2d_gizmo_hit(anchor, anchor, SceneTool::Rotate),
+        None,
+        "旋转工具不显示移动手柄，环是它自己的手柄"
+    );
+}
+
+/// 抓手柄移动 = 只改那根轴：X 手柄斜着拖，Y 分量必须不动。
+#[test]
+fn axis_handle_drag_locks_movement_to_one_axis() {
+    let mut app = interaction_app();
+    app.set_scene_tool(SceneTool::Move);
+    app.selection
+        .set_single(SceneEntityId(7), editor::SelectionSource::Hierarchy);
+    let center = egui::pos2(300.0, 300.0);
+    let entities = vec![interaction_entity(7, center)];
+    let handle = center + egui::vec2(SCENE_2D_HANDLE_ARM, 0.0);
+
+    assert!(
+        matches!(
+            app.scene_pointer_down(handle, &entities, false),
+            ToolPhase::Dragging { .. }
+        ),
+        "压在手柄上应开始拖动（而不是框选）"
+    );
+    let end = handle + egui::vec2(12.0, 40.0);
+    app.scene_pointer_drag(end);
+    app.scene_pointer_drag_apply(end, 1.0);
+
+    let preview = app.scene_state.preview[&SceneEntityId(7)];
+    let expected_x = 12.0 * 1.0 / app.scene_zoom;
+    assert!(
+        (preview.position_x - expected_x).abs() < 1e-3,
+        "X 手柄应只改 X：{preview:?}（期望 x={expected_x}）"
+    );
+    assert!(
+        preview.position_y.abs() < 1e-3,
+        "X 手柄拖动不得改 Y：{preview:?}"
+    );
+    assert_eq!(
+        app.selection.ids(),
+        vec![SceneEntityId(7)],
+        "抓手柄不得改变选区"
+    );
+}
+
+/// 抓 X 缩放手柄 = 只改 scale_x。
+#[test]
+fn axis_scale_handle_changes_only_one_scale_component() {
+    let mut app = interaction_app();
+    app.set_scene_tool(SceneTool::Scale);
+    app.selection
+        .set_single(SceneEntityId(7), editor::SelectionSource::Hierarchy);
+    let center = egui::pos2(300.0, 300.0);
+    let entities = vec![interaction_entity(7, center)];
+    let handle = center + egui::vec2(SCENE_2D_HANDLE_ARM, 0.0);
+
+    assert!(matches!(
+        app.scene_pointer_down(handle, &entities, false),
+        ToolPhase::Dragging { .. }
+    ));
+    let end = handle + egui::vec2(80.0, 0.0);
+    app.scene_pointer_drag(end);
+    app.scene_pointer_drag_apply(end, 1.0);
+
+    let preview = app.scene_state.preview[&SceneEntityId(7)];
+    assert!(preview.scale_x > 1.0, "X 缩放臂往右拖应变大：{preview:?}");
+    assert!(
+        (preview.scale_y - 1.0).abs() < 1e-6,
+        "X 缩放臂不得改 scale_y：{preview:?}"
+    );
+}

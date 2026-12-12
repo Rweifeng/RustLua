@@ -311,6 +311,44 @@ pub(crate) fn gizmo_axis_world(
     }
 }
 
+/// 2D 变换手柄的臂长（面板逻辑像素）。
+pub(crate) const SCENE_2D_HANDLE_ARM: f32 = 56.0;
+/// 2D 手柄方块的命中半径（面板逻辑像素）。
+pub(crate) const SCENE_2D_HANDLE_RADIUS: f32 = 6.0;
+
+/// 2D 变换手柄：`(轴, 手柄中心)`，**中心自由手柄排在最前**（命中优先级最高）。
+///
+/// 轴方向固定为面板方向（X 向右、Y 向上），与屏幕轴一致；实体自身的旋转不参与——
+/// 2D 缩放在局部轴下会随旋转翻方向，作者很难预期，世界轴更稳（3D 的局部轴由
+/// `gizmo_space` 开关单独提供）。只有 Move/Select/Scale 三种工具有手柄。
+pub(crate) fn scene_2d_gizmo_handles(
+    anchor: egui::Pos2,
+    tool: SceneTool,
+) -> Vec<(GizmoAxis, egui::Pos2)> {
+    if !matches!(tool, SceneTool::Move | SceneTool::Select | SceneTool::Scale) {
+        return Vec::new();
+    }
+    let mut handles = Vec::with_capacity(3);
+    if matches!(tool, SceneTool::Move | SceneTool::Select) {
+        handles.push((GizmoAxis::Free, anchor));
+    }
+    handles.push((GizmoAxis::X, anchor + egui::vec2(SCENE_2D_HANDLE_ARM, 0.0)));
+    handles.push((GizmoAxis::Y, anchor + egui::vec2(0.0, -SCENE_2D_HANDLE_ARM)));
+    handles
+}
+
+/// 指针落在哪个 2D 手柄上（`None` = 没压中手柄，按普通拾取处理）。
+pub(crate) fn scene_2d_gizmo_hit(
+    anchor: egui::Pos2,
+    pointer: egui::Pos2,
+    tool: SceneTool,
+) -> Option<GizmoAxis> {
+    scene_2d_gizmo_handles(anchor, tool)
+        .into_iter()
+        .find(|(_, center)| (*center - pointer).length() <= SCENE_2D_HANDLE_RADIUS)
+        .map(|(axis, _)| axis)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn scene_drag_transform(
     initial: TransformFields,
@@ -323,12 +361,19 @@ pub(crate) fn scene_drag_transform(
     zoom: f32,
     angle: f32,
     factor: f32,
+    axis: Option<GizmoAxis>,
 ) -> TransformFields {
     let mut next = initial;
+    // 轴约束：压在手柄上起拖时只改这一根轴，自由拖动（`None`）两轴都改。
+    let (delta_x, delta_y) = match axis {
+        Some(GizmoAxis::X) => (delta.x, 0.0),
+        Some(GizmoAxis::Y) => (0.0, delta.y),
+        _ => (delta.x, delta.y),
+    };
     match tool {
         SceneTool::Move | SceneTool::Select => {
-            next.position_x += delta.x * pixels_per_point / zoom;
-            next.position_y -= delta.y * pixels_per_point / zoom;
+            next.position_x += delta_x * pixels_per_point / zoom;
+            next.position_y -= delta_y * pixels_per_point / zoom;
             if snap_enabled {
                 next.position_x = (next.position_x / snap_step).round() * snap_step;
                 next.position_y = (next.position_y / snap_step).round() * snap_step;
@@ -343,12 +388,22 @@ pub(crate) fn scene_drag_transform(
             // 否则吸附时画面转到位、文档里存的却是另一个数。
             next.rotation += angle.to_degrees();
         }
-        SceneTool::Scale => {
-            next.position_x = pivot.0 + (initial.position_x - pivot.0) * factor;
-            next.position_y = pivot.1 + (initial.position_y - pivot.1) * factor;
-            next.scale_x = (initial.scale_x * factor).max(0.05);
-            next.scale_y = (initial.scale_y * factor).max(0.05);
-        }
+        SceneTool::Scale => match axis {
+            Some(GizmoAxis::X) => {
+                next.scale_x = (initial.scale_x * factor).max(0.05);
+                next.position_x = pivot.0 + (initial.position_x - pivot.0) * factor;
+            }
+            Some(GizmoAxis::Y) => {
+                next.scale_y = (initial.scale_y * factor).max(0.05);
+                next.position_y = pivot.1 + (initial.position_y - pivot.1) * factor;
+            }
+            _ => {
+                next.position_x = pivot.0 + (initial.position_x - pivot.0) * factor;
+                next.position_y = pivot.1 + (initial.position_y - pivot.1) * factor;
+                next.scale_x = (initial.scale_x * factor).max(0.05);
+                next.scale_y = (initial.scale_y * factor).max(0.05);
+            }
+        },
         SceneTool::TilePaint => {}
     }
     next

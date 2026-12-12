@@ -47,6 +47,75 @@ impl EditorApp {
         self.scene_state.marquee_hits = hits;
     }
 
+    /// 2D 变换手柄的锚点（面板坐标）：`Pivot` = 主选中实体中心，`Center` = 选中实体中心均值。
+    ///
+    /// 与旋转环共用同一口径；选中集合为空或全部锁定时返回 `None`（没有手柄可拖）。
+    pub(crate) fn scene_2d_gizmo_anchor(
+        &self,
+        entities: &[SceneBoxedEntity],
+    ) -> Option<egui::Pos2> {
+        let selected: Vec<&SceneBoxedEntity> = entities
+            .iter()
+            .filter(|entity| {
+                self.selection.contains(entity.id) && !self.scene_state.locked.contains(&entity.id)
+            })
+            .collect();
+        if selected.is_empty() {
+            return None;
+        }
+        match self.gizmo_pivot {
+            crate::scene_interaction::GizmoPivot::Pivot => self
+                .selection
+                .primary()
+                .and_then(|id| {
+                    selected
+                        .iter()
+                        .find(|entity| entity.id == id)
+                        .map(|entity| entity.center)
+                })
+                .or_else(|| selected.first().map(|entity| entity.center)),
+            crate::scene_interaction::GizmoPivot::Center => {
+                let sum = selected.iter().fold(egui::Vec2::ZERO, |acc, entity| {
+                    acc + entity.center.to_vec2()
+                });
+                Some((sum / selected.len() as f32).to_pos2())
+            }
+        }
+    }
+
+    /// 画 2D 变换手柄：Move/Select 是 X/Y 两臂 + 中心自由手柄，Scale 是 X/Y 两根缩放臂。
+    ///
+    /// 手柄颜色与 3D gizmo 的轴配色对齐（X 红 / Y 绿 / 自由 黄），作者不用记两套。
+    pub(crate) fn draw_scene_2d_transform_handles(
+        &self,
+        painter: &egui::Painter,
+        anchor: egui::Pos2,
+    ) {
+        let handles = scene_2d_gizmo_handles(anchor, self.scene_tool());
+        for (axis, center) in handles {
+            let color = match axis {
+                GizmoAxis::X => egui::Color32::from_rgb(220, 80, 80),
+                GizmoAxis::Y => egui::Color32::from_rgb(90, 200, 120),
+                _ => egui::Color32::from_rgb(230, 200, 80),
+            };
+            painter.line_segment([anchor, center], egui::Stroke::new(2.0_f32, color));
+            let rect = egui::Rect::from_center_size(
+                center,
+                egui::Vec2::splat(SCENE_2D_HANDLE_RADIUS * 1.6),
+            );
+            if matches!(axis, GizmoAxis::Free) {
+                painter.rect_filled(rect, 1.0, color);
+            } else {
+                painter.rect_stroke(
+                    rect,
+                    1.0,
+                    egui::Stroke::new(1.5_f32, color),
+                    egui::StrokeKind::Outside,
+                );
+                painter.rect_filled(rect.shrink(2.0), 1.0, color);
+            }
+        }
+    }
     /// 指针按下：喂状态机 → 按相位决定"开始拖动"（命中实体）还是"开始框选"（空白处）。
     ///
     /// 返回按下后的相位，便于调用方/测试直接断言。
@@ -56,19 +125,64 @@ impl EditorApp {
         entities: &[SceneBoxedEntity],
         additive: bool,
     ) -> ToolPhase {
-        let hit = pick_scene_2d_entity(entities, pos, &self.scene_state.locked);
+        // 2D 变换手柄优先于实体拾取：压在手柄上起拖是"约束拖动"，不改变选区。
+        let gizmo_anchor = self.scene_2d_gizmo_anchor(entities);
+        let handle_axis =
+            gizmo_anchor.and_then(|anchor| scene_2d_gizmo_hit(anchor, pos, self.scene_tool()));
+        let hit = if handle_axis.is_some() {
+            None
+        } else {
+            pick_scene_2d_entity(entities, pos, &self.scene_state.locked)
+        };
         // E11：把指针事件交给交互状态机，由它决定阶段（拖动 / 框选）。
+        // 手柄也算"命中"：压在手柄上绝不能进入框选。
         self.interaction.handle(InteractionEvent::PointerDown {
             pos: [pos.x, pos.y],
-            hit: hit.is_some(),
-        });
-        // 阶段语义由状态机给出：`affects_selection()` = 框选（起点在阶段里），
+            hit: hit.is_some() || handle_axis.is_some(),
+        }); // 阶段语义由状态机给出：`affects_selection()` = 框选（起点在阶段里），
         // 否则就是拖动（按在实体上）。这里不再自己判断"有没有 box_select_start"。
         if self.interaction.phase().affects_selection() {
             if !additive {
                 self.selection.clear(SelectionSource::SceneView2D);
             }
             self.begin_marquee_selection();
+        } else if let Some(axis) = handle_axis {
+            // 手柄拖动：对**当前选中集合**起拖，轴由手柄决定；不改选区、不同步 Inspector。
+            let ids: Vec<_> = self
+                .selection
+                .ids()
+                .into_iter()
+                .filter(|selected| !self.scene_state.locked.contains(selected))
+                // 只拖**画出来的**实体：`drag.initial[id]` 在提交时要按下标取初值。
+                .filter(|selected| entities.iter().any(|entity| entity.id == *selected))
+                .collect();
+            let initial = entities
+                .iter()
+                .filter(|entity| ids.contains(&entity.id))
+                .map(|entity| (entity.id, entity.transform))
+                .collect();
+            let ui_initial = entities
+                .iter()
+                .filter(|entity| ids.contains(&entity.id))
+                .filter_map(|entity| {
+                    entity.ui.as_ref().map(|ui| {
+                        (
+                            entity.id,
+                            UiDragInitial {
+                                offsets: ui.layout.offsets,
+                            },
+                        )
+                    })
+                })
+                .collect();
+            self.scene_state.drag = Some(SceneDrag {
+                ids,
+                start: pos,
+                pivot_panel: gizmo_anchor.unwrap_or(pos),
+                axis: Some(axis),
+                initial,
+                ui_initial,
+            });
         } else if let Some(hit_id) = hit {
             let source = SelectionSource::SceneView2D;
             if additive {
@@ -82,6 +196,8 @@ impl EditorApp {
                 .ids()
                 .into_iter()
                 .filter(|selected| !self.scene_state.locked.contains(selected))
+                // 只拖**画出来的**实体：`drag.initial[id]` 在提交时要按下标取初值。
+                .filter(|selected| entities.iter().any(|entity| entity.id == *selected))
                 .collect();
             let initial = entities
                 .iter()
@@ -132,6 +248,7 @@ impl EditorApp {
                 ids,
                 start: pos,
                 pivot_panel,
+                axis: None,
                 initial,
                 ui_initial,
             });
@@ -188,7 +305,12 @@ impl EditorApp {
         })();
         let angle =
             crate::gizmo::snap_angle(raw_angle, self.snap_enabled.then_some(self.snap_angle_step));
-        let factor = crate::gizmo::scale_factor(delta, egui::vec2(1.0, 0.0));
+        // 缩放因子沿**手柄轴**投影：X 手柄往右变大、Y 手柄往上变大，另一根轴不参与。
+        let factor = match drag.axis {
+            Some(GizmoAxis::X) => crate::gizmo::scale_factor(delta, egui::vec2(1.0, 0.0)),
+            Some(GizmoAxis::Y) => crate::gizmo::scale_factor(delta, egui::vec2(0.0, -1.0)),
+            _ => crate::gizmo::scale_factor(delta, egui::vec2(1.0, 0.0)),
+        };
         for id in &drag.ids {
             // UI 组件拖拽：只预览 UiLayout offsets，不写 Transform。
             if let Some(ui) = drag.ui_initial.get(id) {
@@ -216,6 +338,7 @@ impl EditorApp {
                 self.scene_zoom,
                 angle,
                 factor,
+                drag.axis,
             );
             preview.insert(*id, next);
         }

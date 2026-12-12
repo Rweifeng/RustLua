@@ -272,6 +272,10 @@ impl EditorApp {
             }
         }
 
+        // 2D 变换手柄（Move/Select/Scale）：画在实体之上，压中它们时的拖动是**约束拖动**。
+        if let Some(anchor) = self.scene_2d_gizmo_anchor(&entities) {
+            self.draw_scene_2d_transform_handles(&painter, anchor);
+        }
         let pointer = response.interact_pointer_pos();
         let hovered_tile = pointer.and_then(|pos| {
             tilemap_context.as_ref().and_then(|context| {

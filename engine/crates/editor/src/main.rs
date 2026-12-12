@@ -1234,6 +1234,11 @@ struct SceneDrag {
     /// 同一个坐标空间里。用面板坐标而不是世界坐标：`Pivot` = 主选实体画在面板上的中心，
     /// `Center` = 选中实体面板中心的均值——两者都是绘制时已有的值，不必再反投影一次。
     pivot_panel: egui::Pos2,
+    /// 这一趟拖拽约束在哪根轴上（`None` = 自由拖动）。
+    ///
+    /// 2D 变换手柄按下时带上轴：移动只改那一个分量、缩放只改那一个缩放分量。
+    /// 从实体本体起拖（没有按手柄）仍是自由拖动。
+    axis: Option<GizmoAxis>,
     initial: std::collections::BTreeMap<SceneEntityId, TransformFields>,
     /// UI 组件拖拽初始 offsets。仅在选中实体带 UiLayout 视觉组件时填充；
     /// 拖拽预览与提交均走该路径。
