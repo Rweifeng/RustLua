@@ -2011,6 +2011,86 @@ fn case_recent_projects() -> Vec<Check> {
     checks
 }
 /// 跑完整套 GUI smoke（`--gui-smoke` 与单元测试共用同一条路径）。
+/// 用例：Lua 调试面板（M92-03 阶段 4）——菜单开关、断点输入、随布局持久化。
+///
+/// 不建 `PreviewSession`（GUI smoke 无 GPU）：这条覆盖的是**面板与持久化**这一段真实帧接线，
+/// "真 Lua 命中并冻结"仍需 GPU 会话的 Play（见 docs/20 的边界）。
+fn case_lua_debugger_panel() -> Vec<Check> {
+    let mut smoke = GuiSmoke::new("lua-debugger", egui::vec2(1280.0, 720.0), 1.0);
+    smoke.idle(3);
+    let mut checks = Vec::new();
+
+    smoke
+        .app
+        .run_menu_action(crate::menu::MenuAction::ToggleLuaDebugger);
+    smoke.idle(2);
+    checks.push(Check::new(
+        "lua_debugger/menu_opens_the_panel",
+        smoke.app.lua_debug.open,
+        format!("open={}", smoke.app.lua_debug.open),
+    ));
+
+    // 输入框路径加断点（与面板按钮同一条解析/落库路径）。
+    smoke.app.lua_debug.input = "scripts/main.lua:12".to_owned();
+    smoke.app.add_lua_breakpoint_from_input();
+    smoke.idle(1);
+    checks.push(Check::new(
+        "lua_debugger/breakpoint_input_adds_a_breakpoint",
+        smoke
+            .app
+            .lua_debug
+            .breakpoints
+            .iter()
+            .any(|point| point.path.ends_with("main.lua") && point.line == 12),
+        format!("breakpoints={:?}", smoke.app.lua_debug.breakpoints),
+    ));
+
+    // 真实键盘路径保存布局 → 断点必须进工程布局文件。
+    smoke.press_key(
+        egui::Key::L,
+        egui::Modifiers {
+            ctrl: true,
+            command: true,
+            shift: true,
+            ..Default::default()
+        },
+    );
+    smoke.idle(2);
+    let saved = editor::load_layout(&smoke.root);
+    let persisted = saved.layout().breakpoints.clone();
+    checks.push(Check::new(
+        "lua_debugger/breakpoints_persist_in_the_layout",
+        persisted
+            .iter()
+            .any(|point| point.path.ends_with("main.lua") && point.line == 12),
+        format!(
+            "persisted={persisted:?} 文件={}",
+            editor::layout_path(&smoke.root).display()
+        ),
+    ));
+
+    // 清空后再保存：持久化内容必须真的变空（不是只改内存）。
+    smoke.app.lua_debug.breakpoints.clear();
+    smoke.press_key(
+        egui::Key::L,
+        egui::Modifiers {
+            ctrl: true,
+            command: true,
+            shift: true,
+            ..Default::default()
+        },
+    );
+    smoke.idle(2);
+    let cleared = editor::load_layout(&smoke.root);
+    checks.push(Check::new(
+        "lua_debugger/clearing_breakpoints_persists_an_empty_list",
+        cleared.layout().breakpoints.is_empty(),
+        format!("persisted={:?}", cleared.layout().breakpoints),
+    ));
+
+    smoke.cleanup();
+    checks
+}
 pub(crate) fn run_all() -> SmokeReport {
     let mut checks = Vec::new();
     checks.extend(case_hierarchy_pointer_selection());
@@ -2032,6 +2112,8 @@ pub(crate) fn run_all() -> SmokeReport {
     checks.extend(case_close_project_and_quit_gate());
     checks.extend(case_reopen_project());
     checks.extend(case_recent_projects());
+    // 阶段 4：Lua 调试面板（无 GPU：只覆盖面板/断点/持久化接线）。
+    checks.extend(case_lua_debugger_panel());
     SmokeReport { checks }
 }
 
