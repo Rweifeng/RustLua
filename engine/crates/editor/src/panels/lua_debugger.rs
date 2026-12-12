@@ -50,6 +50,22 @@ pub(crate) struct LuaDebuggerState {
 }
 
 impl LuaDebuggerState {
+    /// 源码视图里点行号用：给 `path:line` 加/删断点，返回**操作后是否已设**。
+    ///
+    /// 断点集合是 `BTreeSet`，同一行再点一次就是删——这也是编辑器里唯一的"点一下就改"的
+    /// 入口，语义必须与面板里的 × / 全部清空一致（都只改这份集合，再同步给 VM）。
+    pub(crate) fn toggle_breakpoint(&mut self, path: &str, line: u32) -> bool {
+        let breakpoint = LuaBreakpoint {
+            path: path.to_owned(),
+            line,
+        };
+        if self.breakpoints.remove(&breakpoint) {
+            false
+        } else {
+            self.breakpoints.insert(breakpoint);
+            true
+        }
+    }
     /// 解析断点输入：`scripts/main.lua:12`，行号必须是正整数。
     ///
     /// 也接受 `路径 行`（复制粘贴时更常见）。路径统一成正斜杠，与工程内引用口径一致。
@@ -146,6 +162,20 @@ impl EditorApp {
         }
     }
 
+    /// 源码视图里点行号：给该行加/删断点（Play 中即时同步给 VM），并把关注行挪到这一行。
+    pub(crate) fn toggle_lua_breakpoint_from_source(&mut self, line: u32) {
+        let Some(relative) = self.lua_source_view.relative.clone() else {
+            return;
+        };
+        let inserted = self.lua_debug.toggle_breakpoint(&relative, line);
+        self.lua_source_view.target_line = Some(line);
+        self.sync_lua_breakpoints_to_preview();
+        self.status = if inserted {
+            format!("已设断点：{relative}:{line}")
+        } else {
+            format!("已删断点：{relative}:{line}")
+        };
+    }
     /// 每帧轮询：有命中的暂停现场就**冻结 Play**（帧边界），并把它留在面板里。
     pub(crate) fn poll_lua_debugger(&mut self) {
         let Some(preview) = self.preview.as_mut() else {
@@ -395,4 +425,30 @@ mod tests {
         app.add_lua_breakpoint_from_input();
         assert_eq!(app.lua_debug.breakpoints.len(), 1);
     }
+}
+/// 源码视图点行号 = 同一行的断点开关（加 → 再点删），且集合是唯一事实源。
+#[test]
+fn toggling_a_breakpoint_from_the_source_view_adds_then_removes_it() {
+    let mut state = LuaDebuggerState::default();
+    assert!(
+        state.toggle_breakpoint("scripts/main.lua", 7),
+        "第一次点应加上"
+    );
+    assert_eq!(
+        state.breakpoints.iter().cloned().collect::<Vec<_>>(),
+        vec![LuaBreakpoint {
+            path: "scripts/main.lua".to_owned(),
+            line: 7
+        }]
+    );
+    assert!(
+        !state.toggle_breakpoint("scripts/main.lua", 7),
+        "再点应删掉"
+    );
+    assert!(state.breakpoints.is_empty());
+
+    // 不同行互不影响（同一文件里多点几行是常见操作）。
+    assert!(state.toggle_breakpoint("scripts/main.lua", 3));
+    assert!(state.toggle_breakpoint("scripts/main.lua", 9));
+    assert_eq!(state.breakpoints.len(), 2);
 }

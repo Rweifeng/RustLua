@@ -29,6 +29,9 @@ const TARGET_LINE_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(5
 /// 行号列宽（点）。
 const LINE_NUMBER_WIDTH: f32 = 52.0;
 
+/// 断点行的底色（半透明红，与目标行蓝底区分开）。
+const BREAKPOINT_LINE_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(150, 40, 40, 60);
+
 /// 这个文件能不能进只读查看器。`.luae` 是加密脚本，明文视图没有意义，仍走外部编辑器。
 #[must_use]
 pub(crate) fn is_lua_source(path: &Path) -> bool {
@@ -218,6 +221,21 @@ impl EditorApp {
         }
         let lines = &self.lua_source_view.lines;
         let target = self.lua_source_view.target_line;
+        // 当前文件里的断点行：行号列画 ●，整行用警示底色（只读视图里也能一眼看到断点在哪）。
+        let breakpoint_lines: std::collections::BTreeSet<u32> = self
+            .lua_source_view
+            .relative
+            .as_ref()
+            .map(|relative| {
+                self.lua_debug
+                    .breakpoints
+                    .iter()
+                    .filter(|breakpoint| &breakpoint.path == relative)
+                    .map(|breakpoint| breakpoint.line)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut clicked_line: Option<u32> = None;
         area.show_rows(ui, row_height, line_count, |ui, range| {
             for index in range {
                 let number = index as u32 + 1;
@@ -225,17 +243,33 @@ impl EditorApp {
                 if Some(number) == target {
                     frame = frame.fill(TARGET_LINE_FILL);
                 }
+                if breakpoint_lines.contains(&number) {
+                    frame = frame.fill(BREAKPOINT_LINE_FILL);
+                }
                 frame.show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        ui.add_sized(
+                        // 行号列是**可点的**：点一下加断点、再点一下删断点。
+                        let marker = if breakpoint_lines.contains(&number) {
+                            "●"
+                        } else {
+                            " "
+                        };
+                        let response = ui.add_sized(
                             [LINE_NUMBER_WIDTH, row_height],
                             egui::Label::new(
-                                egui::RichText::new(format!("{number:>4}"))
+                                egui::RichText::new(format!("{marker}{number:>4}"))
                                     .monospace()
                                     .weak(),
-                            ),
+                            )
+                            .sense(egui::Sense::click()),
                         );
+                        if response.clicked() {
+                            clicked_line = Some(number);
+                        }
+                        if response.hovered() {
+                            response.on_hover_text("点击行号：加/删断点");
+                        }
                         ui.add(
                             egui::Label::new(egui::RichText::new(&lines[index]).monospace())
                                 .truncate()
@@ -247,6 +281,9 @@ impl EditorApp {
         });
         if let (Some(line), Some(path)) = (pending_scroll, self.lua_source_view.absolute.clone()) {
             self.lua_source_view.scrolled_to = Some((path, line));
+        }
+        if let Some(line) = clicked_line {
+            self.toggle_lua_breakpoint_from_source(line);
         }
     }
 }
@@ -342,4 +379,28 @@ mod tests {
         assert_eq!(state.target_line, Some(1));
         let _ = std::fs::remove_file(path);
     }
+}
+/// 点行号把断点写进**调试器状态**（路径用工程内相对、正斜杠，与面板输入同一口径）；
+/// 再点一次删掉。这条走真实的 `EditorApp`，覆盖 `open_lua_source` 的路径推导。
+#[test]
+fn clicking_a_line_number_toggles_the_breakpoint_for_that_file() {
+    let root = rustlua_infra::games_dir().join("examples").join("game_api");
+    assert!(
+        root.join("scripts/main.lua").is_file(),
+        "示例工程缺失：{root:?}"
+    );
+    let project = editor::open_project(&root).expect("打开示例工程");
+    let mut app = crate::EditorApp::new(project, None, rustlua_infra::logging::LogSink::new(64));
+    app.open_lua_source(std::path::Path::new("scripts/main.lua"), Some(1));
+
+    app.toggle_lua_breakpoint_from_source(5);
+    let breakpoints: Vec<_> = app.lua_debug.breakpoints.iter().cloned().collect();
+    assert_eq!(breakpoints.len(), 1);
+    assert_eq!(breakpoints[0].path, "scripts/main.lua");
+    assert_eq!(breakpoints[0].line, 5);
+    assert!(app.status.contains("已设断点"), "status={}", app.status);
+
+    app.toggle_lua_breakpoint_from_source(5);
+    assert!(app.lua_debug.breakpoints.is_empty());
+    assert!(app.status.contains("已删断点"), "status={}", app.status);
 }
