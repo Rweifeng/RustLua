@@ -55,6 +55,10 @@ pub enum BudgetSlot {
 pub enum EntityHook {
     Spawn,
     Despawn,
+    /// `Script.enabled` 从 true 变 false：实例不销毁，`on_update` 挂起。
+    Disable,
+    /// 从 false 变回 true：恢复调用，不重跑 `on_spawn`。
+    Enable,
     Update,
     Interact,
     Collision,
@@ -66,6 +70,8 @@ impl EntityHook {
         match self {
             Self::Spawn => "on_spawn",
             Self::Despawn => "on_despawn",
+            Self::Disable => "on_disable",
+            Self::Enable => "on_enable",
             Self::Update => "on_update",
             Self::Interact => "on_interact",
             Self::Collision => "on_collision",
@@ -225,8 +231,16 @@ impl ScriptGuard {
         let live_keys: BTreeSet<String> = live_ids
             .iter()
             .flat_map(|id| {
-                [EntityHook::Spawn, EntityHook::Update]
-                    .map(|hook| BudgetSlot::Entity(*id, hook).key())
+                [
+                    EntityHook::Spawn,
+                    EntityHook::Update,
+                    EntityHook::Despawn,
+                    EntityHook::Disable,
+                    EntityHook::Enable,
+                    EntityHook::Interact,
+                    EntityHook::Collision,
+                ]
+                .map(|hook| BudgetSlot::Entity(*id, hook).key())
             })
             .collect();
         self.disabled

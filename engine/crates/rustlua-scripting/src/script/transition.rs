@@ -112,6 +112,7 @@ impl LuaRuntime {
         // 完全重合。若保留 spawned 集合与请求缓存，新实体会被误判为“已经 on_spawn”，
         // 同槽位的旧错误预算也会继续停用新实体。场景切换必须重置这两类逐实体状态。
         self.entity_scripts_spawned.clear();
+        self.entity_scripts_disabled.clear();
         self.entity_script_requests.clear();
         self.entity_script_requests_revision = u64::MAX;
         // 切场景 = 新一局：预算整体归零。`prune_entities(empty)` 只清实体槽位，工程级

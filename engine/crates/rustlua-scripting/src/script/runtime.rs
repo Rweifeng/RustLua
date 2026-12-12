@@ -27,7 +27,7 @@ use crate::script::require::{
 };
 use mlua::{FromLua, Function, Lua, LuaOptions, StdLib, Table, Value};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 // WP11-USE:END
@@ -150,6 +150,8 @@ impl LuaRuntime {
             guard: RefCell::new(ScriptGuard::default()),
             entity_scripts: HashMap::new(),
             entity_scripts_spawned: HashSet::new(),
+            shutdown_done: false,
+            entity_scripts_disabled: BTreeMap::new(),
             entity_script_requests: Vec::new(),
             entity_script_requests_revision: u64::MAX,
             installers,
@@ -453,6 +455,23 @@ impl LuaRuntime {
         Ok(called)
     }
 
+    /// 运行收尾：每个存活实体一次 `on_despawn`，再给工程脚本一次 `on_destroy`。
+    ///
+    /// 幂等：第二次调用直接返回。编辑器 Stop、宿主退出都走这里，保证"退出时`on_destroy`"
+    /// 不被漏掉也不被重复触发。错误按各自口径记现场（实体钩子走容错预算，工程级失败只记
+    /// 诊断，不阻断退出）。
+    pub fn shutdown(&mut self) -> Result<(), LuaBridgeError> {
+        if self.shutdown_done {
+            return Ok(());
+        }
+        self.shutdown_done = true;
+        self.despawn_all_entity_scripts()?;
+        if let Err(error) = self.call_optional(&self.lua, "on_destroy", false) {
+            tracing::warn!(target: "script", error = %error, "[lua] on_destroy failed during shutdown");
+        }
+        Ok(())
+    }
+
     /// 通知工程脚本"运行已暂停 / 已恢复"（可选回调 `on_pause` / `on_resume`）。
     ///
     /// 编辑器暂停本来就不跑固定步，这两个钩子不是用来冻结 VM 的，而是给脚本停输入采集、
@@ -564,13 +583,18 @@ impl LuaRuntime {
             return Ok(());
         }
         let mut requests: Vec<(EntityId, String)> = Vec::new();
+        let mut disabled_now: Vec<(EntityId, String)> = Vec::new();
         world.for_each::<crate::script::domain::ecs::entity_script::EntityScript>(|id, script| {
             if script.enabled {
                 requests.push((id, script.file.clone()));
+            } else {
+                disabled_now.push((id, script.file.clone()));
             }
         });
         drop(world);
         requests.sort_by_key(|(id, _)| *id);
+        let disabled_now: std::collections::BTreeSet<(EntityId, String)> =
+            disabled_now.into_iter().collect();
 
         let removed = self
             .entity_script_requests
@@ -583,6 +607,25 @@ impl LuaRuntime {
             .cloned()
             .collect::<Vec<_>>();
         for (id, file) in removed {
+            // `enabled=false` 是**挂起**而不是销毁：实例与 Lua 状态都保留，只停 update。
+            if disabled_now.contains(&(id, file.clone())) {
+                if self.entity_scripts_spawned.remove(&id)
+                    && let Some(script) = self.entity_scripts.get(&file)
+                {
+                    match call_entity_hook(&script.lua, "on_disable", id, None, Path::new(&file)) {
+                        Ok(()) => self
+                            .guard
+                            .borrow_mut()
+                            .record_success(BudgetSlot::Entity(id, EntityHook::Disable)),
+                        Err(error) => {
+                            self.contain_entity_hook(id, EntityHook::Disable, error)?;
+                        }
+                    }
+                }
+                self.entity_scripts_disabled.insert(id, file);
+                continue;
+            }
+            self.entity_scripts_disabled.remove(&id);
             if !self.entity_scripts_spawned.remove(&id) {
                 continue;
             }
@@ -599,11 +642,41 @@ impl LuaRuntime {
             }
         }
 
+        // 恢复：挂起表里有、现在又启用 → `on_enable`；`entity_scripts_spawned` 里补回，
+        // 让 `sync_entity_scripts` 的生成循环不再重跑 `on_spawn`。
+        let resumed: Vec<(EntityId, String)> = requests
+            .iter()
+            .filter(|(id, file)| {
+                self.entity_scripts_disabled
+                    .get(id)
+                    .is_some_and(|paused| paused == file)
+            })
+            .cloned()
+            .collect();
+        for (id, file) in resumed {
+            self.entity_scripts_disabled.remove(&id);
+            self.entity_scripts_spawned.insert(id);
+            let Some(script) = self.entity_scripts.get(&file) else {
+                continue;
+            };
+            match call_entity_hook(&script.lua, "on_enable", id, None, Path::new(&file)) {
+                Ok(()) => self
+                    .guard
+                    .borrow_mut()
+                    .record_success(BudgetSlot::Entity(id, EntityHook::Enable)),
+                Err(error) => self.contain_entity_hook(id, EntityHook::Enable, error)?,
+            }
+        }
+
         // 消亡实体的容错预算在这里剪掉：`EntityId` 的槽位会被复用、generation 每次都不同，
         // 不剪就是"每生成一次实体泄漏一条预算"。
-        self.guard
-            .borrow_mut()
-            .prune_entities(requests.iter().map(|(id, _)| id));
+        // 挂起中的实体也还活着：预算不能因为"不在启用集合里"被剪掉。
+        let live: Vec<EntityId> = requests
+            .iter()
+            .map(|(id, _)| *id)
+            .chain(self.entity_scripts_disabled.keys().copied())
+            .collect();
+        self.guard.borrow_mut().prune_entities(live.iter());
         self.entity_script_requests = requests;
         self.entity_script_requests_revision = revision;
         Ok(())
@@ -617,6 +690,21 @@ impl LuaRuntime {
             if !self.entity_scripts_spawned.remove(&id) {
                 continue;
             }
+            let Some(script) = self.entity_scripts.get(&file) else {
+                continue;
+            };
+            match call_entity_hook(&script.lua, "on_despawn", id, None, Path::new(&file)) {
+                Ok(()) => {
+                    self.guard
+                        .borrow_mut()
+                        .record_success(BudgetSlot::Entity(id, EntityHook::Despawn));
+                }
+                Err(error) => self.contain_entity_hook(id, EntityHook::Despawn, error)?,
+            }
+        }
+        // 挂起中的脚本也随场景结束：它们没被 despawn 过，补一次 `on_despawn`。
+        let disabled = std::mem::take(&mut self.entity_scripts_disabled);
+        for (id, file) in disabled {
             let Some(script) = self.entity_scripts.get(&file) else {
                 continue;
             };

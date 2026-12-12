@@ -531,6 +531,13 @@ pub struct LuaRuntime {
     entity_scripts: HashMap<String, EntityScriptState>,
     /// 已经调用过 `on_spawn(id)` 的实体：每个实体只生成一次，重载脚本不会重复触发生成。
     entity_scripts_spawned: HashSet<EntityId>,
+    /// 已被 `shutdown()` 收尾过：重复调用不得再触发 `on_destroy`/`on_despawn`。
+    shutdown_done: bool,
+    /// 被 `Script.enabled = false` **挂起**的实体脚本（id → 文件）。
+    ///
+    /// 与 `entity_scripts_spawned` 分开：挂起不销毁实例，恢复时只调 `on_enable`，
+    /// 不重跑 `on_spawn`；场景切换/实体消亡才走 `on_despawn`。
+    entity_scripts_disabled: BTreeMap<EntityId, String>,
     /// P0-②：排序后的每实体脚本请求缓存 + 建立时的 `World::revision`。
     /// 组件结构没变化时直接复用，消掉每帧"全实体遍历 + 排序 + 字符串克隆"。
     entity_script_requests: Vec<(EntityId, String)>,

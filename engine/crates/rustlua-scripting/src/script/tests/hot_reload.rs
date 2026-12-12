@@ -1037,3 +1037,191 @@ fn reload_keeps_component_state_and_applies_new_chunk_defaults() {
 
     let _ = fs::remove_dir_all(root);
 }
+/// M92-03 阶段 2：`Script.enabled=false` 是**挂起**（保留实例、停 update、调 `on_disable`），
+/// 恢复只调 `on_enable`、**不重跑** `on_spawn`。
+#[test]
+fn disabling_an_entity_script_pauses_without_respawning() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "rustlua-entity-toggle-{}-{nonce}",
+        std::process::id()
+    ));
+    let scripts = root.join("scripts");
+    fs::create_dir_all(&scripts).unwrap();
+    fs::write(
+        scripts.join("toggle.lua"),
+        "spawn_count = 0\n\
+         disable_count = 0\n\
+         enable_count = 0\n\
+         function on_spawn(id) spawn_count = spawn_count + 1 end\n\
+         function on_disable(id) disable_count = disable_count + 1 end\n\
+         function on_enable(id) enable_count = enable_count + 1 end\n\
+         function on_update(id, dt)\n\
+           local t = transform.get(id)\n\
+           transform.set(id, t.x + 10 * dt, t.y)\n\
+         end\n",
+    )
+    .unwrap();
+
+    let mut scene = rustlua_scene::scene::Scene::new("toggle");
+    let entity = rustlua_scene::scene::SceneEntityId(1);
+    scene.add_entity(entity, "Walker", None).unwrap();
+    scene.entities.get_mut(&entity).unwrap().components.insert(
+        "Transform".into(),
+        "position=0,0,0;rotation=0,0,0,1;scale=1,1,1".into(),
+    );
+    scene
+        .entities
+        .get_mut(&entity)
+        .unwrap()
+        .components
+        .insert("Script".into(), "file=scripts/toggle.lua".into());
+
+    let mut runtime = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
+    runtime.set_project_root(root.clone());
+    runtime.instantiate_scene(&scene).unwrap();
+    runtime.call_entity_scripts(1.0).unwrap();
+
+    let runtime_entity = {
+        let state = runtime.state.borrow();
+        *state
+            .entity_state
+            .with(|entities| entities.scene_entities.clone())
+            .get(&entity)
+            .expect("运行时实体")
+    };
+    let position_x = |runtime: &LuaRuntime| {
+        let state = runtime.state.borrow();
+        let world = state.world().expect("world handle");
+        world
+            .get::<Transform>(runtime_entity)
+            .unwrap()
+            .expect("有 Transform")
+            .position
+            .x
+    };
+    let counter = |runtime: &LuaRuntime, name: &str| -> i64 {
+        runtime
+            .entity_scripts
+            .get("scripts/toggle.lua")
+            .expect("脚本已加载")
+            .lua
+            .globals()
+            .get(name)
+            .expect("计数器")
+    };
+    assert!((position_x(&runtime) - 10.0).abs() < 1e-4);
+    assert_eq!(counter(&runtime, "spawn_count"), 1);
+
+    let set_enabled = |runtime: &LuaRuntime, enabled: bool| {
+        use crate::script::domain::ecs::entity_script::EntityScript;
+        let state = runtime.state.borrow();
+        let mut world = state.world_mut().expect("world handle");
+        let mut script = world
+            .get::<EntityScript>(runtime_entity)
+            .expect("读 Script")
+            .expect("有 Script")
+            .clone();
+        script.enabled = enabled;
+        world.insert(runtime_entity, script).expect("写 Script");
+    };
+
+    set_enabled(&runtime, false);
+    assert_eq!(
+        runtime.call_entity_scripts(1.0).unwrap(),
+        0,
+        "挂起后不再调用 on_update"
+    );
+    assert!(
+        (position_x(&runtime) - 10.0).abs() < 1e-4,
+        "挂起期间实体不得被推进"
+    );
+    assert_eq!(counter(&runtime, "disable_count"), 1);
+    assert_eq!(counter(&runtime, "spawn_count"), 1, "挂起不得销毁实例");
+    assert_eq!(counter(&runtime, "enable_count"), 0);
+
+    set_enabled(&runtime, true);
+    assert_eq!(runtime.call_entity_scripts(1.0).unwrap(), 1);
+    assert!((position_x(&runtime) - 20.0).abs() < 1e-4, "恢复后继续推进");
+    assert_eq!(counter(&runtime, "enable_count"), 1);
+    assert_eq!(
+        counter(&runtime, "spawn_count"),
+        1,
+        "恢复只调 on_enable，不重跑 on_spawn"
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+/// M92-03 阶段 2：运行收尾幂等——实体 `on_despawn` + 工程级 `on_destroy` 各一次。
+#[test]
+fn shutdown_calls_despawn_and_destroy_once() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("rustlua-shutdown-{}-{nonce}", std::process::id()));
+    fs::create_dir_all(root.join("scripts")).unwrap();
+    let main = root.join("scripts/main.lua");
+    fs::write(
+        &main,
+        "destroyed = 0\n\
+         function on_destroy() destroyed = destroyed + 1 end\n\
+         function update() end\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("scripts/e.lua"),
+        "despawned = 0\n\
+         function on_despawn(id) despawned = despawned + 1 end\n\
+         function on_update(id, dt) end\n",
+    )
+    .unwrap();
+
+    let mut scene = rustlua_scene::scene::Scene::new("shutdown");
+    let entity = rustlua_scene::scene::SceneEntityId(1);
+    scene.add_entity(entity, "Walker", None).unwrap();
+    scene.entities.get_mut(&entity).unwrap().components.insert(
+        "Transform".into(),
+        "position=0,0,0;rotation=0,0,0,1;scale=1,1,1".into(),
+    );
+    scene
+        .entities
+        .get_mut(&entity)
+        .unwrap()
+        .components
+        .insert("Script".into(), "file=scripts/e.lua".into());
+
+    let mut runtime = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
+    runtime.set_project_root(root.clone());
+    runtime.execute_project_script(&main).unwrap();
+    runtime.instantiate_scene(&scene).unwrap();
+    runtime.call_entity_scripts(0.0).unwrap();
+
+    let destroyed =
+        |runtime: &LuaRuntime| -> i64 { runtime.lua.globals().get("destroyed").unwrap() };
+    let despawned = |runtime: &LuaRuntime| -> i64 {
+        runtime
+            .entity_scripts
+            .get("scripts/e.lua")
+            .expect("实体脚本已加载")
+            .lua
+            .globals()
+            .get("despawned")
+            .unwrap()
+    };
+    assert_eq!(destroyed(&runtime), 0);
+
+    runtime.shutdown().unwrap();
+    assert_eq!(destroyed(&runtime), 1, "退出时必须调用一次 on_destroy");
+    assert_eq!(despawned(&runtime), 1, "存活实体必须收到 on_despawn");
+
+    runtime.shutdown().unwrap();
+    assert_eq!(destroyed(&runtime), 1, "shutdown 必须幂等");
+    assert_eq!(despawned(&runtime), 1, "shutdown 必须幂等");
+
+    let _ = fs::remove_dir_all(root);
+}

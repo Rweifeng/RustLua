@@ -709,6 +709,11 @@ impl PreviewSession {
         }
     }
 
+    /// 运行收尾：实体 `on_despawn` + 工程级 `on_destroy`（幂等）。
+    pub(crate) fn shutdown(&mut self) -> Result<(), String> {
+        self.runtime.shutdown().map_err(|error| error.to_string())
+    }
+
     /// 把编辑器的暂停/恢复通知给工程脚本（`on_pause` / `on_resume`，可选）。
     pub(crate) fn notify_script_pause(&mut self, paused: bool) -> Result<(), String> {
         self.runtime

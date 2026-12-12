@@ -29,6 +29,10 @@ impl EditorApp {
         // 不随预览会话释放；不清的话下一次 Play 的启动脚本会带着旧断点跑。
         if let Some(preview) = self.preview.as_mut() {
             preview.clear_lua_debugger();
+            // 退出时 on_destroy/on_despawn：先收尾脚本，再释放运行时。
+            if let Err(error) = preview.shutdown() {
+                self.push_console_notice(format!("脚本收尾失败：{error}"));
+            }
         }
         self.lua_debug.armed = false;
         self.preview = None;

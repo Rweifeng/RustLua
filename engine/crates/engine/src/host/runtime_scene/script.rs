@@ -98,6 +98,13 @@ impl RuntimeScene {
         self.script.clear_crash_snapshots();
     }
 
+    /// 运行收尾：实体 `on_despawn` + 工程级 `on_destroy`（幂等）。
+    ///
+    /// 编辑器 Stop / 宿主退出都应先调它，再释放运行时；否则"退出时 on_destroy"永远不会触发。
+    pub fn shutdown(&mut self) -> anyhow::Result<()> {
+        self.script.shutdown().map_err(Into::into)
+    }
+
     /// 把编辑器的暂停/恢复通知给工程脚本（`on_pause` / `on_resume`，可选）。
     ///
     /// 不冻结 VM（编辑器暂停本来就不跑固定步）；钩子给脚本停输入采集/停音效用。

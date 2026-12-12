@@ -63,10 +63,12 @@
 | 逻辑步（固定步） | `update()` | `on_update(id, dt)` |
 | 渲染帧 | `on_frame(dt)` | 无（实体脚本只跑固定步） |
 | 交互 / 碰撞 | — | `on_interact(owner, target)` / `on_collision(owner, other)` |
+| 启用 / 停用 | — | **`on_disable(id)`**（`Script.enabled: true→false`，实例与 Lua 状态保留、`on_update` 挂起）/ **`on_enable(id)`**（恢复，不重跑 `on_spawn`） |
+| 运行收尾（Stop/退出） | **`on_destroy()`**（`shutdown()`，幂等） | **`on_despawn(id)`**（`shutdown()` 先给所有存活实体收尾） |
 | 编辑器暂停 / 恢复 | **`on_pause()` / `on_resume()`**（可选；Play 暂停、断点命中、崩溃冻结都算暂停） | 无独立回调 |
 
-未实现：实体级 `on_enable/on_disable`（当前 `enabled=false` 等价于 despawn，再启用会重新 spawn）、
-实体级 `on_frame`、实体级 `on_pause/on_resume`。
+未实现（刻意的）：实体级 `on_frame`（实体脚本只跑固定步，表现层更新放工程级 `on_frame`）、
+实体级 `on_pause/on_resume`。
 
 ## 策略边界
 
