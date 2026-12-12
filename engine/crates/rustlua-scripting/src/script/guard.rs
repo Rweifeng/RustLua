@@ -233,6 +233,17 @@ impl ScriptGuard {
             .retain(|key| !key.starts_with("entity:") || live_keys.contains(key));
     }
 
+    /// 丢弃指定实体的全部钩子预算与停用键（其他实体与工程级槽位不动）。
+    ///
+    /// 热重载换了某个脚本文件后调用：旧代码的连续错误/停用不该把刚修好的代码继续堵住。
+    pub fn reset_entities<'a>(&mut self, ids: impl IntoIterator<Item = &'a EntityId>) {
+        for id in ids {
+            self.entity_hooks
+                .retain(|(candidate, _), _| candidate != id);
+            let prefix = format!("entity:{}:g{}:", id.index(), id.generation());
+            self.disabled.retain(|key| !key.starts_with(&prefix));
+        }
+    }
     /// 全量重置（热重载/新一局）：预算与计数清零，停用列表清空。
     pub fn reset(&mut self) {
         let policy = self.policy;

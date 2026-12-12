@@ -104,7 +104,10 @@ impl LuaRuntime {
         self.entity_scripts_spawned.clear();
         self.entity_script_requests.clear();
         self.entity_script_requests_revision = u64::MAX;
-        self.guard.borrow_mut().prune_entities(std::iter::empty());
+        // 切场景 = 新一局：预算整体归零。`prune_entities(empty)` 只清实体槽位，工程级
+        // `update()`/`on_frame()`/`ui.click` 的停用会跨场景存活——与 docs/64「换场景会重置预算」
+        // 不符（M92-03 阶段 2 修正）。`reset()` 保留 policy 与 error_limit，只清预算/计数/停用表。
+        self.guard.borrow_mut().reset();
         // 领域清理钩子（组合根登记）：时机固定在"世界已换、实体尚未实例化"之间，与上面那批
         // 内建单元的清理是同一时刻。钩子不借 `ScriptState`，所以放在借用块**外面**。
         for hook in self.scene_transition_hooks.borrow().iter() {

@@ -470,7 +470,10 @@ impl LuaRuntime {
             return Ok(0);
         };
         let files: Vec<String> = self.entity_scripts.keys().cloned().collect();
-        let mut reloaded = 0;
+        // 两阶段提交：**先把所有变更文件都编译成候选**，全部成功后再统一替换。
+        // 旧实现边编译边替换，第二个文件语法错时第一个已经换新——那正是"部分替换导致实体
+        // 半初始化"（M92-03 阶段 3 明确禁止）。失败时所有文件都保持旧 VM。
+        let mut candidates: Vec<(String, mlua::Lua, crate::script::ScriptFingerprint)> = Vec::new();
         for file in files {
             let path = root.join(&file);
             let source = read_project_script(&path)?;
@@ -483,13 +486,45 @@ impl LuaRuntime {
                 continue;
             }
             let (lua, fingerprint) = self.load_entity_script(&path, &file)?;
-            self.entity_scripts
-                .insert(file.clone(), EntityScriptState { lua, fingerprint });
-            reloaded += 1;
+            candidates.push((file, lua, fingerprint));
         }
+        if candidates.is_empty() {
+            return Ok(0);
+        }
+        let changed: std::collections::BTreeSet<String> =
+            candidates.iter().map(|(file, _, _)| file.clone()).collect();
+        let reloaded = candidates.len();
+        for (file, lua, fingerprint) in candidates {
+            self.entity_scripts
+                .insert(file, EntityScriptState { lua, fingerprint });
+        }
+        // 新代码从零开始计数：该文件实体的连续错误/停用不该把刚修好的脚本继续堵住
+        // （docs/64 的恢复口径：热重载也是解除停用的一条路径）。
+        self.reset_entity_budgets_for_files(&changed);
         Ok(reloaded)
     }
 
+    /// 热重载换掉某个文件后，把这些实体（`Script.file` 命中变更集合）的钩子预算清零。
+    ///
+    /// 不重置的话：旧脚本连续报错把 `on_update` 停用后，作者改好文件、重载成功，运行时代码
+    /// 仍是新的，但该回调依旧被旧预算堵着——"改完还是不动"。只清命中文件的实体，其他实体的
+    /// 预算不受影响。
+    fn reset_entity_budgets_for_files(&self, changed: &std::collections::BTreeSet<String>) {
+        if changed.is_empty() {
+            return;
+        }
+        let handle = self.state.borrow().world.clone();
+        let Ok(world) = handle.borrow() else {
+            return;
+        };
+        let mut affected: Vec<EntityId> = Vec::new();
+        world.for_each::<crate::script::domain::ecs::entity_script::EntityScript>(|id, script| {
+            if changed.contains(&script.file) {
+                affected.push(id);
+            }
+        });
+        self.guard.borrow_mut().reset_entities(affected.iter());
+    }
     /// 当前已加载的每实体脚本文件（诊断/验收用，按路径排序）。
     #[must_use]
     pub fn entity_script_files(&self) -> Vec<String> {

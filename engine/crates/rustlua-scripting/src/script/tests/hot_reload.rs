@@ -550,3 +550,236 @@ fn hot_reload_calls_lifecycle_callbacks() {
     assert_eq!(runtime.call_update().unwrap(), "v2");
     let _ = fs::remove_file(path);
 }
+/// M92-03 阶段 3：实体脚本重载必须**跨文件原子**。
+///
+/// 旧实现边编译边替换：第二个文件语法错时第一个已经换新，实体就处在"一个用新剧本、
+/// 一个用旧剧本"的半初始化状态。这条用两个文件 + 第二个故意写坏，断言第一个**行为仍是旧版**
+/// （判据是实体位置增量，不是"函数被调了"）。
+#[test]
+fn entity_script_reload_is_atomic_across_files() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "rustlua-entity-reload-atomic-{}-{nonce}",
+        std::process::id()
+    ));
+    let scripts = root.join("scripts");
+    fs::create_dir_all(&scripts).unwrap();
+    let step_script = |step: f32| {
+        format!(
+            "function on_update(id, dt)\n\
+               local t = transform.get(id)\n\
+               transform.set(id, t.x + {step} * dt, t.y)\n\
+             end\n"
+        )
+    };
+    fs::write(scripts.join("a.lua"), step_script(1.0)).unwrap();
+    fs::write(scripts.join("b.lua"), step_script(2.0)).unwrap();
+
+    let mut scene = rustlua_scene::scene::Scene::new("atomic");
+    let a = rustlua_scene::scene::SceneEntityId(1);
+    let b = rustlua_scene::scene::SceneEntityId(2);
+    for id in [a, b] {
+        scene.add_entity(id, "Walker", None).unwrap();
+        scene.entities.get_mut(&id).unwrap().components.insert(
+            "Transform".into(),
+            "position=0,0,0;rotation=0,0,0,1;scale=1,1,1".into(),
+        );
+    }
+    scene
+        .entities
+        .get_mut(&a)
+        .unwrap()
+        .components
+        .insert("Script".into(), "file=scripts/a.lua".into());
+    scene
+        .entities
+        .get_mut(&b)
+        .unwrap()
+        .components
+        .insert("Script".into(), "file=scripts/b.lua".into());
+
+    let mut runtime = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
+    runtime.set_project_root(root.clone());
+    runtime.instantiate_scene(&scene).unwrap();
+    runtime.call_entity_scripts(1.0).unwrap();
+
+    let position_x = |runtime: &LuaRuntime, entity: rustlua_scene::scene::SceneEntityId| {
+        let runtime_entity = *runtime
+            .state
+            .borrow()
+            .entity_state
+            .with(|entities| entities.scene_entities.clone())
+            .get(&entity)
+            .expect("运行时实体");
+        let state = runtime.state.borrow();
+        let world = state.world().expect("world handle");
+        world
+            .get::<Transform>(runtime_entity)
+            .unwrap()
+            .expect("有 Transform")
+            .position
+            .x
+    };
+    assert!((position_x(&runtime, a) - 1.0).abs() < 1e-4);
+    assert!((position_x(&runtime, b) - 2.0).abs() < 1e-4);
+
+    // a 换成大步长、b 写坏：整批必须失败且**两个文件都不换**。
+    fs::write(scripts.join("a.lua"), step_script(100.0)).unwrap();
+    fs::write(scripts.join("b.lua"), "function on_update(").unwrap();
+    assert!(
+        runtime.reload_entity_scripts().is_err(),
+        "有一个文件坏掉时整批重载必须失败"
+    );
+    runtime.call_entity_scripts(1.0).unwrap();
+    assert!(
+        (position_x(&runtime, a) - 2.0).abs() < 1e-4,
+        "a 仍是旧版（+1/步）；若已换新应是 +100：实际 {}",
+        position_x(&runtime, a)
+    );
+    assert!(
+        (position_x(&runtime, b) - 4.0).abs() < 1e-4,
+        "b 的旧 VM 必须保留（+2/步）：实际 {}",
+        position_x(&runtime, b)
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
+/// M92-03 阶段 2/3：热重载修好脚本后，该实体被旧代码拖停用的 `on_update` 必须解禁。
+///
+/// 只改实体脚本不会走 `reload_if_changed`（那条只 reset 工程级），旧实现因此存在
+/// "文件改好了、回调仍被停用"的死角。
+#[test]
+fn reloading_an_entity_script_clears_its_hook_budget() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "rustlua-entity-reload-budget-{}-{nonce}",
+        std::process::id()
+    ));
+    let scripts = root.join("scripts");
+    fs::create_dir_all(&scripts).unwrap();
+    fs::write(
+        scripts.join("c.lua"),
+        "function on_update(id, dt) error('boom') end\n",
+    )
+    .unwrap();
+
+    let mut scene = rustlua_scene::scene::Scene::new("budget");
+    let entity = rustlua_scene::scene::SceneEntityId(1);
+    scene.add_entity(entity, "Walker", None).unwrap();
+    scene.entities.get_mut(&entity).unwrap().components.insert(
+        "Transform".into(),
+        "position=0,0,0;rotation=0,0,0,1;scale=1,1,1".into(),
+    );
+    scene
+        .entities
+        .get_mut(&entity)
+        .unwrap()
+        .components
+        .insert("Script".into(), "file=scripts/c.lua".into());
+
+    let mut runtime = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
+    runtime.set_project_root(root.clone());
+    runtime.set_error_policy(ScriptErrorPolicy::Contain);
+    runtime.set_callback_error_limit(1);
+    runtime.instantiate_scene(&scene).unwrap();
+    runtime.call_entity_scripts(0.5).unwrap();
+    assert!(
+        runtime
+            .disabled_callbacks()
+            .iter()
+            .any(|key| key.starts_with("entity:")),
+        "第一次报错应把该实体的 on_update 停用：{:?}",
+        runtime.disabled_callbacks()
+    );
+    assert_eq!(
+        runtime.call_entity_scripts(0.5).unwrap(),
+        0,
+        "停用后不再调用该实体"
+    );
+
+    // 文件改好并重载：停用必须解除，下一次调用真的进 Lua 并推进实体。
+    fs::write(
+        scripts.join("c.lua"),
+        "function on_update(id, dt)\n\
+           local t = transform.get(id)\n\
+           transform.set(id, t.x + 10 * dt, t.y)\n\
+         end\n",
+    )
+    .unwrap();
+    assert_eq!(runtime.reload_entity_scripts().unwrap(), 1);
+    assert!(
+        runtime.disabled_callbacks().is_empty(),
+        "重载应清掉该文件的实体预算：{:?}",
+        runtime.disabled_callbacks()
+    );
+    assert_eq!(runtime.call_entity_scripts(0.5).unwrap(), 1);
+
+    let _ = fs::remove_dir_all(root);
+}
+
+/// M92-03 阶段 2：切场景是"新一局"，**工程级**回调的停用预算也必须归零。
+#[test]
+fn scene_transition_resets_project_level_error_budget() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "rustlua-scene-budget-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir_all(root.join("scripts")).unwrap();
+    fs::create_dir_all(root.join("scenes")).unwrap();
+    fs::write(
+        root.join("scripts/main.lua"),
+        "function update() error('boom') end\n",
+    )
+    .unwrap();
+    rustlua_scene::scene::Scene::new("first")
+        .save(root.join("scenes/first.scene"))
+        .unwrap();
+    rustlua_scene::scene::Scene::new("second")
+        .save(root.join("scenes/second.scene"))
+        .unwrap();
+
+    let mut runtime = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
+    runtime.set_project_root(root.clone());
+    runtime.set_error_policy(ScriptErrorPolicy::Contain);
+    runtime.set_callback_error_limit(1);
+    runtime
+        .execute_project_script(&root.join("scripts/main.lua"))
+        .unwrap();
+    runtime.call_update().unwrap();
+    assert!(
+        runtime
+            .disabled_callbacks()
+            .iter()
+            .any(|key| key == "update()"),
+        "工程级 update() 应先被停用：{:?}",
+        runtime.disabled_callbacks()
+    );
+    runtime.state.borrow_mut().scene_pending_load = Some("second".to_owned());
+    runtime.process_scene_transition().unwrap();
+    assert!(
+        runtime.disabled_callbacks().is_empty(),
+        "切场景应清空停用表（含工程级）：{:?}",
+        runtime.disabled_callbacks()
+    );
+    // `reset()` 连计数一起清零（新一局从零开始）；随后再报一次错应重新记到 1。
+    assert_eq!(runtime.script_error_total(), 0, "切场景应把错误计数清零");
+    runtime.call_update().unwrap();
+    assert_eq!(
+        runtime.script_error_total(),
+        1,
+        "切场景后 update() 必须重新进 Lua（再次报错 → 计数 1）"
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
