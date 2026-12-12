@@ -1922,6 +1922,94 @@ fn case_reopen_project() -> Vec<Check> {
     smoke.cleanup();
     checks
 }
+/// 用例 18：最近工程列表——导入后落盘、点"最近工程"能真正切回去。
+///
+/// 阶段 1 的清单里有"最近工程"；恢复提示由 `panels::header` 的
+/// `app_startup_scans_recovery_and_recover_candidate_restores_scene` 覆盖（同一套
+/// `RecoveryManager` + `recover_candidate` 路径），这里补的是另一半。
+fn case_recent_projects() -> Vec<Check> {
+    let mut smoke = GuiSmoke::new("recent-projects", egui::vec2(1280.0, 720.0), 1.0);
+    smoke.idle(2);
+    let mut checks = Vec::new();
+
+    // 用 sandbox 下的**另一个**目录当工程根：导入自己当前的根会被"同一个工程"短路，
+    // 那样既测不到 `record_recent_project`，也测不到"切回去"。
+    let project_root = smoke.root.join("smoke-project");
+    let _ = fs::create_dir_all(project_root.join("scripts"));
+    let _ = fs::write(
+        project_root.join("project.toml"),
+        "[project]\nname = \"smoke\"\nversion = \"0.1.0\"\n",
+    );
+    smoke.app.import_path = project_root.to_string_lossy().into_owned();
+    smoke.app.start_import();
+    for _ in 0..240 {
+        smoke.idle(1);
+        if smoke.app.project_loaded
+            && std::fs::canonicalize(&smoke.app.project.root).ok()
+                == std::fs::canonicalize(&project_root).ok()
+        {
+            break;
+        }
+    }
+
+    let canonical =
+        |path: &std::path::Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let entry = smoke
+        .app
+        .recent_projects
+        .iter()
+        .find(|entry| canonical(std::path::Path::new(entry)) == canonical(&project_root))
+        .cloned();
+    checks.push(Check::new(
+        "lifecycle/recent_project_recorded",
+        entry.is_some(),
+        format!(
+            "recent={:?} want={}",
+            smoke.app.recent_projects,
+            project_root.display()
+        ),
+    ));
+
+    // 点"最近工程"= 走 `SwitchProject` 网关重新导入同一个根。
+    if let Some(entry) = entry {
+        smoke.app.open_recent_project(entry);
+        smoke.idle(1);
+        if smoke.app.pending_document_change.is_some() {
+            let _ = smoke
+                .app
+                .resolve_pending_change(&smoke.ctx, crate::actions::PendingDecision::Discard);
+            smoke.idle(1);
+        }
+        for _ in 0..240 {
+            if smoke.app.project_loaded
+                && canonical(&smoke.app.project.root) == canonical(&project_root)
+            {
+                break;
+            }
+            smoke.idle(1);
+        }
+        checks.push(Check::new(
+            "lifecycle/recent_project_reopens",
+            smoke.app.project_loaded
+                && canonical(&smoke.app.project.root) == canonical(&project_root),
+            format!(
+                "project_loaded={} root={} status={}",
+                smoke.app.project_loaded,
+                smoke.app.project.root.display(),
+                smoke.app.status
+            ),
+        ));
+    } else {
+        checks.push(Check::new(
+            "lifecycle/recent_project_reopens",
+            false,
+            "最近工程列表里没有本次导入的工程，无法验证重开".to_owned(),
+        ));
+    }
+
+    smoke.cleanup();
+    checks
+}
 /// 跑完整套 GUI smoke（`--gui-smoke` 与单元测试共用同一条路径）。
 pub(crate) fn run_all() -> SmokeReport {
     let mut checks = Vec::new();
@@ -1943,6 +2031,7 @@ pub(crate) fn run_all() -> SmokeReport {
     checks.extend(case_scene_lifecycle());
     checks.extend(case_close_project_and_quit_gate());
     checks.extend(case_reopen_project());
+    checks.extend(case_recent_projects());
     SmokeReport { checks }
 }
 
