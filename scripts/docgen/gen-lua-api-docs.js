@@ -36,6 +36,9 @@ const API_DIR = path.join(REPO_ROOT, 'engine/crates/rustlua-scripting/src/script
 const DOC_RS = path.join(REPO_ROOT, 'engine/crates/engine/src/lua_api.rs');
 const DOC_DIR = path.join(REPO_ROOT, 'engine/crates/engine/src/lua_api/doc');
 const BASELINE_JSON = path.join(DOC_DIR, 'baseline.json');
+// M92-03 阶段 1：每条 API 的稳定性分级（与快照同一目录）。
+const META_JSON = path.join(path.dirname(SURFACE_JSON), 'lua_api_meta.json');
+const API_STATUSES = new Set(['stable', 'supported', 'experimental', 'deprecated']);
 // LuaLS 类型定义（`---@meta`）与文档桩同源：同一个签名推断、同一次运行，免得两份"事实"漂移。
 const META_LUA = path.join(
   REPO_ROOT,
@@ -102,6 +105,71 @@ if (SURFACE_OVERRIDE) {
   surfaceMetaPath = path.join(path.dirname(META_LUA), `rustlua_api_${stem}.d.lua`);
 }
 
+// ------------------------------------------------------------------ API 稳定性分级（M92-03）
+//
+// 分级是**标注层**，不改变"函数清单以运行期快照为唯一真源"：这里只给快照里的每个模块
+// 声明 status（functions 只写与模块不同的函数级例外），并校验键集合恰好覆盖快照。
+const meta = JSON.parse(readText(META_JSON));
+const metaModules = meta.modules ?? {};
+const metaFunctions = meta.functions ?? {};
+const metaProblems = [];
+const REMOVE_IN_PATTERN = /^\d+\.\d+(\.\d+)?$/;
+/** 校验一条分级条目；`where` 只用于报错定位。 */
+function checkMetaEntry(where, entry) {
+  if (typeof entry !== 'object' || entry === null) {
+    metaProblems.push(`${where}：分级条目必须是对象`);
+    return;
+  }
+  if (!API_STATUSES.has(entry.status)) {
+    metaProblems.push(
+      `${where}：status=${JSON.stringify(entry.status)} 不是 ${[...API_STATUSES].join('/')} 之一`,
+    );
+  }
+  if (entry.status === 'deprecated') {
+    if (typeof entry.remove_in !== 'string' || !REMOVE_IN_PATTERN.test(entry.remove_in)) {
+      metaProblems.push(`${where}：deprecated 必须给 remove_in（形如 0.2），当前 ${JSON.stringify(entry.remove_in)}`);
+    }
+    const hasReplacement = typeof entry.replacement === 'string' && entry.replacement.trim() !== '';
+    const hasReason = typeof entry.no_replacement_reason === 'string' && entry.no_replacement_reason.trim() !== '';
+    if (!hasReplacement && !hasReason) {
+      metaProblems.push(`${where}：deprecated 必须给 replacement 或 no_replacement_reason（说明为什么没有替代）`);
+    }
+    if (entry.replacement !== undefined && entry.replacement !== null && typeof entry.replacement !== 'string') {
+      metaProblems.push(`${where}：replacement 必须是字符串或 null`);
+    }
+    if (entry.note !== undefined && typeof entry.note !== 'string') {
+      metaProblems.push(`${where}：note 必须是字符串`);
+    }
+  }
+}
+for (const [name, list] of modules.entries()) {
+  if (!Object.prototype.hasOwnProperty.call(metaModules, name)) {
+    metaProblems.push(`lua_api_meta.json 缺模块 ${name} 的稳定性声明（快照里的每个模块都必须显式分级）`);
+  }
+  void list;
+}
+for (const [name, entry] of Object.entries(metaModules)) {
+  if (!modules.has(name)) {
+    metaProblems.push(`lua_api_meta.json 多出模块 ${name}（运行期 API 面基线里没有）`);
+  }
+  checkMetaEntry(`模块 ${name}`, entry);
+}
+for (const [key, entry] of Object.entries(metaFunctions)) {
+  const dot = key.indexOf('.');
+  const module = dot > 0 ? key.slice(0, dot) : '';
+  const func = dot > 0 ? key.slice(dot + 1) : '';
+  if (!modules.has(module)) {
+    metaProblems.push(`lua_api_meta.json 的函数级例外 ${key} 指向不存在的模块`);
+  } else if (!modules.get(module).includes(func)) {
+    metaProblems.push(`lua_api_meta.json 的函数级例外 ${key} 指向不存在的函数`);
+  }
+  checkMetaEntry(`函数 ${key}`, entry);
+}
+/** 生效的分级：函数级例外优先，否则继承模块。 */
+function effectiveStatus(module, func) {
+  const entry = metaFunctions[`${module}.${func}`] ?? metaModules[module] ?? { status: 'stable' };
+  return entry;
+}
 // ------------------------------------------------------------------ 绑定源码解析
 //
 // 三种注册形状（实测覆盖 `api/*.rs` 全部 267 处 `create_function`）：
@@ -326,6 +394,8 @@ const OWNING_BINDING_FILES = [
   'engine/crates/rustlua-ui/src/ui_lua.rs',
   'engine/crates/rustlua-ui/src/ui_panel_lua.rs',
   'engine/crates/rustlua-ui/src/world_text_lua.rs',
+  // M92-03：interact.prompt/clear_prompt/get_prompt 由组合根补装（deferred installer）。
+  'engine/crates/engine/src/host/script_packs.rs',
 ];
 for (const relPath of OWNING_BINDING_FILES) {
   const file = path.join(REPO_ROOT, relPath);
@@ -359,7 +429,14 @@ function readExistingDoc(module) {
   const headerEnd = text.indexOf(HEADER_END);
   const rest = headerEnd >= 0 ? text.slice(headerEnd + HEADER_END.length) : text;
   const firstSection = rest.search(/^## /m);
-  result.preamble = (firstSection >= 0 ? rest.slice(0, firstSection) : rest).trim();
+  // 模块前言里**排除生成器自己写的稳定性/弃用行**：它们每次再生成都会重新追加，
+  // 若算进前言就会"生成一次、前言多一遍"，`--check` 永远红。
+  result.preamble = (firstSection >= 0 ? rest.slice(0, firstSection) : rest)
+    .split('\n')
+    .filter((line) => !/^> (稳定性|弃用|说明|函数级稳定性例外)：/.test(line))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
   if (firstSection < 0) return result;
   for (const chunk of rest.slice(firstSection).split(/^## /m).slice(1)) {
     const heading = chunk.split('\n', 1)[0].trim();
@@ -580,6 +657,25 @@ for (const [module, list] of [...modules.entries()].sort((a, b) => a[0].localeCo
     HEADER_END,
     '',
   ];
+  // M92-03：模块级的稳定性与弃用契约（分级事实源在 `lua_api_meta.json`）。
+  const moduleEntry = metaModules[module] ?? { status: 'stable' };
+  out.push(`> 稳定性：\`${moduleEntry.status}\`（每条 API 的分级见 ` + '`' +
+    'api_surface_snapshot/lua_api_meta.json' + '`' + `）`, '');
+  if (moduleEntry.status === 'deprecated') {
+    const removeIn = moduleEntry.remove_in ?? '未声明';
+    const replacement = moduleEntry.replacement
+      ? `替代：\`${moduleEntry.replacement}\``
+      : `无直接替代：${moduleEntry.no_replacement_reason ?? '未说明'}`;
+    out.push(`> 弃用：移除版本 \`${removeIn}\`；${replacement}`);
+    if (moduleEntry.note) out.push(`> 说明：${moduleEntry.note}`);
+    out.push('');
+  }
+  const statusExceptions = Object.entries(metaFunctions)
+    .filter(([key]) => key.startsWith(`${module}.`))
+    .map(([key, entry]) => `\`${key}\` = \`${entry.status}\``);
+  if (statusExceptions.length > 0) {
+    out.push(`> 函数级稳定性例外：${statusExceptions.join('；')}`, '');
+  }
   if (existing.preamble !== '') out.push(existing.preamble, '');
   for (const func of list) {
     funcs += 1;
@@ -588,6 +684,14 @@ for (const [module, list] of [...modules.entries()].sort((a, b) => a[0].localeCo
     const keep = previous !== undefined && !previous.includes(STUB_MARKER);
     const note = metaDescription(previous);
     if (emitMeta && metaFuncs.includes(func)) {
+      // M92-03：弃用函数给 LuaLS 一条 @deprecated（模块级弃用则整表函数都带上）。
+      const status = effectiveStatus(module, func);
+      if (status.status === 'deprecated') {
+        const why = status.note
+          ? `${status.note}（移除版本 ${status.remove_in ?? '未声明'}）`
+          : `移除版本 ${status.remove_in ?? '未声明'}`;
+        metaLines.push(`---@deprecated ${why.replace(/\n/g, ' ')}`);
+      }
       if (note !== null) metaLines.push(`--- ${note}`);
       metaLines.push(...metaFunction(module, func, binding?.sig));
       metaLines.push('');
@@ -727,8 +831,15 @@ for (const note of notes) console.log(`note: ${note}`);
 if (CHECK) {
   const problems = [
     ...drift,
+    ...metaProblems,
     ...dead.map((key) => `死绑定 ${key}：注册了但运行期 API 面里没有`),
     ...duplicated.map((text) => `重复注册 ${text}：后者静默覆盖前者`),
+    // M92-03：基线里有、源码定位不到 = 签名会退化成 `... any`；这是可修的（补白名单/解析形状），
+    // 不允许它静默降级。
+    ...unmatched.map(
+      (key) =>
+        `未定位到绑定源码 ${key}：文档签名与 LuaLS 会退化成 any（把注册点文件加进 OWNING_BINDING_FILES 或补解析形状）`,
+    ),
   ];
   if (problems.length > 0) {
     console.error('[RED] lua_api_docs_check_failed');

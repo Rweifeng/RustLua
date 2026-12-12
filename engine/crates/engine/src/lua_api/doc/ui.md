@@ -6,6 +6,8 @@
 
 <!-- 以上为自动生成头，以下第一段散文是模块说明（再生成时保留） -->
 
+> 稳定性：`stable`（每条 API 的分级见 `api_surface_snapshot/lua_api_meta.json`）
+
 ## `ui.bar(id: String, x: f32, y: f32, width: f32, height: f32, ratio: f32, r: f32, g: f32, b: f32)`
 
 > 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:108`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。

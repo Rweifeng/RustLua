@@ -6,6 +6,8 @@
 
 <!-- 以上为自动生成头，以下第一段散文是模块说明（再生成时保留） -->
 
+> 稳定性：`stable`（每条 API 的分级见 `api_surface_snapshot/lua_api_meta.json`）
+
 `mesh` 给实体挂/换 3D 网格与材质覆盖。网格路径来自 `.glb/.gltf`，或引擎哨兵
 `__ground_plane__`/`__terrain__`/`__water__`/`__cells__`；材质覆盖是项目相对 `.material` 路径，
 `nil`/空串表示回到 glTF 内嵌材质。绑定不校验材质文件是否存在，渲染器加载失败会

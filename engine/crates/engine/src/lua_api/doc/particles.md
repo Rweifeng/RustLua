@@ -6,6 +6,8 @@
 
 <!-- 以上为自动生成头，以下第一段散文是模块说明（再生成时保留） -->
 
+> 稳定性：`stable`（每条 API 的分级见 `api_surface_snapshot/lua_api_meta.json`）
+
 粒子是**视觉层**：`particles.count()` 只读得到 CPU 池；`mode="gpu"` 的 burst 交给渲染器后，
 Lua 侧不再逐颗可查（设备无 compute、池预算不足或宿主未接派发时整批退回 CPU，**不丢粒子**）。
 Lua 的 `burst` 没有 `rate`；持续发射用 `particles.stream3d`，它和场景里声明的

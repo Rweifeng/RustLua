@@ -6,6 +6,8 @@
 
 <!-- 以上为自动生成头，以下第一段散文是模块说明（再生成时保留） -->
 
+> 稳定性：`stable`（每条 API 的分级见 `api_surface_snapshot/lua_api_meta.json`）
+
 # Lua 模块 `nav`
 
 > 运行期 API 面基线里本模块有 11 个函数。本页由 `scripts/docgen/gen-lua-api-docs.js` 生成：

@@ -6,6 +6,8 @@
 
 <!-- 以上为自动生成头，以下第一段散文是模块说明（再生成时保留） -->
 
+> 稳定性：`stable`（每条 API 的分级见 `api_surface_snapshot/lua_api_meta.json`）
+
 地形是**程序化高度场**，不是资产：`spec` 就是 `MeshRenderer.mesh` 里的
 `__terrain__?size=240&res=96&amp=2.4&seed=7`。同一份 `spec` 既生成可见网格，也回答下面这些查询，
 因此脚本摆放道具不会和画出来的地面错位。坐标单位与场景一致，`x/z` 以地形中心为原点、

@@ -6,6 +6,8 @@
 
 <!-- 以上为自动生成头，以下第一段散文是模块说明（再生成时保留） -->
 
+> 稳定性：`stable`（每条 API 的分级见 `api_surface_snapshot/lua_api_meta.json`）
+
 ## `physics3d.add_cells(id: i64, opts: Table)`
 
 给实体挂上**逐格体素的碰撞体**（P3-R215）。`opts` 就是 `cells3d.build(opts)` 那张表

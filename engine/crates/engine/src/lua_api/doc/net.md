@@ -6,6 +6,8 @@
 
 <!-- 以上为自动生成头，以下第一段散文是模块说明（再生成时保留） -->
 
+> 稳定性：`stable`（每条 API 的分级见 `api_surface_snapshot/lua_api_meta.json`）
+
 一条到中继服务器（`ClashRoyale/server/server.mjs`）的长连接。桌面走裸 TCP
 （`tcp://host:port`），浏览器走 WebSocket（`ws://host:port/ws`），Lua 侧只有这一套面。
 

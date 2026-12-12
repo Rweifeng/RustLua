@@ -6,20 +6,14 @@
 
 <!-- 以上为自动生成头，以下第一段散文是模块说明（再生成时保留） -->
 
-## `interact.clear_prompt(…)`
+> 稳定性：`deprecated`（每条 API 的分级见 `api_surface_snapshot/lua_api_meta.json`）
 
-> 绑定：未定位（注册形状不在解析器覆盖范围内，签名待人工补）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 弃用：移除版本 `0.2`；无直接替代：交互查询由项目层用 entity 查找自行实现，没有同名替代 API
+> 说明：按距离/优先级查询可交互实体与提示；出货工程 0 静态调用点（2026-10-20 审计）
 
-TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
+## `interact.clear_prompt()`
 
-- 参数：
-- 返回：
-- 失败：
-- 示例：
-
-## `interact.get_prompt(…)`
-
-> 绑定：未定位（注册形状不在解析器覆盖范围内，签名待人工补）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/engine/src/host/script_packs.rs:521`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -28,9 +22,20 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 - 失败：
 - 示例：
 
-## `interact.prompt(…)`
+## `interact.get_prompt()`
 
-> 绑定：未定位（注册形状不在解析器覆盖范围内，签名待人工补）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/engine/src/host/script_packs.rs:530`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
+
+- 参数：
+- 返回：
+- 失败：
+- 示例：
+
+## `interact.prompt(text: String)`
+
+> 绑定：`engine/crates/engine/src/host/script_packs.rs:502`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 

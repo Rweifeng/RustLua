@@ -6,6 +6,8 @@
 
 <!-- 以上为自动生成头，以下第一段散文是模块说明（再生成时保留） -->
 
+> 稳定性：`stable`（每条 API 的分级见 `api_surface_snapshot/lua_api_meta.json`）
+
 `camera` 是**透视相机 payload** 的读写与选择链：`set_active` 只认带 `Camera` 组件的
 实体，由它的投影决定服务 3D 世界还是 2D overlay；`get`/`set` 读写 position/target/fov。
 `set_clip_plane` 是会话级世界空间裁剪平面，渲染器每帧从活动相机读取，不写场景文件。

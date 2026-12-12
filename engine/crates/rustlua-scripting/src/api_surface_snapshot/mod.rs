@@ -151,3 +151,91 @@ fn lua_api_contract_matches_transcript() {
         issues.join("\n")
     );
 }
+/// M92-03 阶段 1：每条 API 都必须有稳定性分级，且分级标注与快照**同名同集合**。
+///
+/// 口径：
+/// - `modules` 必须覆盖当前维度基线里的每个模块表（函数级缺省继承模块）；
+/// - `functions` 只能写与模块不同的例外，键必须是运行期真实存在的 `模块.函数`；
+/// - `deprecated` 必须给 `remove_in`（`0.2` 这种版本形态），并且
+///   `replacement` 与 `no_replacement_reason` 至少有一个（"为什么没有替代"也要写清）。
+///
+/// 2D 构建的基线是子集，所以这里只要求"覆盖当前基线"，不禁止多出来的模块声明
+/// （分级表是跨维度的全集）。
+#[test]
+fn lua_api_meta_declares_a_status_for_every_api() {
+    let meta: serde_json::Value =
+        serde_json::from_str(include_str!("lua_api_meta.json")).expect("分级表 JSON 解析失败");
+    let baseline = surface_tables(
+        &serde_json::from_str::<serde_json::Value>(BASELINE).expect("基线 JSON 解析失败"),
+    );
+    let statuses = ["stable", "supported", "experimental", "deprecated"];
+    let mut issues: Vec<String> = Vec::new();
+
+    let modules = meta["modules"].as_object().expect("`modules` 应为对象");
+    for name in baseline.keys() {
+        if !modules.contains_key(name) {
+            issues.push(format!("模块 `{name}` 没有稳定性声明"));
+        }
+    }
+    let is_version = |text: &str| {
+        let parts: Vec<&str> = text.split('.').collect();
+        parts.len() >= 2
+            && parts
+                .iter()
+                .all(|part| !part.is_empty() && part.chars().all(|ch| ch.is_ascii_digit()))
+    };
+    let check_entry = |where_: &str, entry: &serde_json::Value, issues: &mut Vec<String>| {
+        let status = entry["status"].as_str().unwrap_or("");
+        if !statuses.contains(&status) {
+            issues.push(format!(
+                "{where_}：status={status:?} 不是 {statuses:?} 之一"
+            ));
+        }
+        if status == "deprecated" {
+            let remove_in = entry["remove_in"].as_str().unwrap_or("");
+            if !is_version(remove_in) {
+                issues.push(format!(
+                    "{where_}：deprecated 的 remove_in={remove_in:?} 不是 `0.2` 这种版本形态"
+                ));
+            }
+            let has_replacement = entry["replacement"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty());
+            let has_reason = entry["no_replacement_reason"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty());
+            if !has_replacement && !has_reason {
+                issues.push(format!(
+                    "{where_}：deprecated 必须给 replacement 或 no_replacement_reason"
+                ));
+            }
+        }
+    };
+    for (name, entry) in modules {
+        // 2D 维度下多出来的模块声明是合法的（分级表跨维度），只校验形状。
+        check_entry(&format!("模块 {name}"), entry, &mut issues);
+    }
+    for (key, entry) in meta["functions"]
+        .as_object()
+        .map(|map| map.iter().collect::<Vec<_>>())
+        .unwrap_or_default()
+    {
+        let (module, func) = key
+            .split_once('.')
+            .map_or((key.as_str(), ""), |(module, func)| (module, func));
+        match baseline.get(module) {
+            None => issues.push(format!("函数级例外 `{key}` 指向不存在的模块 `{module}`")),
+            Some(funcs) if !funcs.iter().any(|candidate| candidate == func) => {
+                issues.push(format!("函数级例外 `{key}` 指向不存在的函数"));
+            }
+            _ => {}
+        }
+        check_entry(&format!("函数 {key}"), entry, &mut issues);
+    }
+
+    assert!(
+        issues.is_empty(),
+        "Lua API 稳定性分级与快照不一致：\n  - {}",
+        issues.join("\n  - ")
+    );
+}

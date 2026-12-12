@@ -46,10 +46,10 @@ powershell -File scripts/docgen/gen-rustdoc.ps1      # cargo doc → 可发布�
 
 形态：**rustdoc 页 + 再生成一致性门**。`scripts/docgen/gen-lua-api-docs.js` 从基线生成 `engine/crates/engine/src/lua_api/doc/<模块>.md`（52 个模块），`lua_api.rs` 里每个模块是一个只带 `#![doc = include_str!(…)]` 的空 `pub mod`，于是 `cargo doc` 产物里出现 `engine::lua_api::camera` 这样的参考页，函数名与签名各成一节、进侧边栏目录。
 
-**事实源是运行期 API 面基线**（`rustlua-scripting/src/api_surface_snapshot/lua_api_surface.json`，52 张表 / 446 个函数），不是绑定源码。理由与快照门 `lua_api_surface_matches_baseline` 一致：源码里 `create_function` 有 267 处，运行期真正暴露 275 个函数，只有以基线为主才能同时发现两类失真——
+**事实源是运行期 API 面基线**（`rustlua-scripting/src/api_surface_snapshot/lua_api_surface.json`，52 张表 / 446 个函数），不是绑定源码。理由与快照门 `lua_api_surface_matches_baseline` 一致：源码里 `create_function` 有数百处，运行期真正暴露 446 个函数（2026-12-12 基线），只有以基线为主才能同时发现两类失真——
 
 - **死绑定**：源码注册了、运行期 `_G` 里没有（docs/37 记过 `input.action` 被注册两次的同类坑）→ `--check` 判红；
-- **解析器漏形状**：基线有、源码定位不到绑定点 → 打 `unmatched` 并把签名标成 `(...)`，提示解析器该修。
+- **解析器漏形状**：基线有、源码定位不到绑定点 → 打 `unmatched`（**M92-03 起 `--check` 判红**），签名标成 `(...)` 并提示补 `OWNING_BINDING_FILES` 或补解析形状。
 
 绑定源码里实测有**三种注册形状**，都覆盖了：直写（`camera.set("set_active", lua.create_function(…))`）、宏展开（`bind_events!(physics3d, …)` 一份实现进多张表，按调用点分别记账）、循环（`for (name, mode) in [("is_down", 0), …]`，名字取自元组字面量；必须取**最近的前置循环**，否则 `input.mouse_is_down` 会错认到第一个循环上）。另外字符串与 `create_function` 之间可能有注释行（`cargo fmt` 不移动注释），解析要容忍。签名从闭包参数表推断：`|lua, (x, y): (f32, f32)|` → `x: f32, y: f32`。
 
@@ -67,6 +67,21 @@ powershell -File scripts/docgen/gen-rustdoc.ps1      # cargo doc → 可发布�
 
 `verify.ps1` 里 Lua API 那步在找不到 `node` 时打印 `[SKIP] …（不是通过）` 后继续，遵守本仓库"跳过绝不等于通过"的口径；CI 用 `actions/setup-node` 固定 node 20，不存在静默跳过。
 
+## 七、API 稳定性分级与弃用契约（M92-03 阶段 1）
+
+分级是**标注层**，与快照同一目录：`engine/crates/rustlua-scripting/src/api_surface_snapshot/lua_api_meta.json`。
+
+- `modules` **必须覆盖快照里的每个模块表**（52 个），每条给 `status`：`stable` / `supported` /
+  `experimental` / `deprecated`；函数缺省继承模块，`functions` 只写与模块不同的函数级例外。
+- `deprecated` 必须给 `remove_in`（`0.2` 这种版本形态），并且 `replacement` 与
+  `no_replacement_reason` **至少有一个**——"为什么没有替代"也要写清，不能只标个红字。
+- 门有三处：`node scripts/docgen/gen-lua-api-docs.js --check`（键集合必须**恰好覆盖**快照、枚举合法、
+  弃用契约完整；同时把 `unmatched` 判红）、Rust 镜像测试
+  `lua_api_meta_declares_a_status_for_every_api`（同一集合等式，防止只改脚本不改构建）、
+  以及生成物一致性（模块页头的 `> 稳定性：…`/`> 弃用：…` 与 `.d.lua` 的 `---@deprecated` 都纳入
+  再生成 no-op 比较）。
+- 当前分级：49 个模块 `stable`，`tag` / `interact` / `container` 为 `deprecated`（`remove_in = 0.2`，
+  无直接替代，理由见分级表）；这三个模块的 10 个函数在 `.d.lua` 里带 `---@deprecated`。
 ## 六、边界（没做的事）
 
 - **282 个函数仍是桩**（446 个里已写 164 条说明）；起点已不是"全是桩"，但仍未完成。签名是**从绑定源码推断**的，`Option<f32>` / `?` 这类标记需人工核对成 Lua 侧口径（Lua 里没有 `Option`，实际是"可省略参数"）。

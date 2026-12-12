@@ -1,7 +1,7 @@
 ---@meta
 -- 生成物，请勿手改：`node scripts/docgen/gen-lua-api-docs.js`（与 `doc/*.md` 文档桩同源、同一次运行）。
 -- 事实源：同目录 `lua_api_surface.json`——运行期 `_G` 探针导出的 API 面基线，由快照门钉住。
--- 参数名与类型来自绑定源码的签名推断；推断不到的（未定位到绑定点、或签名形状解析不出）发成 `---@param ... any`，本文件 6 个；另有 71 个真的不收参数。两种声明不合并（合并 = 假诊断）。
+-- 参数名与类型来自绑定源码的签名推断；推断不到的（未定位到绑定点、或签名形状解析不出）发成 `---@param ... any`，本文件 3 个；另有 73 个真的不收参数。两种声明不合并（合并 = 假诊断）。
 -- 返回类型在绑定源码里没有事实可依据，一律 `any`：不拿"没有信息"冒充"返回 nil"，否则
 -- `local h = audio.play(x)` 会被 LuaLS 判成拿到 nil。
 -- 装进工程：编辑器菜单「项目 → 导出 Lua 类型提示（LuaLS）」会把这份写到工程根 `.cache/`，
@@ -413,14 +413,17 @@ function clock.sleep_to_morning() end
 --- container：运行期 API 面基线里的 4 个函数
 container = {}
 
+---@deprecated 把实体 ID 关联为箱子背包并与玩家背包互转；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
 ---@param entity_id integer
 ---@return any
 function container.close(entity_id) end
 
+---@deprecated 把实体 ID 关联为箱子背包并与玩家背包互转；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
 ---@param entity_id integer
 ---@return any
 function container.get(entity_id) end
 
+---@deprecated 把实体 ID 关联为箱子背包并与玩家背包互转；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
 ---@param entity_id integer
 ---@param from_index integer
 ---@param to_id string
@@ -428,6 +431,7 @@ function container.get(entity_id) end
 ---@return any
 function container.move(entity_id, from_index, to_id, to_index) end
 
+---@deprecated 把实体 ID 关联为箱子背包并与玩家背包互转；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
 ---@param entity_id integer
 ---@param capacity integer?
 ---@return any
@@ -728,18 +732,20 @@ function input.virtual_pressed(name) end
 --- interact：运行期 API 面基线里的 4 个函数
 interact = {}
 
----@param ... any
+---@deprecated 按距离/优先级查询可交互实体与提示；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
 ---@return any
-function interact.clear_prompt(...) end
+function interact.clear_prompt() end
 
----@param ... any
+---@deprecated 按距离/优先级查询可交互实体与提示；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
 ---@return any
-function interact.get_prompt(...) end
+function interact.get_prompt() end
 
----@param ... any
+---@deprecated 按距离/优先级查询可交互实体与提示；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
+---@param text string
 ---@return any
-function interact.prompt(...) end
+function interact.prompt(text) end
 
+---@deprecated 按距离/优先级查询可交互实体与提示；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
 ---@param x number
 ---@param y number
 ---@param radius number
@@ -1862,11 +1868,13 @@ function synth.play(spec) end
 --- tag：运行期 API 面基线里的 2 个函数
 tag = {}
 
+---@deprecated 给实体附加字符串标签；出货工程 0 静态调用点（2026-10-20 审计），保留给 game_api 与行为契约（移除版本 0.2）
 ---@param id integer
 ---@param key string
 ---@return any
 function tag.get(id, key) end
 
+---@deprecated 给实体附加字符串标签；出货工程 0 静态调用点（2026-10-20 审计），保留给 game_api 与行为契约（移除版本 0.2）
 ---@param id integer
 ---@param key string
 ---@param value string

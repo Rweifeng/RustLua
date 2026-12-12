@@ -1,0 +1,175 @@
+{
+  "schema": 1,
+  "comment": "每一条 Lua API 的稳定性分级。modules 覆盖全部模块表（必填），functions 只写与模块缺省不同的函数级例外；缺省继承本模块的 status。deprecated 必须给 remove_in，且 replacement 与 no_replacement_reason 至少有一个。",
+  "modules": {
+    "animation": {
+      "status": "stable"
+    },
+    "animation3d": {
+      "status": "stable"
+    },
+    "app": {
+      "status": "stable"
+    },
+    "asset": {
+      "status": "stable"
+    },
+    "audio": {
+      "status": "stable"
+    },
+    "calendar": {
+      "status": "stable"
+    },
+    "camera": {
+      "status": "stable"
+    },
+    "camera2d": {
+      "status": "stable"
+    },
+    "camera3d": {
+      "status": "stable"
+    },
+    "cells3d": {
+      "status": "stable"
+    },
+    "clock": {
+      "status": "stable"
+    },
+    "container": {
+      "status": "deprecated",
+      "note": "把实体 ID 关联为箱子背包并与玩家背包互转；出货工程 0 静态调用点（2026-10-20 审计）",
+      "replacement": null,
+      "remove_in": "0.2",
+      "no_replacement_reason": "容器绑定由项目层用 inv + 实体映射自行实现，没有同名替代 API"
+    },
+    "data": {
+      "status": "stable"
+    },
+    "day": {
+      "status": "stable"
+    },
+    "entity": {
+      "status": "stable"
+    },
+    "event": {
+      "status": "stable"
+    },
+    "grid": {
+      "status": "stable"
+    },
+    "health": {
+      "status": "stable"
+    },
+    "input": {
+      "status": "stable"
+    },
+    "interact": {
+      "status": "deprecated",
+      "note": "按距离/优先级查询可交互实体与提示；出货工程 0 静态调用点（2026-10-20 审计）",
+      "replacement": null,
+      "remove_in": "0.2",
+      "no_replacement_reason": "交互查询由项目层用 entity 查找自行实现，没有同名替代 API"
+    },
+    "inv": {
+      "status": "stable"
+    },
+    "item": {
+      "status": "stable"
+    },
+    "light": {
+      "status": "stable"
+    },
+    "log": {
+      "status": "stable"
+    },
+    "map": {
+      "status": "stable"
+    },
+    "mesh": {
+      "status": "stable"
+    },
+    "nav": {
+      "status": "stable"
+    },
+    "net": {
+      "status": "stable"
+    },
+    "particles": {
+      "status": "stable"
+    },
+    "physics": {
+      "status": "stable"
+    },
+    "physics3d": {
+      "status": "stable"
+    },
+    "prefab": {
+      "status": "stable"
+    },
+    "quad": {
+      "status": "stable"
+    },
+    "render": {
+      "status": "stable"
+    },
+    "rollback": {
+      "status": "stable"
+    },
+    "save": {
+      "status": "stable"
+    },
+    "scene": {
+      "status": "stable"
+    },
+    "shop": {
+      "status": "stable"
+    },
+    "spine": {
+      "status": "stable"
+    },
+    "sprite": {
+      "status": "stable"
+    },
+    "synth": {
+      "status": "stable"
+    },
+    "tag": {
+      "status": "deprecated",
+      "note": "给实体附加字符串标签；出货工程 0 静态调用点（2026-10-20 审计），保留给 game_api 与行为契约",
+      "replacement": null,
+      "remove_in": "0.2",
+      "no_replacement_reason": "标签语义改由项目层用 ECS/存档承载，没有同名替代 API"
+    },
+    "terrain3d": {
+      "status": "stable"
+    },
+    "texture": {
+      "status": "stable"
+    },
+    "tilemap": {
+      "status": "stable"
+    },
+    "time": {
+      "status": "stable"
+    },
+    "transform": {
+      "status": "stable"
+    },
+    "transform3d": {
+      "status": "stable"
+    },
+    "ui": {
+      "status": "stable"
+    },
+    "visibility": {
+      "status": "stable"
+    },
+    "water3d": {
+      "status": "stable"
+    },
+    "world_text": {
+      "status": "stable"
+    }
+  },
+  "functions": {}
+}

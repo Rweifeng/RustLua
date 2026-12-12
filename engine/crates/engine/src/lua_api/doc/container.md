@@ -6,6 +6,11 @@
 
 <!-- 以上为自动生成头，以下第一段散文是模块说明（再生成时保留） -->
 
+> 稳定性：`deprecated`（每条 API 的分级见 `api_surface_snapshot/lua_api_meta.json`）
+
+> 弃用：移除版本 `0.2`；无直接替代：容器绑定由项目层用 inv + 实体映射自行实现，没有同名替代 API
+> 说明：把实体 ID 关联为箱子背包并与玩家背包互转；出货工程 0 静态调用点（2026-10-20 审计）
+
 ## `container.close(entity_id: i64)`
 
 > 绑定：`engine/crates/rustlua-gameplay/src/inventory_lua.rs:361`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。

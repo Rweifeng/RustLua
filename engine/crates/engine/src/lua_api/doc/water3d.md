@@ -6,6 +6,8 @@
 
 <!-- 以上为自动生成头，以下第一段散文是模块说明（再生成时保留） -->
 
+> 稳定性：`stable`（每条 API 的分级见 `api_surface_snapshot/lua_api_meta.json`）
+
 水面是**程序化透明片**，不是水体模拟：spec 就是 `MeshRenderer.mesh` 里那条
 `__water__?size=10&res=8&y=-0.33&amp=0.02&seed=3&flow=1.2`。`y` 是静水面高度，
 `amp` 是涟漪幅度，`foam=0..1` 控制 UV 边缘泡沫强度（默认 `0.6`），

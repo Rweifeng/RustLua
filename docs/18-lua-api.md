@@ -3,6 +3,11 @@
 - 状态：PASS
 - 完成日期：2026-08-20
 
+> **2026-12-12 说明**：本文是历史交付记录，保留当时的分类与说明；**API 清单、签名与稳定性分级以
+> 生成文档为准**（`engine/crates/engine/src/lua_api/doc/*.md` 与
+> `engine/crates/rustlua-scripting/src/api_surface_snapshot/lua_api_meta.json`，由
+> `scripts/docgen/gen-lua-api-docs.js` 生成并有 `--check` 门）。下方表格不再逐条维护。
+
 ## 交付内容
 
 - `engine/crates/engine_core/src/script.rs`
@@ -108,6 +113,7 @@ end
 | `ui` | `text_get(id)` | 读回 `ui.text_at` 建的动态文本：`{text,x,y,scale,size,visible}`；不存在返回 `nil`。`size` 是**渲染用的像素字号**（`ui.text_at` 给了 `font_size` 就是它，否则按 `scale × 12` 折算，与渲染口径一致）。用途：headless 验收读回"真正画出来的那串字"（M30 的排版审计就是逐条量它的宽度） | 表现层 |
 | `ui` | `measure_text(text, size)` | **与渲染同口径**的文字度量：`{width, height, lines, glyphs, missing, missing_count}`。同一个工程字体、同一套 advance 与字间距（`TextStyle::default().spacing = 1.0`，即每个字符后加 1px），只做度量不做光栅化，因此 headless 也能用、且很便宜。`missing` 是字体**没有字形**的字符（例如 emoji），直接用于"缺字/豆腐块"检查；`size` 必须为正数，否则报 Lua 错误。用途：中文排版按真实字宽裁剪/换行，而不是按字数估宽（`examples/game_jhyt` 的 `ui/text_fit.lua` + `ui/ui_text.lua`，验收 `jhyt_m30_cjk_text`） | 表现层 |
 
+| `render` | `set_fog/.../set_exposure/set_ripple` | 运行期雾/云/闪电/水体/画质/地面积雪湿润/曝光/涟漪/剖切封口深度：`set_exposure(-4..=4)`、`set_ripple(x,z)`、`set_post_fx(vignette,grain)`、`set_clip_cap(depth 米，0..=128，0 = 关档)`（P3-R210，配合会话裁剪平面 `camera.set_clip_plane`）、`set_clip_cap_both_sides(bool)`（P3-R211：让封口也吃到单面网格，只在真挂了裁剪平面的帧生效，非布尔值返回 `(false, 原因)`，不调就用宿主启动档）、`stats()`；其余同前，宿主每帧应用，非法值返回 `(false, 原因)`。 |
 **分层口径（P5-01，2026-10-21）**：`层` 列回答“这一块归谁”——`规则` 尽量留在工程 Lua；
 `数据模型` 是需要跨 VM 生命周期或 ECS 身份的运行时状态；`服务` 是持久化/平台 IO；`通用换算`
 是与渲染/场景共享的纯函数；`表现层` 是 UI 状态。`container` / `interact` / `tag` 在出货工程
@@ -641,4 +647,3 @@ cargo test -p engine_core --all-features
 cargo run -p game_runner --example lua_api_demo --release
 lua_api_demo_ok update=lua-api-ok quit=false
 ```
-| `render` | `set_fog/.../set_exposure/set_ripple` | 运行期雾/云/闪电/水体/画质/地面积雪湿润/曝光/涟漪/剖切封口深度：`set_exposure(-4..=4)`、`set_ripple(x,z)`、`set_post_fx(vignette,grain)`、`set_clip_cap(depth 米，0..=128，0 = 关档)`（P3-R210，配合会话裁剪平面 `camera.set_clip_plane`）、`set_clip_cap_both_sides(bool)`（P3-R211：让封口也吃到单面网格，只在真挂了裁剪平面的帧生效，非布尔值返回 `(false, 原因)`，不调就用宿主启动档）、`stats()`；其余同前，宿主每帧应用，非法值返回 `(false, 原因)`。 |

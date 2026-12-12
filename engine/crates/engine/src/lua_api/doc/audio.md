@@ -6,6 +6,8 @@
 
 <!-- 以上为自动生成头，以下第一段散文是模块说明（再生成时保留） -->
 
+> 稳定性：`stable`（每条 API 的分级见 `api_surface_snapshot/lua_api_meta.json`）
+
 `load_settings` / `save_settings` 读写 `project.toml` 的 `[audio]` 段；除四路音量外，
 `mono`、`bass_db`、`treble_db` 也走同一段，因此 `set_mono` / `set_tone_cut` 的档位能跨启动保留。
 旧文件缺这三行时按关/0/0 处理；值越界会夹到 `-24..=0`，不阻止启动。
