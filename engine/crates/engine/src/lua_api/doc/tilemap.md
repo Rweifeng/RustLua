@@ -43,7 +43,7 @@ assert(tilemap.atlas_index(ground, 3, 4) == tilemap.get_cell(ground, 3, 4))
 
 ```lua
 -- 一块孤立土格的左上角：只有 +x 与 +y 两个邻居
-assert(tilemap.autotile_mask(dirt, 2, 3) == 0b0011)
+assert(tilemap.autotile_mask(dirt, 2, 3) == 0x3)
 ```
 
 ## `tilemap.clear_tint(id: i64, x: usize, y: usize)`

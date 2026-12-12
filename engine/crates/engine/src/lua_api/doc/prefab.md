@@ -106,7 +106,8 @@ prefab.set_rect(bag, 'Row3', 24, 24 + 3 * 52, 696, 24 + 3 * 52 + 48)
 - 示例：
 
 ```lua
-prefab.set_text(menu, 'LblSave', save.exists('slot1') and '继续冒险' or '新的冒险')
+local progress = save.blob_read('progress')
+prefab.set_text(menu, 'LblSave', progress and '继续冒险' or '新的冒险')
 ```
 
 ## `prefab.set_visible(handle: i64, name: String, visible: bool)`

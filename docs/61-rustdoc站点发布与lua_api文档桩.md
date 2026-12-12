@@ -60,6 +60,7 @@ powershell -File scripts/docgen/gen-rustdoc.ps1      # cargo doc → 可发布�
 | 门 | 命令 | 位置 |
 |---|---|---|
 | 文档桩再生成一致性 | `node scripts/docgen/gen-lua-api-docs.js --check` | `verify.ps1`「Lua API doc stubs」+ `quality.yml` lint job |
+| 文档示例可解析且只调用真实 API | `cargo test -p engine --test lua_api_docs` | 全量 `cargo test --workspace`（`--test lua_api_docs` 两个用例） |
 | rustdoc 零告警 | `RUSTDOCFLAGS=-D warnings cargo doc --no-deps --workspace --lib` | `verify.ps1`「Rustdoc」+ `quality.yml` lint job |
 | 站点发布 | `scripts/docgen/gen-rustdoc.ps1`（自带 `-D warnings` 与根页自检） | `rustdoc.yml` |
 
@@ -95,6 +96,19 @@ powershell -File scripts/docgen/gen-rustdoc.ps1      # cargo doc → 可发布�
   `typed_return_classes_are_declared_and_referenced` 钉住"class 有定义且被 `---@return` 引用"。
 - 边界：其余 440 个函数仍是 `---@return any`；返回值结构在绑定源码里没有机器可读事实，
   继续靠人工补 class（每加一个都要有文档正文的字段说明作依据）。
+## 七点六、文档示例的交叉门（M92-03 阶段 5）
+
+`engine/tests/lua_api_docs.rs` 直接读 `src/lua_api/doc/*.md` 的 159 段示例（126 段行内 +
+33 段围栏）：
+
+- **可解析**：可执行示例必须能过 Lua 5.4 语法解析；`then ... end` 这类省略号伪代码与
+  `x=12, y=3` 这类参数写法按片段跳过（但仍扫调用名）；
+- **只调用真实 API**：示例里 `模块.函数(` 形状的调用，模块必须在快照里、函数必须在该模块的
+  函数集里——文档写了已删除/改名的 API 这条会红（本轮就抓到 `prefab.set_text` 示例里的
+  `save.exists`、`tilemap` 示例的 `0b0011` 二进制字面量，已修）。
+
+边界：只做语法与名字一致性，不执行示例（示例依赖场景/实体）；不检查示例覆盖了哪些函数
+（那是示例工程覆盖率门的职责：446 个公开 API 100% 有调用点）。
 ## 六、边界（没做的事）
 
 - **282 个函数仍是桩**（446 个里已写 164 条说明）；起点已不是"全是桩"，但仍未完成。签名是**从绑定源码推断**的，`Option<f32>` / `?` 这类标记需人工核对成 Lua 侧口径（Lua 里没有 `Option`，实际是"可省略参数"）。

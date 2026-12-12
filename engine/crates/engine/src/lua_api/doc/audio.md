@@ -117,7 +117,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
   缺文件同样是 `ok=false`。**不会**静默按原点衰减。
 - 注意：听者由宿主每帧从活动相机灌入，正常游戏不需要自己设；纯逻辑用例才用 `audio.set_listener`。
   桌面低通在 `rustlua-audio` 的 rodio 出口实现；只有音量的平台会显式忽略 cutoff。
-- 示例：`local ok, gain, pan = audio.play_at("sfx_campfire", 12, 3)`（2D：`x=12, y=3`，
+- 示例：`local ok, gain, pan = audio.play_at("sfx_campfire", 12, 3)`（2D 坐标：x=12、y=3，
   `y` 参与距离、`x` 决定左右）。
 
 ## `audio.play_on(bus: String, name: String)`
