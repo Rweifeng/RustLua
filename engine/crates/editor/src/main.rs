@@ -479,6 +479,8 @@ struct EditorApp {
     /// 开启后 `build_scene3d` 不传覆盖相机，由宿主按 `enabled`/`camera.set_active`
     /// 选择场景相机——与 Lua 侧看到的画面同一台相机。
     scene_view_use_scene_camera: bool,
+    /// 3D 视图里画场景相机的视锥线框（诊断/取景对照）。
+    show_camera_frustum: bool,
     scene_state: SceneEditorState,
     inspector_clipboard: Option<ComponentClipboard>,
     progress: ProgressPanel,
@@ -1412,6 +1414,7 @@ impl EditorApp {
             hierarchy_filter: String::new(),
             inspector_field_filter: String::new(),
             scene_view_use_scene_camera: false,
+            show_camera_frustum: false,
             scene_state: SceneEditorState::default(),
             inspector_clipboard: None,
             progress: ProgressPanel::default(),

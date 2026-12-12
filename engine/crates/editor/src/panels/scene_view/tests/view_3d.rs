@@ -149,3 +149,75 @@ fn scene_camera_switch_changes_the_render_override() {
         "再点一次切回轨道相机"
     );
 }
+/// 视锥角点：近/远平面各 4 个，半宽半高由 `fov_y` 与比例推出。
+#[test]
+fn frustum_corners_sit_at_the_near_and_far_planes() {
+    let camera = rustlua_camera::camera::Camera3D::perspective(
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, -1.0),
+        std::f32::consts::FRAC_PI_2,
+        1.0,
+        10.0,
+    )
+    .expect("90° 视锥相机");
+    let corners = camera_frustum_corners(&camera, 1.0).expect("有效视锥");
+    // 90° 竖直 FOV + 1:1 比例：半宽 = 半高 = tan(45°) × 距离 = 距离。
+    for corner in &corners[..4] {
+        assert!((corner.z + 1.0).abs() < 1e-4, "近平面 z=-1：{corner:?}");
+        assert!(
+            (corner.x.abs() - 1.0).abs() < 1e-3,
+            "近平面半宽 1：{corner:?}"
+        );
+    }
+    for corner in &corners[4..] {
+        assert!((corner.z + 10.0).abs() < 1e-4, "远平面 z=-10：{corner:?}");
+        assert!(
+            (corner.x.abs() - 10.0).abs() < 1e-2,
+            "远平面半宽 10：{corner:?}"
+        );
+    }
+}
+
+/// 退化输入不画：near<=0、far<=near、比例<=0、fov 越界都返回 None。
+#[test]
+fn degenerate_frustum_inputs_are_refused() {
+    let mut camera = rustlua_camera::camera::Camera3D::perspective(
+        Vec3::ZERO,
+        Vec3::new(0.0, 0.0, -1.0),
+        1.0,
+        0.1,
+        10.0,
+    )
+    .expect("相机");
+    assert!(camera_frustum_corners(&camera, 0.0).is_none(), "比例为 0");
+    camera.near = 0.0;
+    assert!(camera_frustum_corners(&camera, 1.0).is_none(), "near=0");
+    camera.near = 0.1;
+    camera.far = 0.05;
+    assert!(camera_frustum_corners(&camera, 1.0).is_none(), "far<near");
+    camera.far = 10.0;
+    camera.fov_y = std::f32::consts::PI;
+    assert!(camera_frustum_corners(&camera, 1.0).is_none(), "fov 越界");
+    assert_eq!(FRUSTUM_EDGES.len(), 12, "视锥有 12 条棱");
+    assert!(
+        FRUSTUM_EDGES
+            .iter()
+            .all(|(from, to)| *from < 8 && *to < 8 && from != to),
+        "棱必须连接 8 个角点中的两个"
+    );
+}
+/// 「显示相机视锥（3D）」是菜单开关：开/关只改视图态并回显状态栏。
+#[test]
+fn camera_frustum_overlay_toggles_from_the_menu() {
+    let mut app = interaction_app();
+    assert!(!app.show_camera_frustum, "默认不画视锥");
+    app.run_menu_action(crate::menu::MenuAction::ToggleCameraFrustum);
+    assert!(app.show_camera_frustum);
+    assert!(
+        app.status.contains("视锥"),
+        "状态栏要说明切换：{}",
+        app.status
+    );
+    app.run_menu_action(crate::menu::MenuAction::ToggleCameraFrustum);
+    assert!(!app.show_camera_frustum);
+}

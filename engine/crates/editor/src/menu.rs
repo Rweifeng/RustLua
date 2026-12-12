@@ -350,6 +350,8 @@ pub(crate) enum MenuAction {
     ToggleSafeArea,
     /// 窗口 ▸ 使用场景相机（3D）：3D 视图改用场景里的相机而不是编辑器轨道相机。
     ToggleSceneCamera,
+    /// 窗口 ▸ 显示相机视锥（3D）：在 3D 视图里画场景相机的视锥线框。
+    ToggleCameraFrustum,
     ToggleCollisionOverlay,
     ToggleSnap,
     /// 窗口 ▸ 设备模拟：循环切到下一台机型（末台后回到"自定义"）。
@@ -570,6 +572,10 @@ const WINDOW_MENU: &[MenuRow] = &[
     MenuRow::Item(MenuItem::new(
         "使用场景相机（3D）",
         MenuAction::ToggleSceneCamera,
+    )),
+    MenuRow::Item(MenuItem::new(
+        "显示相机视锥（3D）",
+        MenuAction::ToggleCameraFrustum,
     )),
     MenuRow::SubMenu {
         label: "设备模拟",
@@ -1021,6 +1027,14 @@ impl EditorApp {
             MenuAction::TogglePixelGrid => self.show_pixel_grid = !self.show_pixel_grid,
             MenuAction::ToggleSceneGuides => self.show_scene_guides = !self.show_scene_guides,
             MenuAction::ToggleSafeArea => self.show_safe_area = !self.show_safe_area,
+            MenuAction::ToggleCameraFrustum => {
+                self.show_camera_frustum = !self.show_camera_frustum;
+                self.status = if self.show_camera_frustum {
+                    "3D 视图显示场景相机视锥".to_owned()
+                } else {
+                    "3D 视图隐藏相机视锥".to_owned()
+                };
+            }
             MenuAction::ToggleSceneCamera => {
                 self.scene_view_use_scene_camera = !self.scene_view_use_scene_camera;
                 self.status = if self.scene_view_use_scene_camera {

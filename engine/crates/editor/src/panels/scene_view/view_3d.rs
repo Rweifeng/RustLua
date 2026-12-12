@@ -690,9 +690,43 @@ impl EditorApp {
         // 工具小面板（Select/Move/Rotate/Scale）置于场景右上角。
         // 视图 Gizmo 画在左下角（右上角是工具小面板，避免叠在一起）。
         self.draw_view_gizmo(&painter, view_gizmo_center);
+        if self.show_camera_frustum {
+            self.draw_camera_frustum_3d(&painter, rect);
+        }
         self.draw_scene_tool_panel(ui, rect);
     }
 
+    /// 画场景相机的视锥线框（阶段 3「视锥与裁剪」）。
+    ///
+    /// 相机来自运行时（`scene_camera_3d`，与渲染选帧同一台：`enabled`/`set_active` 一致），
+    /// 角点由 `camera_frustum_corners` 按当前视口比例推出，投影用编辑器相机——于是"玩家能
+    /// 看到的范围"以 12 条棱出现在视口里。
+    fn draw_camera_frustum_3d(&self, painter: &egui::Painter, rect: egui::Rect) {
+        let Some(camera) = self
+            .scene_runtime
+            .as_ref()
+            .map(engine::host::RuntimeScene::scene_camera_3d)
+        else {
+            return;
+        };
+        let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
+        let Some(corners) = camera_frustum_corners(&camera, aspect) else {
+            return;
+        };
+        let screen: Vec<Option<egui::Pos2>> = corners
+            .iter()
+            .map(|corner| self.project_to_screen(*corner, rect))
+            .collect();
+        let stroke = egui::Stroke::new(
+            1.0_f32,
+            egui::Color32::from_rgba_unmultiplied(120, 200, 255, 150),
+        );
+        for (from, to) in FRUSTUM_EDGES {
+            if let (Some(from), Some(to)) = (screen[from], screen[to]) {
+                painter.line_segment([from, to], stroke);
+            }
+        }
+    }
     /// 画左下角的视图 Gizmo：三个轴药丸 + 底盘。
     ///
     /// 位置由 `view_gizmo_axes` 按当前 yaw/pitch 投影得出——药丸朝向与画面里的世界轴一致，

@@ -125,6 +125,8 @@ const PINNED_WRITES: &[(&str, usize)] = &[
     ("scene_view/mod.rs", 0),
     ("scene_view/bounds_3d.rs", 0),
     ("scene_view/frame.rs", 0),
+    // 视锥几何是纯函数（只算相机角点），不碰文档。
+    ("scene_view/frustum.rs", 0),
     // C8：调试面板只发 typed action / 改自己的状态，不直接写文档。
     ("lua_debugger.rs", 0),
     ("scene_view/draw.rs", 0),

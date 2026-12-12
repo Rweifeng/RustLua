@@ -536,6 +536,14 @@ impl RuntimeScene {
     ///
     /// **不改写相机**（拆分批 7）：返回的就是组件载荷本身。此前这里按传入的窗口比例覆写
     /// `aspect_ratio`，于是"组件里存的比例"与"渲染/拾取实际用的比例"成为两份状态。
+    /// 只读：当前活动的 3D 相机（编辑器画视锥、诊断面板用）。
+    ///
+    /// 与渲染选帧走**同一个** `active_camera3d`（`enabled` / `set_active` / 默认回退一致），
+    /// 因此编辑器画出来的视锥就是玩家看到的那一台，不是另算一份。
+    #[must_use]
+    pub fn scene_camera_3d(&self) -> Camera3D {
+        self.active_camera3d()
+    }
     pub(super) fn active_camera3d(&self) -> Camera3D {
         #[cfg(test)]
         rustlua_camera::camera::ledger::count_camera3d_resolution();
