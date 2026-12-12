@@ -88,7 +88,7 @@ impl EditorApp {
                 .filter(|entity| ids.contains(&entity.id))
                 .map(|entity| (entity.id, entity.transform))
                 .collect();
-            let ui_initial = entities
+            let ui_initial: std::collections::BTreeMap<SceneEntityId, UiDragInitial> = entities
                 .iter()
                 .filter(|entity| ids.contains(&entity.id))
                 .filter_map(|entity| {
@@ -102,9 +102,36 @@ impl EditorApp {
                     })
                 })
                 .collect();
+            // 旋转/缩放的轴心（面板坐标），与画出来的环同心：`Pivot` 用主选中实体的绘制中心，
+            // `Center` 用选中实体绘制中心的均值。此前 2D 旋转只按"水平位移 × 0.5°/点"算，
+            // 环画在轴心上却和指针绕没绕轴心毫无关系。
+            let pivot_panel = match self.gizmo_pivot {
+                crate::scene_interaction::GizmoPivot::Pivot => {
+                    let primary = self.selection.primary().unwrap_or(hit_id);
+                    entities
+                        .iter()
+                        .find(|entity| entity.id == primary)
+                        .map(|entity| entity.center)
+                        .unwrap_or(pos)
+                }
+                crate::scene_interaction::GizmoPivot::Center => {
+                    let mut sum = egui::Vec2::ZERO;
+                    let mut count = 0_u32;
+                    for entity in entities.iter().filter(|entity| ids.contains(&entity.id)) {
+                        sum += entity.center.to_vec2();
+                        count += 1;
+                    }
+                    if count == 0 {
+                        pos
+                    } else {
+                        (sum / count as f32).to_pos2()
+                    }
+                }
+            };
             self.scene_state.drag = Some(SceneDrag {
                 ids,
                 start: pos,
+                pivot_panel,
                 initial,
                 ui_initial,
             });
@@ -138,7 +165,27 @@ impl EditorApp {
         // 转角与轨道**共用同一个数**：吸附生效时两者一起跳，不会出现"框在转、人没转到那个角度"。
         // 单位是**度**的步长（`snap_angle_step`），不是位置的 `snap_step`——把 0.5 个世界单位
         // 当成 0.5° 用不叫吸附。
-        let raw_angle = (delta.x * 0.5).to_radians();
+        let raw_angle = (|| {
+            // 优先按"指针绕轴心扫过的角"算（与旋转环同一圆心）。屏幕 Y 向下，取反后
+            // 逆时针为正，与文档里的 rotation 同向。
+            let from = drag.start - drag.pivot_panel;
+            let to = pos - drag.pivot_panel;
+            if from.length() < 1.0 || to.length() < 1.0 {
+                // 退化：从轴心本身起拖（或指针压在轴心上）时角度无定义，退回水平增量。
+                return (delta.x * 0.5).to_radians();
+            }
+            let start_angle = (-from.y).atan2(from.x);
+            let current_angle = (-to.y).atan2(to.x);
+            let mut sweep = current_angle - start_angle;
+            // 归一化到 (-π, π]：跨过 ±180° 时不能突然倒转一整圈。
+            while sweep > std::f32::consts::PI {
+                sweep -= std::f32::consts::TAU;
+            }
+            while sweep <= -std::f32::consts::PI {
+                sweep += std::f32::consts::TAU;
+            }
+            sweep
+        })();
         let angle =
             crate::gizmo::snap_angle(raw_angle, self.snap_enabled.then_some(self.snap_angle_step));
         let factor = crate::gizmo::scale_factor(delta, egui::vec2(1.0, 0.0));
@@ -193,8 +240,9 @@ impl EditorApp {
     ///
     /// 圆心不是另挑的一个参考点，而是这一趟拖拽**真实的转轴**（[`scene_drag_pivot`]：
     /// `Pivot` = 主选实体自身，`Center` = 拖动集合的均值），所以切换轴心模式时环会跟着
-    /// 挪动，用户看到的圆心就是角度绕着转的那个点。把手挂在主选实体当前朝向上，
-    /// "往把手方向拖"与"横着拖多少像素"因此是同一件事。
+    /// 挪动，用户看到的圆心就是角度绕着转的那个点。转角本身也按**指针绕这个圆心扫过的角**
+    /// 计算（见 [`Self::scene_pointer_drag_apply`]）——环、朝向把手与实际旋转三者同源；
+    /// 此前只有环画在轴心上，转角却是"水平位移 × 0.5°/点"，绕圈拖和横拖给出两套结果。
     pub(crate) fn draw_scene_2d_rotation_ring(
         &self,
         painter: &egui::Painter,

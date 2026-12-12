@@ -438,3 +438,36 @@ fn additive_marquee_keeps_the_prior_selection() {
     );
     assert_eq!(ids.len(), 2);
 }
+/// 2D 旋转按"指针绕轴心扫过的角"算，不是"水平位移 × 0.5°/点"。
+///
+/// 抓在实体右侧边缘 (+18,0) 拖到正下方 (0,+18)：绕中心扫过 -90°，15° 吸附下应落到 -90°。
+/// 若仍按水平位移算，横向位移 18 点只会得到 9°，与画出来的旋转环对不上。
+#[test]
+fn a_2d_rotation_drag_measures_the_sweep_around_the_pivot() {
+    let mut app = interaction_app();
+    app.set_scene_tool(SceneTool::Rotate);
+    app.snap_enabled = true;
+    app.snap_angle_step = 15.0;
+    let id = SceneEntityId(7);
+    let center = egui::pos2(300.0, 300.0);
+    let entities = vec![interaction_entity(7, center)];
+    let start = center + egui::vec2(18.0, 0.0);
+    assert!(
+        matches!(
+            app.scene_pointer_down(start, &entities, false),
+            ToolPhase::Dragging { .. }
+        ),
+        "按在实体边缘应开始拖动"
+    );
+
+    let end = center + egui::vec2(0.0, 18.0);
+    app.scene_pointer_drag(end);
+    app.scene_pointer_drag_apply(end, 1.0);
+
+    let rotated = app.scene_state.preview[&id].rotation;
+    assert!(
+        (rotated + 90.0).abs() < 1e-3,
+        "绕轴心扫过 -90°（15° 吸附），实际 {rotated}"
+    );
+    assert_eq!(app.history.undo_len(), 0, "拖动中不得写历史");
+}

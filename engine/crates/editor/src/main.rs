@@ -1228,6 +1228,12 @@ struct SceneEditorState {
 struct SceneDrag {
     ids: Vec<SceneEntityId>,
     start: egui::Pos2,
+    /// 这一趟拖拽的旋转/缩放轴心，**面板坐标**。
+    ///
+    /// 旋转按"指针绕轴心扫过的角"计算（与画出来的旋转环同心），所以轴心必须和指针在
+    /// 同一个坐标空间里。用面板坐标而不是世界坐标：`Pivot` = 主选实体画在面板上的中心，
+    /// `Center` = 选中实体面板中心的均值——两者都是绘制时已有的值，不必再反投影一次。
+    pivot_panel: egui::Pos2,
     initial: std::collections::BTreeMap<SceneEntityId, TransformFields>,
     /// UI 组件拖拽初始 offsets。仅在选中实体带 UiLayout 视觉组件时填充；
     /// 拖拽预览与提交均走该路径。
