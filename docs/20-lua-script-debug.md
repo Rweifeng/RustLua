@@ -1,4 +1,4 @@
-﻿# M4-07 Lua 脚本调试
+# M4-07 Lua 脚本调试
 
 - 状态：PASS
 - 完成日期：2026-08-20
@@ -51,7 +51,8 @@ lua_script_debug_demo_ok diagnostics=1 deduplicated=true filtered=true stack=tru
 ## 2026-10-31 — 断点 / 单步 / 局部变量 / 栈帧（headless 内核）
 
 上面这一档解决的是"错误去哪了"，这一档解决"停在哪、当时变量是多少"。实现在
-`engine/crates/rustlua-scripting/src/script/debug.rs`，编辑器侧的暂停 UI 尚未接线。
+`engine/crates/rustlua-scripting/src/script/debug.rs`；编辑器侧的暂停 UI 已接线到
+`panels/lua_debugger.rs`（命中现场、继续、单帧步进、停止、断点增删）。
 
 ### API
 
@@ -101,6 +102,10 @@ cargo test -p rustlua-scripting --lib
 
 ### 边界
 
-- 编辑器还没有"命中暂停 / 继续 / 单步按钮 / 栈帧点击 → 源码跳转"的界面。内核回调是同步的，
-  接 UI 需要把 Play 的脚本执行搬离 UI 线程或做可阻塞桥，这是下一步。
-- 没有条件断点、watch 表达式与远程调试；LuaLS 服务端仍未提供（`docs/62` §5）。
+- **暂停不是 VM 挂起**：内核回调是同步的，命中后本帧剩余脚本照跑，冻结发生在帧边界
+  （`PlayState::Paused`）。因此"单帧步进"的语义是**排队一次 `StepOver` + 前进一个逻辑帧**
+  （与 Unity 的 Step 同口径），不是"从暂停点精确走一行"；一次点击可能跨多行。
+- 编辑器已支持：暂停现场与栈帧**可点跳源码**（`jump_to_debug_location`）、局部变量**有界表摘要**
+  （最多 4 个键、深度 2、超限标 `…`、字符串截断到 80 字符）。
+- 没有条件断点、watch 表达式与远程调试；断点仍只在内存、不持久化；LuaLS 服务端仍未提供
+  （`docs/62` §5）。

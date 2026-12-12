@@ -292,6 +292,8 @@ impl EditorApp {
                     }
                 });
                 ui.separator();
+                // 暂停现场与栈帧都可点：点一下跳源码（与崩溃面板同一 `open_lua_source` 链路）。
+                let mut jump: Option<(std::path::PathBuf, u32)> = None;
                 match &self.lua_debug.last_pause {
                     None => {
                         ui.weak("尚未命中。断点在下一帧的脚本行上生效。");
@@ -302,20 +304,26 @@ impl EditorApp {
                                 rustlua_scripting::script::PauseReason::Breakpoint => "断点",
                                 rustlua_scripting::script::PauseReason::Step => "单步",
                             });
-                            ui.monospace(format!(
+                            let target = format!(
                                 "{}:{}",
                                 pause.location.path.display(),
                                 pause.location.line
-                            ));
+                            );
+                            if ui.link(target).on_hover_text("跳到源码这一行").clicked() {
+                                jump = Some((pause.location.path.clone(), pause.location.line));
+                            }
                         });
                         ui.collapsing(format!("调用栈（{} 帧）", pause.frames.len()), |ui| {
                             for (index, frame) in pause.frames.iter().enumerate() {
-                                ui.monospace(format!(
+                                let label = format!(
                                     "{index:>2} {}  {}:{}",
                                     frame.function,
                                     frame.location.path.display(),
                                     frame.location.line
-                                ));
+                                );
+                                if ui.link(label).on_hover_text("跳到这一帧").clicked() {
+                                    jump = Some((frame.location.path.clone(), frame.location.line));
+                                }
                             }
                         });
                         ui.collapsing(
@@ -334,10 +342,17 @@ impl EditorApp {
                         );
                     }
                 }
+                if let Some((path, line)) = jump {
+                    self.jump_to_debug_location(&path, line);
+                }
             });
         self.lua_debug.open = open;
     }
 
+    /// 从暂停现场/栈帧跳到源码（面板链路与崩溃面板、Console 定位同一条入口）。
+    pub(crate) fn jump_to_debug_location(&mut self, path: &std::path::Path, line: u32) {
+        self.open_lua_source(path, Some(line));
+    }
     /// 从输入框添加断点（解析失败只改面板里的一行，不弹窗）。
     pub(crate) fn add_lua_breakpoint_from_input(&mut self) {
         match LuaDebuggerState::parse_breakpoint(&self.lua_debug.input) {
@@ -451,4 +466,36 @@ fn toggling_a_breakpoint_from_the_source_view_adds_then_removes_it() {
     assert!(state.toggle_breakpoint("scripts/main.lua", 3));
     assert!(state.toggle_breakpoint("scripts/main.lua", 9));
     assert_eq!(state.breakpoints.len(), 2);
+}
+/// 从暂停现场/栈帧跳源码：落到正确的文件与 1 基行号（面板按钮的入口就是这个方法）。
+#[test]
+fn jumping_from_a_pause_target_opens_the_source_at_that_line() {
+    let root = std::env::temp_dir().join(format!(
+        "rustlua-debug-jump-{}-{}",
+        std::process::id(),
+        crate::util::test_token()
+    ));
+    let file = root.join("scripts").join("demo.lua");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "line1\nline2\nline3\n").unwrap();
+    let mut app = crate::EditorApp::new(
+        editor::ProjectInfo {
+            root: root.clone(),
+            version: "test".to_owned(),
+            directories: Vec::new(),
+        },
+        None,
+        rustlua_infra::logging::LogSink::new(64),
+    );
+
+    app.jump_to_debug_location(&file, 3);
+
+    assert!(app.lua_source_view.show, "跳转应打开源码视图");
+    assert_eq!(
+        app.lua_source_view.absolute.as_deref(),
+        Some(file.as_path())
+    );
+    assert_eq!(app.lua_source_view.target_line, Some(3));
+    assert_eq!(app.lua_source_view.lines.len(), 3);
+    let _ = std::fs::remove_dir_all(root);
 }
