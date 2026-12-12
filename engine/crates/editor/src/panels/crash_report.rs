@@ -44,6 +44,69 @@ impl ReplayTarget {
     }
 }
 
+/// 磁盘上上一次运行留下的崩溃现场（跨进程）。
+///
+/// 本进程内的现场在 `CrashPanelState.records`；进程退出后文件还在 `.cache/crash/`，
+/// 这里把它们读回来，至少让作者看到"上一次跑到哪、报了什么"，而不是只能去翻目录。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PreviousCrash {
+    pub file: PathBuf,
+    pub captured_at_ms: u64,
+    pub callback: String,
+    pub message: String,
+}
+
+impl PreviousCrash {
+    /// 第一行错误文本（列表行用；完整 traceback 留在文件里）。
+    pub(crate) fn headline(&self) -> String {
+        self.message.lines().next().unwrap_or_default().to_owned()
+    }
+}
+
+/// 扫 `.cache/crash/`：只认 `crash-*.json`，按文件名（时间戳）新→旧，解析失败的跳过。
+pub(crate) fn previous_crashes(root: &std::path::Path, limit: usize) -> Vec<PreviousCrash> {
+    let dir = root.join(".cache").join("crash");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("crash-") && name.ends_with(".json"))
+        })
+        .collect();
+    // 文件名 `crash-<毫秒>-<序号>`：字典序即时间序，倒序取最新。
+    files.sort_by(|left, right| right.cmp(left));
+    files
+        .into_iter()
+        // 先解析再截断：坏文件占了 `limit` 名额会让列表凭空变空。
+        .filter_map(|file| {
+            let text = std::fs::read_to_string(&file).ok()?;
+            let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+            Some(PreviousCrash {
+                captured_at_ms: value
+                    .get("captured_at_ms")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
+                callback: value
+                    .get("callback")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("<未知回调>")
+                    .to_owned(),
+                message: value
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                file,
+            })
+        })
+        .take(limit)
+        .collect()
+}
 /// 错误现场面板的进程内状态（不持久化：现场本身已经在磁盘上）。
 #[derive(Default)]
 pub(crate) struct CrashPanelState {
@@ -207,10 +270,50 @@ impl EditorApp {
         action
     }
 
+    /// 上一次运行留在磁盘上的现场（跨进程）：只读列表 + "打开文件"，不改运行时。
+    fn draw_previous_crashes(&mut self, ui: &mut egui::Ui) {
+        let previous = previous_crashes(&self.project.root, 5);
+        if previous.is_empty() {
+            return;
+        }
+        ui.separator();
+        ui.strong(format!(
+            "上一次运行的崩溃现场（磁盘 {} 条，最近在最前）",
+            previous.len()
+        ));
+        let mut open: Option<PathBuf> = None;
+        for record in &previous {
+            ui.horizontal(|ui| {
+                ui.monospace(
+                    record
+                        .file
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("?"),
+                );
+                ui.label(format!("{} — {}", record.callback, record.headline()));
+                if ui.small_button("打开文件").clicked() {
+                    open = Some(record.file.clone());
+                }
+            });
+        }
+        if let Some(path) = open {
+            self.status = match crate::external_editor::open_in_external_editor(
+                &path,
+                None,
+                self.external_editor_dry_run,
+            ) {
+                Ok(plan) => crate::external_editor::describe(&plan, &path, None),
+                Err(error) => error,
+            };
+        }
+        ui.separator();
+    }
     /// 记录列表 + 选中条目的详情。返回需要在本函数外执行的动作。
     fn draw_crash_records(&mut self, ui: &mut egui::Ui) -> Option<CrashAction> {
         let mut action = None;
         let mut clear_all = false;
+        self.draw_previous_crashes(ui);
         if self.crash_panel.records.is_empty() {
             ui.weak("还没有捕获到运行期错误。");
             ui.weak("脚本里未被 pcall 接住的错误会自动出现在这里，并落盘到工程 .cache/crash/。");
@@ -603,4 +706,48 @@ mod tests {
         // 跨过一天：小时按 24 取模（日期不在这里展示）。
         assert_eq!(format_capture_ms(86_400_000 + 5_000), "00:00:05 UTC");
     }
+}
+/// 跨进程回读：只认 `crash-*.json`、按时间戳新→旧、坏文件跳过。
+#[test]
+fn previous_crashes_reads_disk_snapshots_newest_first() {
+    let root = std::env::temp_dir().join(format!(
+        "rustlua-previous-crash-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default()
+    ));
+    let dir = root.join(".cache").join("crash");
+    std::fs::create_dir_all(&dir).expect("造目录");
+    std::fs::write(
+        dir.join("crash-0000000000001-0001.json"),
+        r#"{"captured_at_ms":1,"callback":"update","message":"boom-1\nstack trace"}"#,
+    )
+    .expect("写旧快照");
+    std::fs::write(
+        dir.join("crash-0000000000002-0001.json"),
+        r#"{"captured_at_ms":2,"callback":"on_click","message":"boom-2"}"#,
+    )
+    .expect("写新快照");
+    // 非 crash 文件与坏 JSON 都不该出现在列表里。
+    std::fs::write(dir.join("notes.txt"), "human notes").expect("写杂项");
+    std::fs::write(dir.join("crash-0000000000003-0001.json"), "not json").expect("写坏文件");
+
+    let all = previous_crashes(&root, 5);
+    assert_eq!(all.len(), 2, "只有两份可解析的 crash-*.json：{all:?}");
+    assert!(
+        all[0].message.starts_with("boom-2"),
+        "最新的在最前：{all:?}"
+    );
+    assert_eq!(all[0].callback, "on_click");
+    assert_eq!(all[0].captured_at_ms, 2);
+    assert!(all[1].message.starts_with("boom-1"));
+    assert_eq!(all[1].headline(), "boom-1", "headline 只取第一行");
+
+    let limited = previous_crashes(&root, 1);
+    assert_eq!(limited.len(), 1);
+    assert!(limited[0].message.starts_with("boom-2"));
+
+    let _ = std::fs::remove_dir_all(root);
 }
