@@ -78,6 +78,23 @@ impl EditorApp {
         let (response, painter) =
             ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
         let rect = response.rect;
+        // 视图 Gizmo（左下角三轴）：点一下把相机转到那个轴的正视方向。
+        // 必须先于实体点选判定，且命中后消费这次点击——否则点 gizmo 会顺手清空选区。
+        let view_gizmo_center = egui::pos2(rect.left() + 64.0, rect.bottom() - 64.0);
+        let mut view_gizmo_consumed = false;
+        if response.clicked()
+            && let Some(pos) = response.interact_pointer_pos()
+            && let Some((yaw, pitch)) = view_gizmo_hit(
+                (self.editor_camera.yaw, self.editor_camera.pitch),
+                view_gizmo_center,
+                VIEW_GIZMO_RADIUS,
+                pos,
+            )
+        {
+            self.editor_camera.yaw = yaw;
+            self.editor_camera.pitch = pitch;
+            view_gizmo_consumed = true;
+        }
         let scale = ui.ctx().pixels_per_point();
         let width = (rect.width() * scale) as u32;
         let height = (rect.height() * scale) as u32;
@@ -239,7 +256,8 @@ impl EditorApp {
         }
 
         // 点选：由屏幕坐标构造真实世界射线，按最近 bounds 命中实体。
-        if response.clicked()
+        if !view_gizmo_consumed
+            && response.clicked()
             && let Some(pos) = response.interact_pointer_pos()
         {
             let px = (pos.x - rect.left()) * ui.ctx().pixels_per_point();
@@ -670,9 +688,50 @@ impl EditorApp {
             }
         }
         // 工具小面板（Select/Move/Rotate/Scale）置于场景右上角。
+        // 视图 Gizmo 画在左下角（右上角是工具小面板，避免叠在一起）。
+        self.draw_view_gizmo(&painter, view_gizmo_center);
         self.draw_scene_tool_panel(ui, rect);
     }
 
+    /// 画左下角的视图 Gizmo：三个轴药丸 + 底盘。
+    ///
+    /// 位置由 `view_gizmo_axes` 按当前 yaw/pitch 投影得出——药丸朝向与画面里的世界轴一致，
+    /// 点哪个就把相机转到那个轴的正视方向（见 `view_gizmo_hit`）。
+    fn draw_view_gizmo(&self, painter: &egui::Painter, center: egui::Pos2) {
+        painter.circle_filled(
+            center,
+            VIEW_GIZMO_RADIUS + 8.0,
+            egui::Color32::from_rgba_unmultiplied(18, 22, 28, 150),
+        );
+        painter.circle_stroke(
+            center,
+            VIEW_GIZMO_RADIUS + 8.0,
+            egui::Stroke::new(
+                1.0_f32,
+                egui::Color32::from_rgba_unmultiplied(200, 210, 220, 90),
+            ),
+        );
+        for (axis, pill, _) in view_gizmo_axes(
+            self.editor_camera.yaw,
+            self.editor_camera.pitch,
+            center,
+            VIEW_GIZMO_RADIUS,
+        ) {
+            let (color, label) = match axis {
+                GizmoAxis::X => (egui::Color32::from_rgb(220, 80, 80), "X"),
+                GizmoAxis::Y => (egui::Color32::from_rgb(90, 200, 120), "Y"),
+                _ => (egui::Color32::from_rgb(90, 130, 230), "Z"),
+            };
+            painter.circle_filled(pill, 8.0, color);
+            painter.text(
+                pill,
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(10.0),
+                egui::Color32::WHITE,
+            );
+        }
+    }
     /// 环拖动的**转角**：两条视线与环平面求交，取交点绕环心的带符号夹角。
     ///
     /// 返回 `(转角, 槽位轴)`，槽位轴喂给 `gizmo::rotate_targets`：**测量**用的是画出来的
@@ -738,4 +797,75 @@ impl EditorApp {
     // 实现搬到 `crate::scene_drag::scene_drag_locals`（运行时预览与文档写回共用同一条换算，
     // 因此"看到的"和"写进去的"不会再各算一套；父与子同批移动时由
     // `locals_for_world_targets` 的父先序处理，不会二次叠加）。
+}
+
+/// 视图 Gizmo 的半径（面板逻辑像素）：整块圆形指示器的半径。
+pub(crate) const VIEW_GIZMO_RADIUS: f32 = 28.0;
+/// 顶视时相机 pitch 的上限：与中键轨道拖动的 clamp 一致（再高会翻转 up 向量）。
+const VIEW_GIZMO_TOP_PITCH: f32 = 1.4;
+
+/// 视图 Gizmo 的相机基向量：`(right, up)`，世界空间单位向量。
+///
+/// 与 `EditorApp::editor_camera` 的球坐标约定同源：相机位于
+/// `target + dist * (sin(yaw)cos(pitch), sin(pitch), cos(yaw)cos(pitch))`，所以 forward = -那个方向。
+/// `right = normalize(cross(forward, Y))`、`up = cross(right, forward)`——和拾取/投影用的
+/// 相机是同一套朝向，不会出现"Gizmo 指着 X，画面却是斜的"。
+fn view_gizmo_basis(yaw: f32, pitch: f32) -> (Vec3, Vec3) {
+    let (sy, cy) = (yaw.sin(), yaw.cos());
+    let (sp, cp) = (pitch.sin(), pitch.cos());
+    let forward = Vec3::new(-sy * cp, -sp, -cy * cp);
+    // cross(forward, Y) = (-forward.z, 0, forward.x)。
+    let mut right = Vec3::new(-forward.z, 0.0, forward.x);
+    let length = (right.x * right.x + right.z * right.z).sqrt();
+    if length <= 1.0e-4 {
+        // 正上/正下看：右向量退化，固定用 +X，视角仍可用。
+        right = Vec3::X;
+    } else {
+        right = Vec3::new(right.x / length, 0.0, right.z / length);
+    }
+    // up = right × forward。
+    let up = Vec3::new(
+        right.y * forward.z - right.z * forward.y,
+        right.z * forward.x - right.x * forward.z,
+        right.x * forward.y - right.y * forward.x,
+    );
+    (right, up)
+}
+
+/// 视图 Gizmo 的三个轴药丸：`(轴, 面板中心, 点击后应设的 (yaw, pitch))`。
+///
+/// 只画正向三轴（X 红 / Y 绿 / Z 蓝）：负方向点击价值低，却会让角落里的三个目标挤成六个。
+pub(crate) fn view_gizmo_axes(
+    yaw: f32,
+    pitch: f32,
+    center: egui::Pos2,
+    radius: f32,
+) -> Vec<(GizmoAxis, egui::Pos2, (f32, f32))> {
+    let (right, up) = view_gizmo_basis(yaw, pitch);
+    [
+        (GizmoAxis::X, Vec3::X, (std::f32::consts::FRAC_PI_2, 0.0)),
+        (GizmoAxis::Y, Vec3::Y, (yaw, VIEW_GIZMO_TOP_PITCH)),
+        (GizmoAxis::Z, Vec3::Z, (0.0, 0.0)),
+    ]
+    .into_iter()
+    .map(|(axis, direction, angles)| {
+        let sx = direction.x * right.x + direction.y * right.y + direction.z * right.z;
+        let sy = direction.x * up.x + direction.y * up.y + direction.z * up.z;
+        let offset = egui::vec2(sx, -sy) * radius;
+        (axis, center + offset, angles)
+    })
+    .collect()
+}
+
+/// 点击命中的轴药丸 → 相机应设的 `(yaw, pitch)`；`None` = 没点中。
+pub(crate) fn view_gizmo_hit(
+    (yaw, pitch): (f32, f32),
+    center: egui::Pos2,
+    radius: f32,
+    pointer: egui::Pos2,
+) -> Option<(f32, f32)> {
+    view_gizmo_axes(yaw, pitch, center, radius)
+        .into_iter()
+        .find(|(_, pill, _)| (*pill - pointer).length() <= radius * 0.5)
+        .map(|(_, _, angles)| angles)
 }

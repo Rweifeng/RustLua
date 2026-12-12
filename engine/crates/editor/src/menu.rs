@@ -348,6 +348,8 @@ pub(crate) enum MenuAction {
     TogglePixelGrid,
     ToggleSceneGuides,
     ToggleSafeArea,
+    /// 窗口 ▸ 使用场景相机（3D）：3D 视图改用场景里的相机而不是编辑器轨道相机。
+    ToggleSceneCamera,
     ToggleCollisionOverlay,
     ToggleSnap,
     /// 窗口 ▸ 设备模拟：循环切到下一台机型（末台后回到"自定义"）。
@@ -565,6 +567,10 @@ const WINDOW_MENU: &[MenuRow] = &[
     MenuRow::Item(MenuItem::new("像素网格", MenuAction::TogglePixelGrid)),
     MenuRow::Item(MenuItem::new("场景参考线", MenuAction::ToggleSceneGuides)),
     MenuRow::Item(MenuItem::new("安全区", MenuAction::ToggleSafeArea)),
+    MenuRow::Item(MenuItem::new(
+        "使用场景相机（3D）",
+        MenuAction::ToggleSceneCamera,
+    )),
     MenuRow::SubMenu {
         label: "设备模拟",
         rows: &[
@@ -1015,6 +1021,14 @@ impl EditorApp {
             MenuAction::TogglePixelGrid => self.show_pixel_grid = !self.show_pixel_grid,
             MenuAction::ToggleSceneGuides => self.show_scene_guides = !self.show_scene_guides,
             MenuAction::ToggleSafeArea => self.show_safe_area = !self.show_safe_area,
+            MenuAction::ToggleSceneCamera => {
+                self.scene_view_use_scene_camera = !self.scene_view_use_scene_camera;
+                self.status = if self.scene_view_use_scene_camera {
+                    "3D 视图改用场景相机（运行时按 enabled / set_active 选帧）".to_owned()
+                } else {
+                    "3D 视图改用编辑器轨道相机".to_owned()
+                };
+            }
             MenuAction::CycleDevicePreset => {
                 let next = match self.device_sim.preset {
                     Some(index) if index + 1 < crate::device_sim::DEVICE_PRESETS.len() => {

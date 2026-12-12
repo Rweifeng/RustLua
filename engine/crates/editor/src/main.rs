@@ -474,6 +474,11 @@ struct EditorApp {
     gizmo_space: crate::scene_interaction::GizmoSpace,
     /// Gizmo 的**轴心模式**（第 46 轮 P1：轴心/中心）：只影响手柄原点与 2D 旋转缩放中心。
     gizmo_pivot: crate::scene_interaction::GizmoPivot,
+    /// 3D 视图用**场景相机**而不是编辑器轨道相机（阶段 3「相机切换」）。
+    ///
+    /// 开启后 `build_scene3d` 不传覆盖相机，由宿主按 `enabled`/`camera.set_active`
+    /// 选择场景相机——与 Lua 侧看到的画面同一台相机。
+    scene_view_use_scene_camera: bool,
     scene_state: SceneEditorState,
     inspector_clipboard: Option<ComponentClipboard>,
     progress: ProgressPanel,
@@ -1406,6 +1411,7 @@ impl EditorApp {
             snap_angle_step: 15.0,
             hierarchy_filter: String::new(),
             inspector_field_filter: String::new(),
+            scene_view_use_scene_camera: false,
             scene_state: SceneEditorState::default(),
             inspector_clipboard: None,
             progress: ProgressPanel::default(),

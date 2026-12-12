@@ -198,10 +198,21 @@ impl EditorApp {
     ///
     /// 拆分批 7：参数是**视口**而不是裸比例——面板比例只经由视口进入烘焙的视图，
     /// 既不写进组件、也不需要调用方自己算一次除法（`Viewport::aspect` 是唯一推导处）。
+    /// 3D 视图的相机覆盖：`Some(编辑器轨道相机)`，或 `None`（宿主按场景相机选帧）。
+    ///
+    /// 这是"相机切换"的唯一判定点：渲染、LOD 与调试覆盖层读到的都是它，避免
+    /// "画面用场景相机、LOD 用轨道相机"这种两套口径。
+    pub(crate) fn scene3d_camera_override(&self) -> Option<rustlua_camera::camera::Camera3D> {
+        if self.scene_view_use_scene_camera {
+            None
+        } else {
+            Some(self.editor_camera())
+        }
+    }
     pub(crate) fn build_scene3d(&mut self, viewport: Viewport) -> Option<Scene3d> {
-        let camera = self.editor_camera();
+        let camera = self.scene3d_camera_override();
         if let Some(runtime) = &self.scene_runtime
-            && let Some(mut scene3d) = runtime.scene_3d_with_camera(viewport, Some(camera))
+            && let Some(mut scene3d) = runtime.scene_3d_with_camera(viewport, camera)
         {
             // Gizmo/拖拽预览覆盖 transform（不修改场景数据、不写回 ECS）。
             for drawable in &mut scene3d.drawables {
@@ -264,10 +275,12 @@ impl EditorApp {
             return None;
         }
         let light = Light::default();
+        // 回退路径没有运行时，也就没有"场景相机"可选：用编辑器轨道相机成帧。
+        let fallback_camera = camera.unwrap_or_else(|| self.editor_camera());
         Some(Scene3d {
-            camera,
+            camera: fallback_camera,
             // 编辑器这条回退路径自己拼 drawable，但视图仍按同一处规则成帧：宽高比来自视口。
-            view: RenderView::main_3d(camera, viewport, DEFAULT_3D_CLEAR),
+            view: RenderView::main_3d(fallback_camera, viewport, DEFAULT_3D_CLEAR),
             light,
             // 预览回退路径没有实体身份表，点光源走不到这里（主路径 `scene_3d_with_camera` 会提）。
             point_lights: Vec::new(),
