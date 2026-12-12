@@ -69,8 +69,14 @@ impl EditorApp {
 
         // 4. Game Preview 失效：整文档替换类变更（打开/新建/恢复）不允许残留运行时预览。
         if change == DocumentChange::Opened || change == DocumentChange::Created {
-            self.play_session = None;
-            self.preview = None;
+            // Play 中换文档必须**中止运行**，而不是只把会话置空：只置空会让状态机停在
+            // `Playing` 却没有会话，之后 Play/Stop/Start 全部早退、实体编辑被拒。
+            if self.play.state().is_in_play_mode() {
+                self.abort_play("文档被替换");
+            } else {
+                self.play_session = None;
+                self.preview = None;
+            }
             self.preview_input_state.clear_all();
         }
 

@@ -396,6 +396,18 @@ impl PlayController {
         }
     }
 
+    /// 强制回到 `Editing`，**不经过 `Stopping`**，也不改 `stops` 计数。
+    ///
+    /// 只给"文档 / 工程正在被替换"这条路径用：这时没有可恢复的编辑文档，也不需要
+    /// `finish_stop` 的统计语义。它存在的理由是替代"把 `play_session` 置空就算收口"的
+    /// 旧写法——那种写法会让状态机停在 `Playing` 而没有会话，此后 `Play` / `Stop` /
+    /// `Start` 全部早退、实体编辑被 `is_playing()` 拒绝，用户只能重启编辑器。
+    pub fn abort_to_editing(&mut self) {
+        self.state = PlayState::Editing;
+        self.pending_steps = 0;
+        self.accumulator = 0.0;
+    }
+
     /// 测试辅助：直接把状态机置到某个状态（用于验证既有面板/命令在特定状态下的行为）。
     ///
     /// 不能标 `#[cfg(test)]`：`editor` 包的 bin 目标在测试时把 lib 当外部依赖编译，

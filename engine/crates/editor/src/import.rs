@@ -208,7 +208,14 @@ impl EditorApp {
             .reseed(&crate::util::strip_verbatim_prefix(&self.project.root));
         self.history.clear();
         self.autosave.reset();
-        self.play_session = None;
+        // 换工程等于换掉整个世界：Play 必须按"中止"收口（不是只把会话置空）。
+        // 关闭项目走 `perform_close_project`（先 stop 再关），切换项目走这里，两条路径
+        // 必须落到同一个状态机终态，否则切换后 Play/Stop 会互相早退。
+        if self.play.state().is_in_play_mode() {
+            self.abort_play("项目被切换");
+        } else {
+            self.play_session = None;
+        }
         // E03 项目切换：整个文档被替换，清空统一选择模型。
         self.selection.clear(editor::SelectionSource::Playback);
         // H06：项目状态文件随新工程根切换；若新工程暂无场景则清空。

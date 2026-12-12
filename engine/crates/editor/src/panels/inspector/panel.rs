@@ -518,7 +518,15 @@ impl EditorApp {
                             }
                             if ui.small_button("移除").clicked() {
                                 let key = key.clone();
-                                if let Err(error) = self.remove_component(selected, &key) {
+                                // 多选时按"这条组件从所有拥有它的选中实体上移除"处理：
+                                // 单实体路径仍走显式目标命令，二者语义不混。
+                                if self.selection.ids().len() > 1 {
+                                    let _ = self.dispatch(
+                                        editor::EditorCommand::RemoveComponentOnSelection {
+                                            component: key,
+                                        },
+                                    );
+                                } else if let Err(error) = self.remove_component(selected, &key) {
                                     self.status = error;
                                 }
                             }

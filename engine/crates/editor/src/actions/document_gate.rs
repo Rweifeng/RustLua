@@ -11,7 +11,14 @@ impl EditorApp {
     /// 属于提交边界；面板只发 `EditorCommand::StopPlay`（docs/55 §4.1 规则 1）。
     pub(crate) fn stop(&mut self) {
         let Some(session) = self.play_session.take() else {
-            self.status = "当前不在运行模式".to_owned();
+            // 没有会话却停在运行态 = 状态机已经被别处掏空（旧缺陷留下的残留态）。
+            // 这里兜底收口：否则 Play/Stop/Start 会互相早退，实体编辑被 `is_playing()`
+            // 拒绝，用户只能重启编辑器。
+            if self.play.state().is_in_play_mode() {
+                self.abort_play("运行时状态缺失");
+            } else {
+                self.status = "当前不在运行模式".to_owned();
+            }
             return;
         };
         if let Err(error) = self.play.begin_stop() {
@@ -69,6 +76,26 @@ impl EditorApp {
             "已恢复崩溃快照：{}",
             crate::util::display_path(&candidate.path)
         );
+    }
+
+    /// 不以"恢复编辑文档"为目的的强制收口：文档 / 工程正在被替换时用。
+    ///
+    /// 与 [`Self::stop`] 的区别：不把 Play 快照写回当前文档（那份文档正被替换），只把
+    /// 状态机、预览会话、上下文快照、调试器与输入收口到 `Editing`。**漏掉它会让状态机
+    /// 停在 `Playing` 而没有会话**：此后 Play/Stop/Start 全部早退、实体编辑被
+    /// `is_playing()` 拒绝，只能重启编辑器。
+    pub(crate) fn abort_play(&mut self, reason: &str) {
+        if let Some(preview) = self.preview.as_mut() {
+            preview.clear_lua_debugger();
+        }
+        self.lua_debug.armed = false;
+        self.preview = None;
+        self.play_session = None;
+        self.editor_context_snapshot = None;
+        self.preview_input_state.clear_all();
+        self.play.abort_to_editing();
+        tracing::debug!(target: "editor", "[preview] abort play: {reason}");
+        self.status = format!("已中止运行：{reason}");
     }
 
     /// E06 网关：请求一次文档离开操作。

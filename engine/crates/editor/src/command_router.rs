@@ -267,6 +267,14 @@ impl EditorApp {
                     app.status = error;
                 }
             }),
+            // 阶段 4：多选批量增删组件。目标来自选区、整批一条 Undo；返回值直接是
+            // `CommandResult`（与 `SetComponentFieldsOnSelection` 同一口径）。
+            EditorCommand::AddComponentOnSelection { component } => {
+                self.add_component_to_selection(&component)
+            }
+            EditorCommand::RemoveComponentOnSelection { component } => {
+                self.remove_component_from_selection(&component)
+            }
             EditorCommand::MoveComponent {
                 entity,
                 component,

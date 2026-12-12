@@ -401,3 +401,72 @@ fn close_project_save_path_saves_then_closes() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+/// 阶段 5 回归（P1）：Play 中打开/切换文档必须**中止运行**，而不是只把会话置空。
+///
+/// 旧行为把 `play_session = None; preview = None` 当成收口，状态机却停在 `Playing`：
+/// 之后 `play()` 因 `is_playing()` 早退、`stop()` 因没有会话早退、`Start` 也 NoOp，
+/// 实体编辑被拒——用户只能重启编辑器。
+#[test]
+fn opening_a_document_while_playing_returns_to_editing() {
+    let (mut app, root) = open_sample_production("play-open-doc");
+    app.play.set_state_for_test(editor::PlayState::Playing);
+    assert!(app.play.state().is_in_play_mode());
+
+    app.open_scene_resource(PathBuf::from("scenes/ui_test.scene"));
+
+    assert!(
+        !app.play.state().is_in_play_mode(),
+        "换文档必须把状态机收回 Editing，不能停在 Playing"
+    );
+    assert!(app.play_session.is_none() && app.preview.is_none());
+    assert!(app.editor_context_snapshot.is_none());
+    assert_eq!(
+        app.document.current_scene.as_ref().unwrap().scene.name,
+        "ui_test",
+        "中止运行不应影响这次打开本身"
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
+/// 阶段 5 回归（P1）：切换工程与关闭工程必须落到**同一个**状态机终态。
+#[test]
+fn switching_project_while_playing_resets_the_state_machine() {
+    let (mut app, root) = open_sample_production("play-switch-project");
+    app.play.set_state_for_test(editor::PlayState::Playing);
+    app.editor_context_snapshot = Some(app.capture_editor_context());
+
+    app.reset_project_scoped_state();
+
+    assert!(!app.play.state().is_in_play_mode(), "换工程必须中止运行");
+    assert!(app.play_session.is_none());
+    assert!(
+        app.editor_context_snapshot.is_none(),
+        "换工程后旧的 Play 上下文快照必须作废（否则下一次 Stop 会把上一份工程的选择还回来）"
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
+/// 阶段 5 回归：会话丢了但状态机还停在运行态时，`stop()` 必须兜底收口。
+#[test]
+fn stop_recovers_when_the_session_is_missing_but_the_state_machine_is_playing() {
+    let (mut app, root) = open_sample_production("stop-without-session");
+    app.play.set_state_for_test(editor::PlayState::Playing);
+    app.play_session = None;
+
+    app.stop();
+
+    assert!(
+        !app.play.state().is_in_play_mode(),
+        "没有会话也必须能把状态机收回 Editing（兜底）"
+    );
+    assert!(
+        app.status.contains("中止运行"),
+        "状态栏要说明发生了什么：{}",
+        app.status
+    );
+
+    let _ = fs::remove_dir_all(root);
+}

@@ -176,6 +176,7 @@ fn test_context() -> egui::Context {
 }
 
 mod broken_refs;
+mod components_batch;
 mod delete_guard;
 mod document_gate;
 mod hierarchy_badges;

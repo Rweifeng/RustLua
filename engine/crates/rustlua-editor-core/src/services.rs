@@ -85,6 +85,18 @@ pub enum EditorCommand {
         entity: SceneEntityId,
         component: String,
     },
+    /// **多选批量**添加组件：目标 = 选中集合里还没有该组件的实体（一次提交 = 一条 Undo）。
+    ///
+    /// 与 `AddComponent` 分开而不是加个 `Option<entity>`：单实体路径的目标必须由命令
+    /// **显式携带**（AI/命令面板会指定实体），批量路径的目标来自选区——两种语义混在
+    /// 一个变体里，调用方就看不出"这条命令会不会扩散到别的实体"。
+    AddComponentOnSelection {
+        component: String,
+    },
+    /// 多选批量移除组件：目标 = 选中集合里拥有该组件的实体（一次提交 = 一条 Undo）。
+    RemoveComponentOnSelection {
+        component: String,
+    },
     /// 调整组件在 Inspector 里的展示顺序：`delta` 为 -1（上移）/ +1（下移），一次提交 = 一条 Undo。
     MoveComponent {
         entity: SceneEntityId,
@@ -493,6 +505,8 @@ impl WorkspaceController {
             | EditorCommand::SelectEntity { .. }
             | EditorCommand::AddComponent { .. }
             | EditorCommand::RemoveComponent { .. }
+            | EditorCommand::AddComponentOnSelection { .. }
+            | EditorCommand::RemoveComponentOnSelection { .. }
             | EditorCommand::MoveComponent { .. }
             | EditorCommand::AddCollider3d { .. }
             | EditorCommand::RemoveCollider3d { .. }

@@ -718,6 +718,9 @@ impl EditorApp {
     ///
     /// 判定顺序与迁移前一致：Play 锁定 → 注册表校验 → 选区；真正的提交在
     /// [`Self::add_component_to`]（typed action 的落点）。
+    ///
+    /// 多选时走批量路径（[`Self::add_component_to_selection`]）：这个入口的语义本来就是
+    /// "加到选中的东西上"，只加主选中会出现"看起来批量、实际只改一个"。
     pub(crate) fn add_component(&mut self, name: &str) -> Result<(), String> {
         if self.is_playing() {
             return Err("播放模式下不能编辑场景，请先点击停止".to_owned());
@@ -725,10 +728,162 @@ impl EditorApp {
         if !Self::component_registered(name) {
             return Err(format!("未注册组件：{name}"));
         }
+        if self.selection.ids().len() > 1 {
+            return match self.add_component_to_selection(name) {
+                CommandResult::Rejected(error) => Err(error),
+                _ => Ok(()),
+            };
+        }
         let Some(selected) = self.selection.primary() else {
             return Ok(());
         };
         self.add_component_to(selected, name)
+    }
+
+    /// 阶段 4：多选批量**添加**组件（一次提交 = 一条 Undo，整批原子）。
+    ///
+    /// 目标 = 选中集合里还没有该组件的实体；任一目标插入失败（默认载荷不被引擎解析器
+    /// 接受等）就整体不写——不能出现"半数实体被加上了组件"。
+    pub(crate) fn add_component_to_selection(&mut self, name: &str) -> CommandResult {
+        if self.is_playing() {
+            return CommandResult::Rejected("播放模式下不能编辑场景，请先点击停止".to_owned());
+        }
+        if !Self::component_registered(name) {
+            return CommandResult::Rejected(format!("未注册组件：{name}"));
+        }
+        let display = crate::util::component_display_name(name);
+        let selected = self.selection.ids();
+        if selected.is_empty() {
+            self.status = "请先选择实体".to_owned();
+            return CommandResult::Rejected(self.status.clone());
+        }
+        let Some(document) = self.document.current_scene.as_ref() else {
+            self.status = "没有打开的场景".to_owned();
+            return CommandResult::Rejected(self.status.clone());
+        };
+        let targets: Vec<SceneEntityId> = selected
+            .iter()
+            .copied()
+            .filter(|id| {
+                document
+                    .scene
+                    .entities
+                    .get(id)
+                    .is_some_and(|entity| !entity.components.contains_key(name))
+            })
+            .collect();
+        if targets.is_empty() {
+            self.status = format!("选中的实体都已有{display}");
+            return CommandResult::NoOp;
+        }
+        let written = targets.len();
+        let label = format!("添加{display}（{written} 个实体）");
+        let component = name.to_owned();
+        let inspector = self.inspector.clone();
+        let document = self
+            .document
+            .current_scene
+            .as_mut()
+            .expect("已确认存在当前文档");
+        let result =
+            self.history
+                .execute(document, label, CommandKind::Property, move |document| {
+                    for id in &targets {
+                        Self::insert_default_component(document, &inspector, *id, &component)?;
+                    }
+                    Ok::<(), InspectorError>(())
+                });
+        match result {
+            Ok(true) => {
+                // Inspector 缓冲必须跟着文档走：批量写完不同步的话，下一次 Undo 会先被
+                // E08 的"挂起缓冲直写"抢走（补一条「属性面板」历史再撤掉它），
+                // 用户看到的是"按了撤销，组件还在"。
+                if let Some(primary) = self.selection.primary() {
+                    self.sync_inspector(primary);
+                }
+                self.status = format!("已批量添加 {display}（{written} 个实体）");
+                CommandResult::Applied
+            }
+            Ok(false) => {
+                self.status = format!("{display} 无变化");
+                CommandResult::NoOp
+            }
+            Err(error) => {
+                self.status = error.to_string();
+                CommandResult::Rejected(self.status.clone())
+            }
+        }
+    }
+
+    /// 阶段 4：多选批量**移除**组件（一次提交 = 一条 Undo）。
+    ///
+    /// 目标 = 选中集合里拥有该组件的实体；没有该组件的实体静默跳过（与批量字段编辑
+    /// 同口径），没有可移除目标时返回 `NoOp` 而不是报错。
+    pub(crate) fn remove_component_from_selection(&mut self, name: &str) -> CommandResult {
+        if self.is_playing() {
+            return CommandResult::Rejected("播放模式下不能编辑场景，请先点击停止".to_owned());
+        }
+        let display = crate::util::component_display_name(name);
+        let selected = self.selection.ids();
+        if selected.is_empty() {
+            self.status = "请先选择实体".to_owned();
+            return CommandResult::Rejected(self.status.clone());
+        }
+        let Some(document) = self.document.current_scene.as_ref() else {
+            self.status = "没有打开的场景".to_owned();
+            return CommandResult::Rejected(self.status.clone());
+        };
+        let targets: Vec<SceneEntityId> = selected
+            .iter()
+            .copied()
+            .filter(|id| {
+                document
+                    .scene
+                    .entities
+                    .get(id)
+                    .is_some_and(|entity| entity.components.contains_key(name))
+            })
+            .collect();
+        if targets.is_empty() {
+            self.status = format!("选中的实体都没有组件 {display}");
+            return CommandResult::NoOp;
+        }
+        let written = targets.len();
+        let label = format!("移除{display}（{written} 个实体）");
+        let component = name.to_owned();
+        let document = self
+            .document
+            .current_scene
+            .as_mut()
+            .expect("已确认存在当前文档");
+        let result =
+            self.history
+                .execute(document, label, CommandKind::Property, move |document| {
+                    for id in &targets {
+                        if let Some(entity) = document.scene.entities.get_mut(id) {
+                            entity.components.remove(&component);
+                        }
+                    }
+                    document.mark_dirty();
+                    Ok::<(), InspectorError>(())
+                });
+        match result {
+            Ok(true) => {
+                if let Some(primary) = self.selection.primary() {
+                    self.sync_inspector(primary);
+                }
+                self.status = format!("已批量移除 {display}（{written} 个实体）");
+                CommandResult::Applied
+            }
+            Ok(false) => {
+                self.status = format!("{display} 无变化");
+                CommandResult::NoOp
+            }
+            Err(error) => {
+                self.status = error.to_string();
+                CommandResult::Rejected(self.status.clone())
+            }
+        }
     }
 
     /// 为 `entity` 添加组件（默认值，经 history 可撤销）。目标由 typed action 显式给出。
