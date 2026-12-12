@@ -102,6 +102,17 @@ cargo test -p rustlua-scripting --lib
 
 ### 边界
 
+### 真窗口证据（M92-03 阶段 4）
+
+`RUSTLUA_EDITOR_GUI_EVIDENCE=<目录>` + `--project examples/game_api` 跑真实窗口证据（24 张截图，
+`captures=24 failed=0 result=ok`），其中两个调试步：
+
+- `dpi1.5-1280x720-lua-debugger`：`scripts/main.lua:15`（入口 `update()` 里的 `route.update()`）
+  断点命中 → `PlayState::Paused` → 截图 → 点「继续」恢复（报告 `lua=…:15 resumed=true`）；
+- `dpi1.5-1280x720-lua-debugger-step`：命中后点一次「单帧步进」→ 报告 `lua=scripts/router.lua:50
+  resumed=true stepped=true`（步进真的前进了，且仍能继续）。
+
+判据写进运行器：调试步没命中断点、或步进没被点过，`--gui-evidence` 直接判失败（不是"截图有就行"）。
 - **暂停不是 VM 挂起**：内核回调是同步的，命中后本帧剩余脚本照跑，冻结发生在帧边界
   （`PlayState::Paused`）。因此"单帧步进"的语义是**排队一次 `StepOver` + 前进一个逻辑帧**
   （与 Unity 的 Step 同口径），不是"从暂停点精确走一行"；一次点击可能跨多行。

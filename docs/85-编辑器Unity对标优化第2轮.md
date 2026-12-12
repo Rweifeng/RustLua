@@ -314,8 +314,11 @@ Lua 行事件里同步执行，不能借编辑器状态、也不能阻塞等 UI�
 **测试**：断点输入解析 3 例（含 Windows 盘符路径、`路径 行`、行号 0/非数字拒绝）；
 无会话时所有入口都是空操作 1 例；暂停跳转 1 例；断点持久化 2 例（editor-core 往返 +
 真实 EditorApp）；GUI smoke 4 条。
-**边界**：真实命中并冻结 Play 需要 GPU 会话（`--gui-smoke` 不跑 Play），**真 Lua 命中**的
-端到端证据仍未做（面板/持久化这段已由 smoke 覆盖）；条件断点 / hit count / watch 也没做。
+**真窗口证据（M92-03 补齐）**：`RUSTLUA_EDITOR_GUI_EVIDENCE` 跑 `examples/game_api`，
+`lua-debugger` 步在 `scripts/main.lua:15` 真命中并继续（`resumed=true`），
+`lua-debugger-step` 步点「单帧步进」后停在 `scripts/router.lua:50`（`stepped=true`），
+`captures=24 failed=0`；没命中/没步进时运行器直接判失败。
+**边界**：条件断点 / hit count / watch 仍未做；暂停中热重载只有无头回归，没有单独截图。
 
 ### 8.2 A1 改名迁移导入设置键
 

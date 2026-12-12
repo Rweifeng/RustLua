@@ -171,6 +171,10 @@ struct EvidenceStep {
     /// 采集前是否启用某台机型预设（`DEVICE_PRESETS` 下标；设备模拟真机证据）。
     /// 窗口尺寸同步设为该机型设计分辨率，Game 视图按机型 letterbox。
     device: Option<usize>,
+    /// 采集前打开 Lua 调试面板并在 `scripts/main.lua:15` 下断点（真实断点命中证据）。
+    debugger: bool,
+    /// 调试步：命中后点一次「单帧步进」，并把"仍然暂停"写进报告。
+    debugger_step: bool,
 }
 
 /// 一次采集的记录。
@@ -206,6 +210,12 @@ struct CaptureRecord {
     device_dpi: f32,
     /// 实测安全区四边内缩 [左,上,右,下]（机型上报口径，已按设计分辨率钳制）。
     device_safe: [f32; 4],
+    /// 调试证据步：命中的断点位置（`path:line`；`None` = 没命中）。
+    lua_pause: Option<String>,
+    /// 调试证据步：截图后点「继续」是否真的回到运行（证明暂停/继续闭环）。
+    lua_resumed: bool,
+    /// 调试步：是否真的发过「单帧步进」请求（且之后仍停在暂停态）。
+    lua_stepped: bool,
     file: Option<String>,
     error: Option<String>,
 }
@@ -236,6 +246,8 @@ pub(crate) struct GuiEvidence {
     /// 保证证据运行不给工程留下"最后一台机型"的布局残留。
     layout_snapshot: Option<Vec<u8>>,
     layout_snapshot_path: Option<PathBuf>,
+    /// 调试步是否已经点过一次「单帧步进」（每步只点一次）。
+    stepped: bool,
     /// 准备完成时的设备模拟状态（收尾时一并还原）。
     saved_device_sim: crate::device_sim::DeviceSimState,
     saved_preview_resolution: (u32, u32),
@@ -268,6 +280,7 @@ impl GuiEvidence {
             opened_scene: None,
             layout_snapshot: None,
             layout_snapshot_path: None,
+            stepped: false,
             saved_device_sim: crate::device_sim::DeviceSimState::default(),
             saved_preview_resolution: (1280, 720),
         })
@@ -286,6 +299,9 @@ impl GuiEvidence {
                 || record.lit_ratio < 0.2
                 || (record.measured_pixels_per_point - record.requested_pixels_per_point).abs()
                     > 0.01
+                // 调试证据步：没命中断点 = 这条证据没证明任何东西。
+                || (record.label.contains("lua-debugger") && record.lua_pause.is_none())
+                || (record.label.contains("lua-debugger-step") && !record.lua_stepped)
         })
     }
 
@@ -319,6 +335,7 @@ impl GuiEvidence {
             let step = self.steps[self.index].clone();
             self.apply_step(app, context, &step);
             self.active_step = Some(step);
+            self.stepped = false;
             self.waited = 0;
             self.requested = false;
             context.request_repaint();
@@ -333,6 +350,10 @@ impl GuiEvidence {
                 self.apply_step(app, context, &step);
             }
             self.waited += 1;
+            if step.debugger_step && !self.stepped && app.play.is_paused() {
+                app.debug_step_frame();
+                self.stepped = true;
+            }
             if self.waited >= SETTLE_FRAMES + self.warmup {
                 context.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
                     step.label.clone(),
@@ -370,6 +391,9 @@ impl GuiEvidence {
                 device_design: app.preview_resolution,
                 device_dpi: app.device_sim.dpi(),
                 device_safe: app.display_canvas_config().safe_area,
+                lua_pause: None,
+                lua_resumed: false,
+                lua_stepped: false,
                 file: None,
                 error: Some("截图事件在超时帧数内没有回传".to_owned()),
             });
@@ -561,6 +585,21 @@ impl GuiEvidence {
                 app.shader_graph.toggle_preset_drawer_for_evidence();
             }
         }
+        if step.debugger {
+            app.lua_debug.open = true;
+            app.show_game_view = true;
+            if let Some(state) = app.dock_state.as_mut() {
+                crate::dock::focus_tab(state, crate::dock::DockTab::Game);
+            }
+            // `scripts/main.lua:15` 是工程入口 `update()` 里的 `route.update()`：Play 启动后
+            // 每个固定步都会执行，断点必中（第 8 行的 chunk 加载发生在调试器武装之前）。
+            app.lua_debug
+                .breakpoints
+                .insert(crate::panels::lua_debugger::LuaBreakpoint {
+                    path: "scripts/main.lua".to_owned(),
+                    line: 15,
+                });
+        }
         if step.play {
             if !app.is_playing() && app.document.current_scene.is_some() {
                 app.play();
@@ -608,6 +647,8 @@ impl GuiEvidence {
                 shader_preset: false,
                 shader_asset: false,
                 device: None,
+                debugger: false,
+                debugger_step: false,
             });
             let (width, height) = (image.width() as u32, image.height() as u32);
             // 截图那一刻的**实测** DPI 与点尺寸：报告里的标签必须来自这里，而不是脚本的请求值。
@@ -638,6 +679,20 @@ impl GuiEvidence {
             let device_design = app.preview_resolution;
             let device_dpi = app.device_sim.dpi();
             let device_safe = app.display_canvas_config().safe_area;
+            let lua_pause = if step.debugger {
+                app.lua_debug.last_pause.as_ref().map(|pause| {
+                    format!("{}:{}", pause.location.path.display(), pause.location.line)
+                })
+            } else {
+                None
+            };
+            // 截图完成后点「继续」：真实窗口里验证暂停→继续闭环，并把结果写进报告。
+            let lua_resumed = if step.debugger && app.play.is_paused() {
+                app.debug_continue();
+                !app.play.is_paused()
+            } else {
+                false
+            };
             let file_name = format!("{:02}-{}.png", self.index + 1, label);
             let path = self.out_dir.join(&file_name);
             let error = match rustlua_render::texture::save_png_rgba8(&path, width, height, &rgba) {
@@ -665,6 +720,9 @@ impl GuiEvidence {
                 device_design,
                 device_dpi,
                 device_safe,
+                lua_pause,
+                lua_resumed,
+                lua_stepped: step.debugger_step && self.stepped,
                 file: error.as_ref().map_or(Some(file_name), |_| None),
                 error,
             });
@@ -726,8 +784,15 @@ impl GuiEvidence {
                     record.device_safe[3],
                 )
             });
+            let lua_text = match (&record.lua_pause, record.lua_resumed) {
+                (Some(pause), resumed) => format!(
+                    " lua={pause} resumed={resumed} stepped={}",
+                    record.lua_stepped
+                ),
+                (None, _) => String::new(),
+            };
             text.push_str(&format!(
-                "{:<28} req_ppi={:<4} act_ppi={:<4} req={:.0}x{:.0} screen={:.0}x{:.0} play={:<5} 3d={:<5} assistant={:<5} studio={:<5} game={:<5} image={}x{} lit={:.3} luma={:.3} ws={:.1}MiB{}{}\n",
+                "{:<28} req_ppi={:<4} act_ppi={:<4} req={:.0}x{:.0} screen={:.0}x{:.0} play={:<5} 3d={:<5} assistant={:<5} studio={:<5} game={:<5} image={}x{} lit={:.3} luma={:.3} ws={:.1}MiB{}{}{}\n",
                 record.label,
                 record.requested_pixels_per_point,
                 record.measured_pixels_per_point,
@@ -746,6 +811,7 @@ impl GuiEvidence {
                 record.mean_luma,
                 record.working_set_mib,
                 device_text,
+                lua_text,
                 record.file.clone().unwrap_or_else(|| format!(
                     "FAILED{}: {}",
                     if settled { "" } else { "(DPI 未收敛)" },
@@ -846,6 +912,8 @@ fn evidence_steps() -> Vec<EvidenceStep> {
                 shader_preset: false,
                 shader_asset: false,
                 device: None,
+                debugger: false,
+                debugger_step: false,
             });
         }
     }
@@ -861,6 +929,8 @@ fn evidence_steps() -> Vec<EvidenceStep> {
         shader_preset: false,
         shader_asset: false,
         device: None,
+        debugger: false,
+        debugger_step: false,
     });
     steps.push(EvidenceStep {
         label: "dpi1.5-1280x720-play".to_owned(),
@@ -874,6 +944,8 @@ fn evidence_steps() -> Vec<EvidenceStep> {
         shader_preset: false,
         shader_asset: false,
         device: None,
+        debugger: false,
+        debugger_step: false,
     });
     // M75-03 验收门 3：同一份真实窗口证据里必须有一张**助手面板**截图。
     // 放在最后：切到助手标签后不再回到属性，不影响前面各步的默认观感。
@@ -889,6 +961,8 @@ fn evidence_steps() -> Vec<EvidenceStep> {
         shader_preset: false,
         shader_asset: false,
         device: None,
+        debugger: false,
+        debugger_step: false,
     });
     // M76-04 验收门：UI Studio 的面板/画布必须在**真实窗口**里留下一张 PNG。
     // 放在助手之后：切到 UI Studio 标签会关掉助手标签的观感，前面各步不受影响。
@@ -904,6 +978,8 @@ fn evidence_steps() -> Vec<EvidenceStep> {
         shader_preset: false,
         shader_asset: false,
         device: None,
+        debugger: false,
+        debugger_step: false,
     });
     // 编辑期游戏画面预览：Game 标签在**不 Play** 时也必须画出当前场景。追加在末尾，
     // 前面各步的截图序号（归档文档里按序号引用）保持不变。
@@ -919,6 +995,41 @@ fn evidence_steps() -> Vec<EvidenceStep> {
         shader_preset: false,
         shader_asset: false,
         device: None,
+        debugger: false,
+        debugger_step: false,
+    });
+    // M92-03 阶段 4：真实窗口里的 Lua 断点命中证据（Play + 断点 + 面板 + 继续）。
+    // 放在最后：它会让 Play 停在一帧上，后续步骤不受影响。
+    steps.push(EvidenceStep {
+        label: "dpi1.5-1280x720-lua-debugger".to_owned(),
+        pixels_per_point: 1.5,
+        inner_size: egui::vec2(1280.0, 720.0),
+        view_3d: false,
+        play: true,
+        assistant: false,
+        ui_studio: false,
+        game: true,
+        shader_preset: false,
+        shader_asset: false,
+        device: None,
+        debugger: true,
+        debugger_step: false,
+    });
+    // M92-03 阶段 4：真实窗口里的「单帧步进」——命中后点一次步进，仍停在暂停态。
+    steps.push(EvidenceStep {
+        label: "dpi1.5-1280x720-lua-debugger-step".to_owned(),
+        pixels_per_point: 1.5,
+        inner_size: egui::vec2(1280.0, 720.0),
+        view_3d: false,
+        play: true,
+        assistant: false,
+        ui_studio: false,
+        game: true,
+        shader_preset: false,
+        shader_asset: false,
+        device: None,
+        debugger: true,
+        debugger_step: true,
     });
     // M96：Shader 面板 + 生成预设抽屉必须有一张真窗口证据——这条流程的价值全在
     // "滑块摆在哪、按钮点得到"，单测证明不了排版。放在设备模拟之前。
@@ -934,6 +1045,8 @@ fn evidence_steps() -> Vec<EvidenceStep> {
         shader_preset: true,
         shader_asset: false,
         device: None,
+        debugger: false,
+        debugger_step: false,
     });
     // M99：属性面板里的 `.sgraph` 就地预览。选中资源 → 属性面板显示预览图与模板说明。
     steps.push(EvidenceStep {
@@ -948,6 +1061,8 @@ fn evidence_steps() -> Vec<EvidenceStep> {
         shader_preset: false,
         shader_asset: true,
         device: None,
+        debugger: false,
+        debugger_step: false,
     });
     // 设备模拟验收门①：每台机型预设留一张真实窗口截图（Game 标签、不 Play）。
     // 窗口尺寸 = 机型设计分辨率（Game 视图按机型 letterbox + 安全区覆盖层），
@@ -966,6 +1081,8 @@ fn evidence_steps() -> Vec<EvidenceStep> {
             shader_preset: false,
             shader_asset: false,
             device: Some(index),
+            debugger: false,
+            debugger_step: false,
         });
     }
     steps
@@ -2361,4 +2478,23 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
     }
+}
+/// M92-03：真实窗口证据必须包含「断点命中」与「单帧步进」两步，且都真的进 Play。
+#[test]
+fn lua_debugger_evidence_steps_are_playable() {
+    let steps = evidence_steps();
+    let hit: Vec<&EvidenceStep> = steps.iter().filter(|step| step.debugger).collect();
+    assert_eq!(hit.len(), 2, "断点命中 + 单帧步进两步");
+    for step in &hit {
+        assert!(step.play, "{} 必须进 Play 才能命中", step.label);
+        assert!(step.game, "{} 应聚焦 Game 标签", step.label);
+    }
+    assert!(hit.iter().any(|step| !step.debugger_step));
+    assert!(hit.iter().any(|step| step.debugger_step));
+    assert!(
+        steps
+            .iter()
+            .any(|step| step.label.contains("lua-debugger-step")),
+        "报告里要能按标签找到单帧步进那一步"
+    );
 }
