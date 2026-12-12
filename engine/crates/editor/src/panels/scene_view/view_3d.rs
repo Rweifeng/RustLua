@@ -257,7 +257,8 @@ impl EditorApp {
             if let Some(id) = hit {
                 let additive = ui.input(|input| input.modifiers.command || input.modifiers.ctrl);
                 if additive {
-                    self.selection.add(id, SelectionSource::SceneView3D);
+                    // 与 2D 单击同语义：**切换**（Ctrl 再点一次取消选中），不是只加不减。
+                    self.selection.toggle(id, SelectionSource::SceneView3D);
                 } else {
                     self.selection.set_single(id, SelectionSource::SceneView3D);
                 }
@@ -619,6 +620,53 @@ impl EditorApp {
                         pos: pointer.map_or([0.0, 0.0], |pos| [pos.x, pos.y]),
                     });
                 }
+            }
+        }
+        // 3D 框选（M92-02 阶段 3）：空白处主键拖动 = Marquee。
+        //
+        // 3D 里主键在视图上是空闲的（中键旋转、右键平移），所以这里不会抢相机导航；
+        // Gizmo 拖动期间整块跳过，避免与手柄抢同一串主键事件。
+        if self.scene_state.gizmo_drag.is_none() {
+            let pointer = response.interact_pointer_pos();
+            if response.drag_started_by(egui::PointerButton::Primary)
+                && let Some(start) = pointer
+            {
+                self.interaction.handle(InteractionEvent::PointerDown {
+                    pos: [start.x, start.y],
+                    hit: false,
+                });
+                let additive = ui.input(|input| input.modifiers.command || input.modifiers.ctrl);
+                if !additive {
+                    self.selection.clear(SelectionSource::SceneView3D);
+                }
+                self.begin_marquee_selection();
+            }
+            if let (ToolPhase::Marquee { start, .. }, Some(current)) =
+                (self.interaction.phase(), pointer)
+                && response.dragged_by(egui::PointerButton::Primary)
+            {
+                let start = egui::pos2(start[0], start[1]);
+                let selection_rect = egui::Rect::from_two_pos(start, current);
+                painter.rect_stroke(
+                    selection_rect,
+                    0.0,
+                    egui::Stroke::new(1.0_f32, egui::Color32::LIGHT_BLUE),
+                    egui::StrokeKind::Outside,
+                );
+                let hits = entities_in_selection_3d(
+                    entities3d
+                        .iter()
+                        .map(|(id, _, transform, bounds)| (*id, *transform, *bounds)),
+                    selection_rect,
+                    |world| self.project_to_screen(world, rect),
+                );
+                self.sync_marquee_selection(hits, SelectionSource::SceneView3D);
+            }
+            if response.drag_stopped_by(egui::PointerButton::Primary) {
+                self.interaction.handle(InteractionEvent::PointerUp {
+                    pos: pointer.map_or([0.0, 0.0], |pos| [pos.x, pos.y]),
+                });
+                self.begin_marquee_selection();
             }
         }
         // 工具小面板（Select/Move/Rotate/Scale）置于场景右上角。

@@ -33,6 +33,9 @@ impl EditorApp {
         if document_swapped {
             self.selection.clear(editor::SelectionSource::Playback);
             self.delete_target = crate::DeleteTarget::None;
+            // 框选的"上一帧命中/本次新增"账本属于被换掉的那份文档，必须一起作废：
+            // 留着会让下一次框选的第一次结算去 toggle 一份已经不存在的选区。
+            self.begin_marquee_selection();
         } else {
             // 以当前编辑文档为准，仅清除指向不存在实体的悬空/僵尸选择。
             let active = self.document.current_scene.clone();

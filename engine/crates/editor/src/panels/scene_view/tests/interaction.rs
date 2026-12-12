@@ -394,3 +394,47 @@ fn pointer_down_phase_follows_hit_test() {
         ToolPhase::Dragging { .. }
     ));
 }
+/// 框选每帧按当前矩形重算：框子收窄后，先前框到的实体必须被撤掉。
+///
+/// 旧实现每帧只 `add`，于是"框一下再缩小"会留下已经框不到的实体——用户看到的框里
+/// 只有两个，选中的却是三个。
+#[test]
+fn marquee_selection_shrinks_with_the_rectangle() {
+    let mut app = interaction_app();
+    app.begin_marquee_selection();
+    app.sync_marquee_selection(
+        vec![SceneEntityId(7), SceneEntityId(8)],
+        editor::SelectionSource::SceneView2D,
+    );
+    assert_eq!(app.selection.ids().len(), 2);
+
+    app.sync_marquee_selection(vec![SceneEntityId(7)], editor::SelectionSource::SceneView2D);
+    assert_eq!(
+        app.selection.ids(),
+        vec![SceneEntityId(7)],
+        "离开框子的实体必须被撤掉"
+    );
+}
+
+/// 加选框选不得撤掉框选前就选中的实体：它们不在"框选新增"账本里。
+#[test]
+fn additive_marquee_keeps_the_prior_selection() {
+    let mut app = interaction_app();
+    app.selection
+        .set_single(SceneEntityId(9), editor::SelectionSource::Hierarchy);
+    app.begin_marquee_selection();
+    app.sync_marquee_selection(
+        vec![SceneEntityId(9), SceneEntityId(7)],
+        editor::SelectionSource::SceneView2D,
+    );
+    assert_eq!(app.selection.ids().len(), 2);
+
+    // 框子收窄到只剩 7：9 是框选前选的，不能被带走。
+    app.sync_marquee_selection(vec![SceneEntityId(7)], editor::SelectionSource::SceneView2D);
+    let ids = app.selection.ids();
+    assert!(
+        ids.contains(&SceneEntityId(9)),
+        "加选框选撤掉了框选前的选区：{ids:?}"
+    );
+    assert_eq!(ids.len(), 2);
+}

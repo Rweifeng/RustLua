@@ -350,10 +350,9 @@ impl EditorApp {
                 egui::Stroke::new(1.0_f32, egui::Color32::LIGHT_BLUE),
                 egui::StrokeKind::Outside,
             );
-            for id in entities_in_selection_rect(&entities, selection_rect, start, current) {
-                // 拖动过程中持续累加；非加选时集合已在框选开始时清空。
-                self.selection.add(id, SelectionSource::SceneView2D);
-            }
+            // 每帧按当前矩形重算命中集：只增不减会让框子收窄后仍留着已经框不到的实体。
+            let hits = entities_in_selection_rect(&entities, selection_rect, start, current);
+            self.sync_marquee_selection(hits, SelectionSource::SceneView2D);
         }
         // M27-02（缺项 3）：旋转工具在 2D 里画成**圆环 + 朝向把手**。此前"横着拖就转"在画面上
         // 没有任何对应物，用户不知道该往哪儿拖；环心取的是这一趟**真实的转轴**，所以轴心模式

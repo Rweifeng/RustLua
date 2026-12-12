@@ -559,3 +559,99 @@ pub(crate) fn scene_ui_nodes(
 pub(crate) fn measure_text_without_runtime(text: &str, scale: f32) -> ([f32; 2], [f32; 4]) {
     rustlua_render::text::measure_builtin_text(text, scale).unwrap_or(([0.0, 0.0], [0.0; 4]))
 }
+/// 3D 框选命中：把每个实体的**世界 AABB** 八个角投影到面板坐标，取屏幕包围矩形与框选
+/// 矩形求交。
+///
+/// 与点选同源：世界 AABB = `entity_local_bounds(网格, 世界缩放)` 平移到世界位置；投影由调用方
+/// 传入 `EditorApp::project_to_screen`，也就是 Gizmo 用的同一条 `view_projection` 链——不能在
+/// 这里另写一套透视换算，否则"框到的"和"看到的"会错位。
+///
+/// 相机背面的角点投影为 `None`：只要还有一个角点可见就参与判定（实体半出画时仍可框选）。
+pub(crate) fn entities_in_selection_3d(
+    entities: impl IntoIterator<Item = (SceneEntityId, Transform3D, rustlua_math::math3d::Aabb3)>,
+    rect: egui::Rect,
+    project: impl Fn(Vec3) -> Option<egui::Pos2>,
+) -> Vec<SceneEntityId> {
+    let mut hits = Vec::new();
+    for (id, transform, bounds) in entities {
+        let min = bounds.min + transform.position;
+        let max = bounds.max + transform.position;
+        let corners = [
+            Vec3::new(min.x, min.y, min.z),
+            Vec3::new(max.x, min.y, min.z),
+            Vec3::new(min.x, max.y, min.z),
+            Vec3::new(max.x, max.y, min.z),
+            Vec3::new(min.x, min.y, max.z),
+            Vec3::new(max.x, min.y, max.z),
+            Vec3::new(min.x, max.y, max.z),
+            Vec3::new(max.x, max.y, max.z),
+        ];
+        let mut screen: Option<egui::Rect> = None;
+        for corner in corners {
+            let Some(point) = project(corner) else {
+                continue;
+            };
+            let cell = egui::Rect::from_min_max(point, point);
+            screen = Some(match screen {
+                Some(current) => current.union(cell),
+                None => cell,
+            });
+        }
+        if screen.is_some_and(|screen| screen.intersects(rect)) {
+            hits.push(id);
+        }
+    }
+    hits
+}
+#[cfg(test)]
+mod marquee_3d_tests {
+    use super::*;
+
+    fn unit_bounds() -> rustlua_math::math3d::Aabb3 {
+        rustlua_math::math3d::Aabb3::new(Vec3::new(-0.5, -0.5, -0.5), Vec3::new(0.5, 0.5, 0.5))
+            .expect("unit bounds")
+    }
+
+    fn at(x: f32) -> Transform3D {
+        Transform3D {
+            position: Vec3::new(x, 0.0, 0.0),
+            ..Transform3D::default()
+        }
+    }
+
+    /// 命中判定用**世界 AABB 的投影包围盒**与框选矩形求交；投影函数由调用方注入，
+    /// 这里用身份投影（世界 x/y 直接当屏幕坐标），把"投影是否正确"留给生产路径。
+    #[test]
+    fn marquee_3d_hits_entities_whose_projected_bounds_intersect_the_rect() {
+        let entities = vec![
+            (SceneEntityId(1), at(0.0), unit_bounds()),
+            (SceneEntityId(2), at(10.0), unit_bounds()),
+        ];
+        let rect = egui::Rect::from_min_max(egui::pos2(-1.0, -1.0), egui::pos2(1.0, 1.0));
+        assert_eq!(
+            entities_in_selection_3d(entities, rect, |world| {
+                Some(egui::pos2(world.x, world.y))
+            }),
+            vec![SceneEntityId(1)]
+        );
+    }
+
+    /// 相机背面（投影返回 `None`）的实体不参与命中，也不会因为"没有角点"而 panic。
+    #[test]
+    fn marquee_3d_skips_entities_behind_the_camera() {
+        let entities = vec![(SceneEntityId(3), at(0.0), unit_bounds())];
+        let rect = egui::Rect::from_min_max(egui::pos2(-1.0, -1.0), egui::pos2(1.0, 1.0));
+        assert!(entities_in_selection_3d(entities, rect, |_| None).is_empty());
+    }
+
+    /// 框选矩形只覆盖 AABB 投影的一半时仍算命中（相交，而不是包含）。
+    #[test]
+    fn marquee_3d_uses_intersection_not_containment() {
+        let entities = vec![(SceneEntityId(4), at(0.0), unit_bounds())];
+        let rect = egui::Rect::from_min_max(egui::pos2(0.4, 0.4), egui::pos2(2.0, 2.0));
+        assert_eq!(
+            entities_in_selection_3d(entities, rect, |world| Some(egui::pos2(world.x, world.y))),
+            vec![SceneEntityId(4)]
+        );
+    }
+}

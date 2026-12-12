@@ -4,6 +4,49 @@
 use super::*;
 
 impl EditorApp {
+    /// 开始一趟框选：清掉上一趟的命中/新增账本。
+    pub(crate) fn begin_marquee_selection(&mut self) {
+        self.scene_state.marquee_hits.clear();
+        self.scene_state.marquee_added.clear();
+    }
+
+    /// 框选的每帧选择结算（2D/3D 共用）：把命中集差分成对 `selection` 的增删。
+    ///
+    /// - 本帧新命中且原本未选中 → 加入，并记进"框选新增"账本；
+    /// - 上一帧命中、本帧不再命中、且**是框选自己加进去的** → 撤掉；
+    /// - 框选前就已选中的实体不记入账本，离开框子时也不会被撤（加选语义）。
+    pub(crate) fn sync_marquee_selection(
+        &mut self,
+        hits: Vec<SceneEntityId>,
+        source: SelectionSource,
+    ) {
+        let previous = std::mem::take(&mut self.scene_state.marquee_hits);
+        // 先把"离开框且由框选加入"的撤掉。
+        for id in &previous {
+            if hits.contains(id) {
+                continue;
+            }
+            if let Some(index) = self
+                .scene_state
+                .marquee_added
+                .iter()
+                .position(|added| added == id)
+            {
+                self.scene_state.marquee_added.swap_remove(index);
+                self.selection.toggle(*id, source);
+            }
+        }
+        // 再加入本帧新命中。
+        for id in &hits {
+            if previous.contains(id) || self.selection.contains(*id) {
+                continue;
+            }
+            self.selection.add(*id, source);
+            self.scene_state.marquee_added.push(*id);
+        }
+        self.scene_state.marquee_hits = hits;
+    }
+
     /// 指针按下：喂状态机 → 按相位决定"开始拖动"（命中实体）还是"开始框选"（空白处）。
     ///
     /// 返回按下后的相位，便于调用方/测试直接断言。
@@ -25,6 +68,7 @@ impl EditorApp {
             if !additive {
                 self.selection.clear(SelectionSource::SceneView2D);
             }
+            self.begin_marquee_selection();
         } else if let Some(hit_id) = hit {
             let source = SelectionSource::SceneView2D;
             if additive {

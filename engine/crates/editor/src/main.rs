@@ -1213,6 +1213,16 @@ struct SceneEditorState {
     /// 拖动一个已失效的实体会瞬间刷满控制台。同一实体只报一次，下一次拖动开始时清空
     /// （见 `SceneEditorState::begin_drag_preview`），这样用户改了情况还能再看到一次。
     preview_failures_reported: std::collections::BTreeSet<SceneEntityId>,
+    /// 本次框选上一帧命中的实体（2D/3D 共用）。
+    ///
+    /// 每帧只 `add` 会**只增不减**：框子收窄时先前命中的实体会留在选集里。这里记上一帧的
+    /// 命中集，`sync_marquee_selection` 据此把"移出框"的实体撤掉。
+    marquee_hits: Vec<SceneEntityId>,
+    /// 本次框选里**确实由框选加进选集**的实体（用于只撤销自己加的那些）。
+    ///
+    /// 不能直接用"命中集"做回退：加选（Ctrl）框选时，命中集里可能包含框选前就已经选中的
+    /// 实体，把它们撤掉等于把用户原来的选区一起清掉。
+    marquee_added: Vec<SceneEntityId>,
 }
 
 struct SceneDrag {
