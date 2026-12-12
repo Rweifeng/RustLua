@@ -105,6 +105,7 @@ try {
     . (Join-Path $packageModuleRoot "76-code-rename.ps1")
     . (Join-Path $packageModuleRoot "80-validate.ps1")
     . (Join-Path $packageModuleRoot "82-manifest.ps1")
+    . (Join-Path $packageModuleRoot "83-release-manifest.ps1")
     . (Join-Path $packageModuleRoot "84-swap.ps1")
 }
 catch {

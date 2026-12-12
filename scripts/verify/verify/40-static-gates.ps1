@@ -83,3 +83,9 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
 } else {
     Write-Host "  [SKIP] 未找到 node：Lua API 文档桩门、微信资源路由门、wasm 兜底通道门、固定时间步门、输入键表门、flaky skip 账本门、Web 证据受限登记门与硬件证据链门未运行（不是通过）" -ForegroundColor Yellow
 }
+
+# M92-04 阶段 5：发布制品清单门自身的正反例（不需要产物、秒级）。
+# 正例证明"哈希/版本/签名状态一致时放行"，四条反例证明它会拦：改坏产物、假签名状态、
+# 要求 SBOM 但缺席、发布根多出未登记文件。
+Write-Step "Release manifest gate (self-test)"
+Invoke-Checked powershell @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $projectRoot "scripts/verify/check-release-manifest.ps1"), "-SelfTest")

@@ -147,6 +147,7 @@ RustLua <flags> [12B nonce] <payload>
 | `76-code-rename.ps1` | 代码包后缀合规（按白名单改名，必须最后做） |
 | `80-validate.ps1` | 平台产物校验（骨架/体积/白名单/CommonJS/ECMA） |
 | `82-manifest.ps1` | `deps.txt` / `build-info.txt` / 说明文件、多分包根 |
+| `83-release-manifest.ps1` | `release-manifest.json`（产物哈希/SBOM/许可/签名状态/前次制品/已知限制） |
 | `84-swap.ps1` | 原子交换（staging → 发布根）与体积汇报 |
 | `90-selftest.ps1` | `-SelfTest` 目录隔离自测与收尾清理 |
 

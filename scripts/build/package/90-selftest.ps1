@@ -207,6 +207,17 @@ if ($SelfTest) {
             Remove-Item Env:\RUSTLUA_USER_DIR -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $isolatedUserDir -Recurse -Force -ErrorAction SilentlyContinue
         }
+        # M92-04 阶段 5：隔离副本里的制品清单必须仍然自洽（证明清单跟着产物一起被交换，
+        # 而不是留在 staging 里）。这一步不需要源码/工具链，只用发布根本身。
+        $isolatedManifest = Join-Path $isolatedReleaseRoot "release-manifest.json"
+        if (-not (Test-Path -LiteralPath $isolatedManifest)) {
+            throw "isolated release is missing release-manifest.json（制品清单必须随发布落地）"
+        }
+        $manifestVerifier = Join-Path $packageScriptRoot "..\verify\check-release-manifest.ps1"
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $manifestVerifier `
+            -BundleRoot $isolatedReleaseRoot -WorkspaceRoot $workspaceRoot `
+            -EngineToml (Join-Path $workspaceRoot "engine\Cargo.toml") -ProjectToml $projectToml -RequireSbom
+        if ($LASTEXITCODE -ne 0) { throw "isolated release manifest verification failed (exit $LASTEXITCODE)" }
         Remove-IsolatedRelease -Path $isolated -Label "self-test copy"
         Write-Host "Directory-isolation self test passed (spaces path + no-source check + user data dir OK)" -ForegroundColor Green
     }

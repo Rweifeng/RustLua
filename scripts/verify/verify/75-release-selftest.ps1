@@ -9,4 +9,23 @@
 Write-Step "Clean release directory self test (game_api)"
 Invoke-PackageSelfTest -ProjectRootPath $defaultGameProject
 
+# M92-04 阶段 5：刚发布的制品必须能被清单门逐项复核（产物哈希、资源清单、deps、
+# 许可、SBOM、版本、git、签名状态）。manifest 不在就明说"没跑"，不写成通过。
+$releaseManifestPath = Join-Path $defaultGameProject "builds\pc\release-manifest.json"
+if (Test-Path -LiteralPath $releaseManifestPath) {
+    Write-Step "Release manifest gate (package on disk)"
+    Invoke-Checked powershell @(
+        "-NoProfile", "-ExecutionPolicy", "Bypass",
+        "-File", (Join-Path $projectRoot "scripts\verify\check-release-manifest.ps1"),
+        "-BundleRoot", (Join-Path $defaultGameProject "builds\pc"),
+        "-WorkspaceRoot", $projectRoot,
+        "-EngineToml", (Join-Path $projectRoot "engine\Cargo.toml"),
+        "-ProjectToml", (Join-Path $defaultGameProject "project.toml"),
+        "-RequireSbom"
+    )
+}
+else {
+    Write-Host "  [SKIP] 发布根没有 release-manifest.json：制品清单门未运行（不是通过）" -ForegroundColor Yellow
+}
+
 Write-Host "`nMVP gate passed (jhyt regression retired). Log: $logPath" -ForegroundColor Green
