@@ -1647,6 +1647,281 @@ fn case_locate_resource_in_browser() -> Vec<Check> {
     checks
 }
 
+/// 用例 15：场景生命周期的"新建 → 保存 → 外部改动 → 拒绝覆盖 → 覆盖 → 重新打开"。
+///
+/// 阶段 1 的验收要求 GUI smoke 覆盖新建/保存/外部改动/重开；这一条把四件事串成一条
+/// 真实的菜单/命令路径（`run_menu_action` 与 `dispatch`，不是直调内部函数）。
+fn case_scene_lifecycle() -> Vec<Check> {
+    let mut smoke = GuiSmoke::new("scene-lifecycle", egui::vec2(1280.0, 720.0), 1.0);
+    smoke.idle(2);
+    let mut checks = Vec::new();
+
+    // ① 新建场景：菜单入口，未命名（尚未落盘）。
+    smoke.app.run_menu_action(crate::menu::MenuAction::NewScene);
+    smoke.idle(1);
+    let created = smoke
+        .app
+        .document
+        .current_scene
+        .as_ref()
+        .map(|document| (document.scene.name.clone(), document.path.clone()));
+    checks.push(Check::new(
+        "lifecycle/new_scene_created",
+        created.as_ref().is_some_and(|(name, _)| !name.is_empty()),
+        format!("新建结果={created:?}"),
+    ));
+    checks.push(Check::new(
+        "lifecycle/new_scene_starts_unsaved",
+        created.as_ref().is_some_and(|(_, path)| path.is_none()),
+        format!("新场景不应带磁盘路径：{created:?}"),
+    ));
+
+    // ② 保存：拿到路径且不再是待保存态。
+    smoke
+        .app
+        .run_menu_action(crate::menu::MenuAction::SaveScene);
+    smoke.idle(1);
+    let saved_path = smoke.scene_document().path.clone();
+    checks.push(Check::new(
+        "lifecycle/save_assigns_a_path",
+        saved_path.is_some(),
+        format!("保存后路径={saved_path:?}，status={}", smoke.app.status),
+    ));
+    checks.push(Check::new(
+        "lifecycle/save_clears_dirty",
+        !smoke.scene_document().is_dirty(),
+        format!("保存后仍 dirty：{}", smoke.app.status),
+    ));
+
+    // ③ 外部改动之后普通保存必须被拒绝，且磁盘内容原样保留。
+    if let Some(path) = saved_path.clone() {
+        let external = "scene_version=2\nname=external\n";
+        let _ = fs::write(&path, external);
+        if let Some(document) = smoke.app.document.current_scene.as_mut() {
+            document.mark_dirty();
+        }
+        smoke
+            .app
+            .run_menu_action(crate::menu::MenuAction::SaveScene);
+        smoke.idle(1);
+        let disk = fs::read_to_string(&path).unwrap_or_default();
+        checks.push(Check::new(
+            "lifecycle/external_change_blocks_save",
+            smoke.app.status.contains("已阻止保存"),
+            format!("status={}", smoke.app.status),
+        ));
+        checks.push(Check::new(
+            "lifecycle/external_change_keeps_disk",
+            disk == external,
+            format!("磁盘内容被改动：{disk:?}"),
+        ));
+
+        // ④ 显式覆盖（保存策略开关）→ 干净；再从磁盘重新打开同一份场景。
+        let overwritten = smoke.app.save_scene_with_policy(true);
+        checks.push(Check::new(
+            "lifecycle/force_save_overwrites",
+            overwritten && !smoke.scene_document().is_dirty(),
+            format!("覆盖保存失败：{}", smoke.app.status),
+        ));
+        if let Some(relative) = path
+            .strip_prefix(&smoke.root)
+            .ok()
+            .map(|relative| relative.to_path_buf())
+        {
+            smoke.app.open_scene_resource(relative);
+            smoke.idle(1);
+            let reopened = smoke
+                .app
+                .document
+                .current_scene
+                .as_ref()
+                .map(|document| document.scene.name.clone());
+            checks.push(Check::new(
+                "lifecycle/reopen_from_disk",
+                reopened.is_some() && !smoke.scene_document().is_dirty(),
+                format!("重新打开结果={reopened:?}，status={}", smoke.app.status),
+            ));
+        }
+    }
+
+    smoke.cleanup();
+    checks
+}
+
+/// 用例 16：关闭工程与未保存退出的确认流（阶段 1：不保存改动的退出确认 + 关闭工程）。
+fn case_close_project_and_quit_gate() -> Vec<Check> {
+    let mut smoke = GuiSmoke::new("close-project", egui::vec2(1280.0, 720.0), 1.0);
+    smoke.idle(2);
+    let mut checks = Vec::new();
+
+    // ① 脏文档关工程：必须挂起确认，而不是直接关掉。
+    if let Some(document) = smoke.app.document.current_scene.as_mut() {
+        document.mark_dirty();
+    }
+    smoke
+        .app
+        .run_menu_action(crate::menu::MenuAction::CloseProject);
+    smoke.idle(1);
+    checks.push(Check::new(
+        "lifecycle/close_dirty_waits_for_confirmation",
+        matches!(
+            smoke.app.pending_document_change,
+            Some(crate::actions::PendingChange::CloseProject)
+        ) && smoke.app.project_loaded,
+        format!(
+            "pending={:?} project_loaded={}",
+            smoke.app.pending_document_change, smoke.app.project_loaded
+        ),
+    ));
+
+    // ② 取消：文档、工程、pending 全部原样。
+    let cancelled = smoke
+        .app
+        .resolve_pending_change(&smoke.ctx, crate::actions::PendingDecision::Cancel);
+    checks.push(Check::new(
+        "lifecycle/close_cancel_keeps_editing",
+        cancelled
+            && smoke.app.pending_document_change.is_none()
+            && smoke.app.project_loaded
+            && smoke.app.document.current_scene.is_some(),
+        format!("status={}", smoke.app.status),
+    ));
+
+    // ③ 放弃：真的回到"没有工程"的启动态。
+    smoke
+        .app
+        .run_menu_action(crate::menu::MenuAction::CloseProject);
+    let closed = smoke
+        .app
+        .resolve_pending_change(&smoke.ctx, crate::actions::PendingDecision::Discard);
+    smoke.idle(1);
+    checks.push(Check::new(
+        "lifecycle/close_discard_returns_to_startup",
+        closed && !smoke.app.project_loaded && smoke.app.document.current_scene.is_none(),
+        format!(
+            "closed={closed} project_loaded={} document={}",
+            smoke.app.project_loaded,
+            smoke.app.document.current_scene.is_some()
+        ),
+    ));
+
+    // ④ 未保存退出：脏文档 → 弹确认；取消后编辑器仍在编辑。
+    smoke.app.project_loaded = true;
+    smoke.app.document.current_scene = Some(smoke_document());
+    if let Some(document) = smoke.app.document.current_scene.as_mut() {
+        document.mark_dirty();
+    }
+    smoke.app.run_menu_action(crate::menu::MenuAction::Quit);
+    checks.push(Check::new(
+        "lifecycle/quit_dirty_asks_for_confirmation",
+        matches!(
+            smoke.app.pending_document_change,
+            Some(crate::actions::PendingChange::QuitEditor)
+        ),
+        format!("pending={:?}", smoke.app.pending_document_change),
+    ));
+    let quit_cancelled = smoke
+        .app
+        .resolve_pending_change(&smoke.ctx, crate::actions::PendingDecision::Cancel);
+    checks.push(Check::new(
+        "lifecycle/quit_cancel_keeps_editing",
+        quit_cancelled
+            && smoke.app.pending_document_change.is_none()
+            && smoke.app.document.current_scene.is_some(),
+        format!("status={}", smoke.app.status),
+    ));
+
+    smoke.cleanup();
+    checks
+}
+
+/// 用例 17：**重开工程**——关闭当前工程后，从磁盘重新导入同一份工程。
+///
+/// 阶段 1 的"重开"如果是项目级，就必须走真实的异步导入（`start_import` + 每帧
+/// `poll_progress`），而不是把 `project` 字段直接塞回去。这里在一个最小工程上跑一遍。
+fn case_reopen_project() -> Vec<Check> {
+    let mut smoke = GuiSmoke::new("reopen-project", egui::vec2(1280.0, 720.0), 1.0);
+    smoke.idle(2);
+    let mut checks = Vec::new();
+
+    // 最小工程：`scripts/` 是必需目录，`project.toml` 提供名称与版本。
+    let root = smoke.root.clone();
+    let _ = fs::create_dir_all(root.join("scripts"));
+    let _ = fs::write(
+        root.join("project.toml"),
+        "[project]\nname = \"smoke\"\nversion = \"0.1.0\"\n",
+    );
+
+    let import = |smoke: &mut GuiSmoke| {
+        smoke.app.import_path = smoke.root.to_string_lossy().into_owned();
+        smoke.app.start_import();
+        for _ in 0..240 {
+            smoke.idle(1);
+            if smoke.app.project_loaded {
+                break;
+            }
+        }
+        // 导入完成可能带出"尚未创建场景"之类的后续状态；工程开没开以 `project.root` 为准。
+        let loaded_root = smoke.app.project.root.clone();
+        let canonical = |path: &std::path::Path| {
+            std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        };
+        smoke.app.project_loaded && canonical(&loaded_root) == canonical(&smoke.root)
+    };
+
+    // ① 首次导入：工程被真实打开（根就是沙箱根）。
+    let opened = import(&mut smoke);
+    checks.push(Check::new(
+        "lifecycle/project_imports",
+        opened,
+        format!(
+            "project_loaded={} root={} status={}",
+            smoke.app.project_loaded,
+            smoke.app.project.root.display(),
+            smoke.app.status
+        ),
+    ));
+
+    // ② 关闭工程：可能因为"导入后自动建了空场景/未保存"而先要确认；这里按放弃推进，
+    //    断言的是**最终回到启动态**，而不是"第一次点就一定立刻关"。
+    smoke
+        .app
+        .run_menu_action(crate::menu::MenuAction::CloseProject);
+    smoke.idle(1);
+    if smoke.app.pending_document_change.is_some() {
+        let _ = smoke
+            .app
+            .resolve_pending_change(&smoke.ctx, crate::actions::PendingDecision::Discard);
+        smoke.idle(1);
+    }
+    checks.push(Check::new(
+        "lifecycle/project_closes",
+        !smoke.app.project_loaded && smoke.app.document.current_scene.is_none(),
+        format!(
+            "project_loaded={} document={} pending={:?} status={}",
+            smoke.app.project_loaded,
+            smoke.app.document.current_scene.is_some(),
+            smoke.app.pending_document_change,
+            smoke.app.status
+        ),
+    ));
+
+    // ③ 重开同一工程：再次走异步导入并成功。
+    let reopened = import(&mut smoke);
+    checks.push(Check::new(
+        "lifecycle/project_reopens",
+        reopened,
+        format!(
+            "project_loaded={} root={} status={}",
+            smoke.app.project_loaded,
+            smoke.app.project.root.display(),
+            smoke.app.status
+        ),
+    ));
+
+    smoke.cleanup();
+    checks
+}
 /// 跑完整套 GUI smoke（`--gui-smoke` 与单元测试共用同一条路径）。
 pub(crate) fn run_all() -> SmokeReport {
     let mut checks = Vec::new();
@@ -1664,6 +1939,10 @@ pub(crate) fn run_all() -> SmokeReport {
     checks.extend(case_dock_panel_visibility_and_layout_persistence());
     checks.extend(case_dpi_and_resize_matrix());
     checks.extend(case_resize_keeps_state_consistent());
+    // 阶段 1：场景生命周期（新建/保存/外部改动/重开）与关闭工程/未保存退出确认。
+    checks.extend(case_scene_lifecycle());
+    checks.extend(case_close_project_and_quit_gate());
+    checks.extend(case_reopen_project());
     SmokeReport { checks }
 }
 
