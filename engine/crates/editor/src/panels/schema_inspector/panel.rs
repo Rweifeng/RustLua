@@ -147,6 +147,9 @@ impl EditorApp {
         let mut active_toggles: Vec<(&'static str, Vec<editor::SchemaComponentToggle>)> =
             Vec::new();
         let mut current_component: Option<&'static str> = None;
+        // 帧级测试钩子：本帧实际画出的字段行数（折叠后为 0）。只写 egui 临时数据。
+        let drawn_rows_key = egui::Id::new(("schema_rows_drawn", selected));
+        let mut drawn_rows = 0_usize;
         // 当前组件是否折叠。折叠状态存在 egui 临时数据里（按 实体 + 组件 分别记）：
         // 它是**视图态**，不该写进文档、也不该进撤销栈。
         let mut current_collapsed = false;
@@ -166,6 +169,13 @@ impl EditorApp {
                         crate::util::component_display_name(row.component)
                     ),
                 );
+                // 帧级测试钩子：标题行的实际矩形（点击测试要按真实布局点）。
+                ui.data_mut(|data| {
+                    data.insert_temp(
+                        egui::Id::new(("schema_header_rect", selected, row.component)),
+                        response.rect,
+                    );
+                });
                 if response.clicked() {
                     ui.data_mut(|data| data.insert_temp(collapse_key, !collapsed));
                 }
@@ -227,6 +237,7 @@ impl EditorApp {
             if current_collapsed {
                 continue;
             }
+            drawn_rows += 1;
             let key = egui::Id::new(("schema_field", selected, row.path.as_str()));
             // P1：Play 中**取值可以改**（Unity 式运行中调参）——写入的是运行态镜像，
             // Stop 默认丢弃，点工具栏「应用到场景」才进编辑文档（见 shell 的
@@ -613,6 +624,7 @@ impl EditorApp {
                 }
             }
         }
+        ui.data_mut(|data| data.insert_temp(drawn_rows_key, drawn_rows));
     }
 
     /// M27-01：一行资源引用字段的放置区——返回"这一行该写入的新值"（`None` = 本帧无落点）。

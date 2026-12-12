@@ -48,12 +48,31 @@ impl ReplayTarget {
 ///
 /// 本进程内的现场在 `CrashPanelState.records`；进程退出后文件还在 `.cache/crash/`，
 /// 这里把它们读回来，至少让作者看到"上一次跑到哪、报了什么"，而不是只能去翻目录。
+/// 旧现场里的一帧调用（函数名 + 位置）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PreviousCrashFrame {
+    pub function: String,
+    pub path: String,
+    pub line: u32,
+}
+
+/// 旧现场里的一个局部变量。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PreviousCrashLocal {
+    pub name: String,
+    pub value: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PreviousCrash {
     pub file: PathBuf,
     pub captured_at_ms: u64,
     pub callback: String,
     pub message: String,
+    /// 落盘 JSON 里的调用栈（`frames`）；旧版本文件没有就为空。
+    pub frames: Vec<PreviousCrashFrame>,
+    /// 落盘 JSON 里的局部变量（`locals`）。
+    pub locals: Vec<PreviousCrashLocal>,
 }
 
 impl PreviousCrash {
@@ -101,6 +120,52 @@ pub(crate) fn previous_crashes(root: &std::path::Path, limit: usize) -> Vec<Prev
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default()
                     .to_owned(),
+                frames: value
+                    .get("frames")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|frames| {
+                        frames
+                            .iter()
+                            .filter_map(|frame| {
+                                Some(PreviousCrashFrame {
+                                    function: frame
+                                        .get("function")
+                                        .and_then(serde_json::Value::as_str)?
+                                        .to_owned(),
+                                    path: frame
+                                        .get("path")
+                                        .and_then(serde_json::Value::as_str)
+                                        .unwrap_or("")
+                                        .to_owned(),
+                                    line: frame.get("line").and_then(serde_json::Value::as_u64)?
+                                        as u32,
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                locals: value
+                    .get("locals")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|locals| {
+                        locals
+                            .iter()
+                            .filter_map(|local| {
+                                Some(PreviousCrashLocal {
+                                    name: local
+                                        .get("name")
+                                        .and_then(serde_json::Value::as_str)?
+                                        .to_owned(),
+                                    value: local
+                                        .get("value")
+                                        .and_then(serde_json::Value::as_str)
+                                        .unwrap_or("")
+                                        .to_owned(),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 file,
             })
         })
@@ -283,19 +348,44 @@ impl EditorApp {
         ));
         let mut open: Option<PathBuf> = None;
         for record in &previous {
-            ui.horizontal(|ui| {
-                ui.monospace(
-                    record
-                        .file
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or("?"),
-                );
-                ui.label(format!("{} — {}", record.callback, record.headline()));
-                if ui.small_button("打开文件").clicked() {
-                    open = Some(record.file.clone());
-                }
-            });
+            let file_name = record
+                .file
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("?")
+                .to_owned();
+            ui.collapsing(
+                format!(
+                    "{file_name}  {} — {}（{} 帧 / {} 个局部变量）",
+                    record.callback,
+                    record.headline(),
+                    record.frames.len(),
+                    record.locals.len()
+                ),
+                |ui| {
+                    if !record.frames.is_empty() {
+                        ui.weak("调用栈：");
+                        for (index, frame) in record.frames.iter().enumerate() {
+                            ui.monospace(format!(
+                                "{index:>2} {}  {}:{}",
+                                frame.function, frame.path, frame.line
+                            ));
+                        }
+                    }
+                    if !record.locals.is_empty() {
+                        ui.weak("局部变量：");
+                        for local in &record.locals {
+                            ui.monospace(format!("{} = {}", local.name, local.value));
+                        }
+                    }
+                    if record.frames.is_empty() && record.locals.is_empty() {
+                        ui.weak("旧快照里没有栈/局部变量（可能是更早的落盘格式）。");
+                    }
+                    if ui.small_button("打开文件").clicked() {
+                        open = Some(record.file.clone());
+                    }
+                },
+            );
         }
         if let Some(path) = open {
             self.status = match crate::external_editor::open_in_external_editor(
@@ -727,7 +817,7 @@ fn previous_crashes_reads_disk_snapshots_newest_first() {
     .expect("写旧快照");
     std::fs::write(
         dir.join("crash-0000000000002-0001.json"),
-        r#"{"captured_at_ms":2,"callback":"on_click","message":"boom-2"}"#,
+        r#"{"captured_at_ms":2,"callback":"on_click","message":"boom-2","frames":[{"function":"update","path":"scripts/main.lua","line":12},{"function":"on_click","path":"scripts/ui.lua","line":3}],"locals":[{"name":"count","kind":"number","value":"3"}]}"#,
     )
     .expect("写新快照");
     // 非 crash 文件与坏 JSON 都不该出现在列表里。
@@ -742,6 +832,14 @@ fn previous_crashes_reads_disk_snapshots_newest_first() {
     );
     assert_eq!(all[0].callback, "on_click");
     assert_eq!(all[0].captured_at_ms, 2);
+    assert_eq!(all[0].frames.len(), 2, "旧快照的调用栈要能读回来");
+    assert_eq!(all[0].frames[0].function, "update");
+    assert_eq!(all[0].frames[0].line, 12);
+    assert_eq!(all[0].locals.len(), 1);
+    assert_eq!(all[0].locals[0].name, "count");
+    assert_eq!(all[0].locals[0].value, "3");
+    // 更早的落盘格式没有 frames/locals：解析成空，而不是整条丢掉。
+    assert!(all[1].frames.is_empty() && all[1].locals.is_empty());
     assert!(all[1].message.starts_with("boom-1"));
     assert_eq!(all[1].headline(), "boom-1", "headline 只取第一行");
 

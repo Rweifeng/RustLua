@@ -41,6 +41,7 @@ pub(super) fn app_with_quad() -> EditorApp {
     app
 }
 
+mod collapsed_frame;
 mod migrated;
 mod references;
 mod widgets;
