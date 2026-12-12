@@ -783,3 +783,154 @@ fn scene_transition_resets_project_level_error_budget() {
 
     let _ = fs::remove_dir_all(root);
 }
+/// M92-03 阶段 2：切场景要**离开旧场景**（项目级 `on_destroy`）并在新场景重新 `on_create`。
+#[test]
+fn scene_transition_calls_project_on_destroy_then_on_create() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "rustlua-scene-destroy-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir_all(root.join("scripts")).unwrap();
+    fs::create_dir_all(root.join("scenes")).unwrap();
+    let main = root.join("scripts/main.lua");
+    fs::write(
+        &main,
+        "created = 0\n\
+         destroyed = 0\n\
+         function on_create() created = created + 1 end\n\
+         function on_destroy() destroyed = destroyed + 1 end\n\
+         function update() end\n",
+    )
+    .unwrap();
+    rustlua_scene::scene::Scene::new("first")
+        .save(root.join("scenes/first.scene"))
+        .unwrap();
+    rustlua_scene::scene::Scene::new("second")
+        .save(root.join("scenes/second.scene"))
+        .unwrap();
+
+    let mut runtime = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
+    runtime.set_project_root(root.clone());
+    runtime.set_scene_compiler(|scene| {
+        rustlua_scene::typed_scene::TypedScene::compile_v2(scene)
+            .map_err(|diagnostics| format!("{} diagnostics", diagnostics.len()))
+    });
+    runtime.execute_project_script(&main).unwrap();
+    let global =
+        |runtime: &LuaRuntime, name: &str| -> i64 { runtime.lua.globals().get(name).unwrap() };
+    assert_eq!(global(&runtime, "created"), 1);
+    assert_eq!(global(&runtime, "destroyed"), 0);
+
+    runtime.state.borrow_mut().scene_pending_load = Some("second".to_owned());
+    runtime.process_scene_transition().unwrap();
+
+    assert_eq!(
+        global(&runtime, "destroyed"),
+        1,
+        "离开旧场景必须调用一次 on_destroy"
+    );
+    assert_eq!(
+        global(&runtime, "created"),
+        2,
+        "新场景必须再跑一次 on_create"
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
+/// `on_destroy` 报错不得阻断切场景（收尾代码坏掉不该把玩家卡在旧场景）。
+#[test]
+fn a_broken_on_destroy_still_switches_the_scene() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "rustlua-scene-destroy-bad-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir_all(root.join("scripts")).unwrap();
+    fs::create_dir_all(root.join("scenes")).unwrap();
+    let main = root.join("scripts/main.lua");
+    fs::write(
+        &main,
+        "function on_destroy() error('teardown boom') end\n\
+         function update() end\n",
+    )
+    .unwrap();
+    rustlua_scene::scene::Scene::new("first")
+        .save(root.join("scenes/first.scene"))
+        .unwrap();
+    rustlua_scene::scene::Scene::new("second")
+        .save(root.join("scenes/second.scene"))
+        .unwrap();
+
+    let mut runtime = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
+    runtime.set_project_root(root.clone());
+    runtime.set_scene_compiler(|scene| {
+        rustlua_scene::typed_scene::TypedScene::compile_v2(scene)
+            .map_err(|diagnostics| format!("{} diagnostics", diagnostics.len()))
+    });
+    runtime.execute_project_script(&main).unwrap();
+    runtime.state.borrow_mut().scene_pending_load = Some("second".to_owned());
+
+    runtime
+        .process_scene_transition()
+        .expect("on_destroy 失败不得让切场景失败");
+    assert_eq!(
+        runtime.state.borrow().scene.as_deref(),
+        Some("second"),
+        "场景必须真的切过去"
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
+/// M92-03 阶段 2：编辑器 Play 暂停/恢复要能通知脚本（可选 `on_pause` / `on_resume`）。
+#[test]
+fn pause_and_resume_hooks_fire_only_when_defined() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "rustlua-pause-hooks-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir_all(root.join("scripts")).unwrap();
+    let main = root.join("scripts/main.lua");
+    fs::write(
+        &main,
+        "paused = 0\n\
+         resumed = 0\n\
+         function on_pause() paused = paused + 1 end\n\
+         function on_resume() resumed = resumed + 1 end\n\
+         function update() end\n",
+    )
+    .unwrap();
+
+    let mut runtime = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
+    runtime.set_project_root(root.clone());
+    runtime.execute_project_script(&main).unwrap();
+    runtime.notify_pause(true).unwrap();
+    runtime.notify_pause(true).unwrap();
+    runtime.notify_pause(false).unwrap();
+    let global =
+        |runtime: &LuaRuntime, name: &str| -> i64 { runtime.lua.globals().get(name).unwrap() };
+    assert_eq!(global(&runtime, "paused"), 2);
+    assert_eq!(global(&runtime, "resumed"), 1);
+
+    // 没定义这两个回调的脚本：notify 是 no-op，不报错。
+    fs::write(&main, "function update() end\n").unwrap();
+    let mut bare = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
+    bare.set_project_root(root.clone());
+    bare.execute_project_script(&main).unwrap();
+    bare.notify_pause(true).unwrap();
+    bare.notify_pause(false).unwrap();
+
+    let _ = fs::remove_dir_all(root);
+}

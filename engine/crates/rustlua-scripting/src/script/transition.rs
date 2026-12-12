@@ -62,6 +62,16 @@ impl LuaRuntime {
                 })?
         };
         self.despawn_all_entity_scripts()?;
+        // 旧场景的项目级收尾：`on_destroy` 只在"离开这个场景"时调用一次（热重载路径另有调用）。
+        // 失败不阻断切场景——收尾代码坏掉不该让玩家卡在旧场景；错误按崩溃守卫留现场。
+        if let Err(error) = self.call_optional(&self.lua, "on_destroy", false) {
+            tracing::warn!(
+                target: "scene",
+                name = %name,
+                error = %error,
+                "[scene] on_destroy failed before transition (ignored)"
+            );
+        }
         {
             let mut state = self.state.borrow_mut();
             // P1 ⑤-7：世界是能力单元，换世界 = 覆盖句柄里的那份（宿主与绑定看到同一个新世界）。

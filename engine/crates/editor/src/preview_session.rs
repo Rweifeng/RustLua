@@ -709,6 +709,12 @@ impl PreviewSession {
         }
     }
 
+    /// 把编辑器的暂停/恢复通知给工程脚本（`on_pause` / `on_resume`，可选）。
+    pub(crate) fn notify_script_pause(&mut self, paused: bool) -> Result<(), String> {
+        self.runtime
+            .notify_pause(paused)
+            .map_err(|error| error.to_string())
+    }
     /// 资源导入设置变了之后刷新预览渲染器：就地换已上传贴图的采样器，返回刷了几张。
     ///
     /// 这条是「贴图预览窗改滤镜 → Play 画面立刻变糊/变锐」的通路。渲染器读的是工程根下

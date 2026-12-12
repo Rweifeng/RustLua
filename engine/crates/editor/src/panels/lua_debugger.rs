@@ -188,6 +188,10 @@ impl EditorApp {
         if !self.play.is_paused() {
             let _ = self.play.pause();
         }
+        if self.play.is_paused() {
+            // 命中即暂停：脚本的 `on_pause` 与手动暂停同语义（停输入/停音效）。
+            self.notify_script_pause(true);
+        }
         self.status = "Lua 断点命中：已暂停（可继续或单帧步进）".to_owned();
     }
 
@@ -197,7 +201,10 @@ impl EditorApp {
             preview.request_debug_action(DebugAction::Continue);
         }
         match self.play.resume() {
-            Ok(()) => self.status = "已继续运行".to_owned(),
+            Ok(()) => {
+                self.status = "已继续运行".to_owned();
+                self.notify_script_pause(false);
+            }
             Err(error) => self.status = error.to_string(),
         }
     }
@@ -498,4 +505,23 @@ fn jumping_from_a_pause_target_opens_the_source_at_that_line() {
     assert_eq!(app.lua_source_view.target_line, Some(3));
     assert_eq!(app.lua_source_view.lines.len(), 3);
     let _ = std::fs::remove_dir_all(root);
+}
+/// 没有预览会话时，暂停/恢复通知是 no-op（不得凭空改状态栏或触发脚本）。
+#[test]
+fn pause_notification_without_a_preview_is_a_noop() {
+    let mut app = crate::EditorApp::new(
+        editor::ProjectInfo {
+            root: std::env::temp_dir()
+                .join(format!("rustlua-pause-noop-{}", crate::util::test_token())),
+            version: "test".to_owned(),
+            directories: Vec::new(),
+        },
+        None,
+        rustlua_infra::logging::LogSink::new(64),
+    );
+    let before = app.status.clone();
+    app.notify_script_pause(true);
+    app.notify_script_pause(false);
+    assert_eq!(app.status, before);
+    assert!(app.preview.is_none());
 }

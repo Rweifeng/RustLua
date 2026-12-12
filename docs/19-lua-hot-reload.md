@@ -36,6 +36,21 @@
 - **重载解除该文件的实体预算**：旧脚本连续报错把 `on_update` 停用后，修好文件并重载会清掉
   命中文件的实体的钩子预算与停用键（其他实体与工程级槽位不动）。"改完还是不动"不应该发生。
 
+## 生命周期回调一览（M92-03 阶段 2 收口）
+
+| 时机 | 工程级 `scripts/main.lua` | 每实体脚本 |
+|---|---|---|
+| 加载 / 重载 | chunk 执行；重载走"候选 `on_create` → 旧 `on_destroy` → 交换" | chunk 执行（不重跑 `on_spawn`） |
+| 进入场景 | `on_create()` | `on_spawn(id)`（每实体一次） |
+| 离开场景 | **`on_destroy()`**（M92-03 起在切场景时调用；失败只记现场，不阻断切换） | `on_despawn(id)`（切场景 / 实体消亡 / 组件移除） |
+| 逻辑步（固定步） | `update()` | `on_update(id, dt)` |
+| 渲染帧 | `on_frame(dt)` | 无（实体脚本只跑固定步） |
+| 交互 / 碰撞 | — | `on_interact(owner, target)` / `on_collision(owner, other)` |
+| 编辑器暂停 / 恢复 | **`on_pause()` / `on_resume()`**（可选；Play 暂停、断点命中、崩溃冻结都算暂停） | 无独立回调 |
+
+未实现：实体级 `on_enable/on_disable`（当前 `enabled=false` 等价于 despawn，再启用会重新 spawn）、
+实体级 `on_frame`、实体级 `on_pause/on_resume`。
+
 ## 策略边界
 
 - 热重载不迁移旧 VM 中的 Lua 全局变量、闭包和协程；

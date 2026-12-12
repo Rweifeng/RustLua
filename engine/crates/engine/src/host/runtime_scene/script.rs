@@ -98,6 +98,12 @@ impl RuntimeScene {
         self.script.clear_crash_snapshots();
     }
 
+    /// 把编辑器的暂停/恢复通知给工程脚本（`on_pause` / `on_resume`，可选）。
+    ///
+    /// 不冻结 VM（编辑器暂停本来就不跑固定步）；钩子给脚本停输入采集/停音效用。
+    pub fn notify_pause(&mut self, paused: bool) -> anyhow::Result<()> {
+        self.script.notify_pause(paused).map_err(Into::into)
+    }
     /// docs/54 §4.1：热重载**脚本层的全部内容**——工程级脚本 + 每实体脚本。
     ///
     /// 宿主此前只调 `reload_if_changed()`，那只会看到 `scripts/main.lua`；实体脚本改了却"状态

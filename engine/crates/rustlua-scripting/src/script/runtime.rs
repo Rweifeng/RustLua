@@ -453,6 +453,22 @@ impl LuaRuntime {
         Ok(called)
     }
 
+    /// 通知工程脚本"运行已暂停 / 已恢复"（可选回调 `on_pause` / `on_resume`）。
+    ///
+    /// 编辑器暂停本来就不跑固定步，这两个钩子不是用来冻结 VM 的，而是给脚本停输入采集、
+    /// 停音效、写检查点用的。回调失败按崩溃守卫记录现场并返回错误，**不改变** Play 状态；
+    /// 脚本没定义对应回调时是 no-op。
+    pub fn notify_pause(&mut self, paused: bool) -> Result<(), LuaBridgeError> {
+        let hook = if paused { "on_pause" } else { "on_resume" };
+        self.call_optional(&self.lua, hook, false)
+            .map_err(|error| LuaBridgeError::Runtime {
+                path: self
+                    .current_path
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from("<project script>")),
+                reason: error.to_string(),
+            })
+    }
     /// 热重载：文件指纹变了的脚本重新读入并替换 Lua 状态（返回重载的文件数）。
     ///
     /// 重载会**清掉该文件 Lua 状态里的一切**（顶层局部变量、模块缓存），因此文档写明：每实体

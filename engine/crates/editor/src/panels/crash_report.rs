@@ -246,11 +246,13 @@ impl EditorApp {
 
     /// 把 Play 从运行中冻到暂停；不在运行中只更新状态栏。
     fn freeze_play_for_crash(&mut self, note: &str) {
-        if self.play.state().is_running()
-            && let Err(error) = self.play.pause()
-        {
+        let was_running = self.play.state().is_running();
+        if was_running && let Err(error) = self.play.pause() {
             self.status = error.to_string();
             return;
+        }
+        if was_running && self.play.is_paused() {
+            self.notify_script_pause(true);
         }
         self.status = note.to_owned();
     }

@@ -171,11 +171,25 @@ impl EditorApp {
         match self.play.toggle_pause() {
             Ok(editor::PlayState::Paused) => {
                 self.status = "已暂停（可单帧步进或继续）".to_owned();
+                self.notify_script_pause(true);
             }
             Ok(state) => {
                 self.status = format!("已恢复到{}", state.label());
+                self.notify_script_pause(false);
             }
             Err(error) => self.status = error.to_string(),
+        }
+    }
+
+    /// 把 Play 的暂停/恢复通知给工程脚本（可选 `on_pause` / `on_resume`）。
+    ///
+    /// 没有预览会话（未开跑/已停止）时是 no-op：暂停钩子不该在编辑态凭空触发。
+    pub(crate) fn notify_script_pause(&mut self, paused: bool) {
+        let Some(preview) = self.preview.as_mut() else {
+            return;
+        };
+        if let Err(error) = preview.notify_script_pause(paused) {
+            self.status = format!("脚本暂停钩子失败：{error}");
         }
     }
 
