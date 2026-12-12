@@ -53,6 +53,10 @@ impl ComponentCategory {
 ///
 /// `菜单栏的「组件」菜单直接由这张表生成`（见 `crate::menu`），因此新增组件既不用改
 /// 巨型 match，也不用改菜单。
+/// 「添加组件」名单里是否有这个组件（供菜单/面板与测试共用，避免各查一份）。
+pub(crate) fn add_component_registry_has(name: &str) -> bool {
+    COMPONENT_REGISTRY.iter().any(|entry| entry.name == name)
+}
 const COMPONENT_REGISTRY: &[ComponentDescriptor] = &[
     // 第 57 轮：**唯一的**变换与相机（旧名 `Transform3D`/`Camera2D`/`Camera3D` 已从引擎删除，
     // 因此它们既不在本表、也不再能被加载）。默认值见 `add_component` 的对应分支：
@@ -146,6 +150,74 @@ const COMPONENT_REGISTRY: &[ComponentDescriptor] = &[
         name: "UiAnimation",
         category: ComponentCategory::Ui,
     },
+    // M92-02 阶段 2：把 schema 里**剩下**的组件也登记进来——"新增组件不得强制先手写一整套
+    // 面板"同样意味着不得强制先手写一张"才能加"的名单。默认载荷见
+    // `insert_default_component`，由 `every_schema_component_has_a_default_payload_the_engine_accepts`
+    // 逐项守住（逐条经 `validate_component_payload`）。
+    ComponentDescriptor {
+        name: "Environment",
+        category: ComponentCategory::Spatial,
+    },
+    ComponentDescriptor {
+        name: "Quad",
+        category: ComponentCategory::Rendering,
+    },
+    ComponentDescriptor {
+        name: "RenderMode",
+        category: ComponentCategory::Rendering,
+    },
+    ComponentDescriptor {
+        name: "Visibility",
+        category: ComponentCategory::Rendering,
+    },
+    ComponentDescriptor {
+        name: "ParticleEmitter",
+        category: ComponentCategory::Rendering,
+    },
+    ComponentDescriptor {
+        name: "Collider",
+        category: ComponentCategory::Gameplay,
+    },
+    ComponentDescriptor {
+        name: "Animation3D",
+        category: ComponentCategory::Gameplay,
+    },
+    ComponentDescriptor {
+        name: "Script",
+        category: ComponentCategory::Gameplay,
+    },
+    ComponentDescriptor {
+        name: "ScrollView",
+        category: ComponentCategory::Ui,
+    },
+    ComponentDescriptor {
+        name: "UiVirtualList",
+        category: ComponentCategory::Ui,
+    },
+    ComponentDescriptor {
+        name: "Mask",
+        category: ComponentCategory::Ui,
+    },
+    ComponentDescriptor {
+        name: "CanvasGroup",
+        category: ComponentCategory::Ui,
+    },
+    ComponentDescriptor {
+        name: "Toggle",
+        category: ComponentCategory::Ui,
+    },
+    ComponentDescriptor {
+        name: "Slider",
+        category: ComponentCategory::Ui,
+    },
+    ComponentDescriptor {
+        name: "Progress",
+        category: ComponentCategory::Ui,
+    },
+    ComponentDescriptor {
+        name: "Scrollbar",
+        category: ComponentCategory::Ui,
+    },
 ];
 
 /// 组件菜单的分组视图：`(类别标签, 类别下的组件名)`。
@@ -201,8 +273,6 @@ pub(crate) use helpers::{diff_prefab_entity, prefab_override_side_value};
 impl EditorApp {
     /// 注册表里是否有这个组件（Add Component 的两个入口共用同一条判定与文案）。
     pub(crate) fn component_registered(name: &str) -> bool {
-        COMPONENT_REGISTRY
-            .iter()
-            .any(|descriptor| descriptor.name == name)
+        add_component_registry_has(name)
     }
 }

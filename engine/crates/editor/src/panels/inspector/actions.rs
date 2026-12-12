@@ -59,6 +59,23 @@ impl EditorApp {
     /// 这是**纯函数**：只吃显式传入的场景与 Inspector 状态，不碰 `self.document` /
     /// `self.history` / 选区——提交边界住在 shell 的 `EditorApp::add_component_to`
     /// （`crate::actions`）。这里留下的只有"注册表 → 默认值"这张表。
+    /// 把一段已成形的载荷写进实体并标脏。
+    ///
+    /// 默认值表里"字面串"那一族的公共尾巴：`insert_default_component` 的每个分支都在重复
+    /// 这三行，抽出来后新增组件只写"载荷长什么样"。
+    fn insert_raw_component(
+        scene: &mut editor::SceneDocument,
+        selected: SceneEntityId,
+        name: &str,
+        payload: &str,
+    ) {
+        if let Some(entity) = scene.scene.entities.get_mut(&selected) {
+            entity
+                .components
+                .insert(name.to_owned(), payload.to_owned());
+        }
+        scene.mark_dirty();
+    }
     pub(crate) fn insert_default_component(
         scene: &mut editor::SceneDocument,
         inspector: &InspectorState,
@@ -323,6 +340,110 @@ impl EditorApp {
                     );
                     scene.mark_dirty();
                 }
+            }
+            // M92-02 阶段 2：schema 里其余组件的默认载荷。取值与 `examples/game_api` 里
+            // 能正常加载的同名组件同形（最小可用取值），并由
+            // `every_schema_component_has_a_default_payload_the_engine_accepts` 逐项经
+            // 引擎编译器验证——"加得进去"与"加完能加载"是同一件事。
+            "Environment" => {
+                Self::insert_raw_component(
+                    scene,
+                    selected,
+                    name,
+                    "map=assets/env/studio.hdr;intensity=1;rotation=0",
+                );
+            }
+            "Quad" => {
+                Self::insert_raw_component(scene, selected, name, "size=128,128;color=1,1,1,1;z=0");
+            }
+            "RenderMode" => {
+                Self::insert_raw_component(scene, selected, name, "mode=overlay");
+            }
+            "Visibility" => {
+                Self::insert_raw_component(scene, selected, name, "layers=1");
+            }
+            "ParticleEmitter" => {
+                Self::insert_raw_component(
+                    scene,
+                    selected,
+                    name,
+                    "count=6;rate=24;speed=90;life=0.6;size=4;size_end=0.5;color=1,1,1,1;color_end=1,1,1,0;gravity=0,120;drag=0.5",
+                );
+            }
+            "Collider" => {
+                Self::insert_raw_component(
+                    scene,
+                    selected,
+                    name,
+                    "shape=ball;radius=12;layer=2;mask=1",
+                );
+            }
+            "Animation3D" => {
+                Self::insert_raw_component(
+                    scene,
+                    selected,
+                    name,
+                    "mesh=assets/models/kaykit-warrior.glb;clip=Idle;looped=true",
+                );
+            }
+            "Script" => {
+                Self::insert_raw_component(scene, selected, name, "file=scripts/main.lua");
+            }
+            "ScrollView" => {
+                Self::insert_raw_component(scene, selected, name, "horizontal=false");
+            }
+            "UiVirtualList" => {
+                Self::insert_raw_component(
+                    scene,
+                    selected,
+                    name,
+                    "count=64;item_height=24;spacing=0;overscan=2",
+                );
+            }
+            "Mask" => {
+                Self::insert_raw_component(scene, selected, name, "padding=0,0,0,0");
+            }
+            "CanvasGroup" => {
+                Self::insert_raw_component(
+                    scene,
+                    selected,
+                    name,
+                    "alpha=1;interactable=true;blocks_raycasts=true",
+                );
+            }
+            // 这三个的默认值里带 `*_node` 名称字段：它们指向**场景节点**，空场景里解析不到
+            // 目标只会让外观退化，不会让载荷非法（由 `validate_component_payload` 的守卫确认）。
+            "Toggle" => {
+                Self::insert_raw_component(
+                    scene,
+                    selected,
+                    name,
+                    "on=true;checkmark=UiControlToggleCheck",
+                );
+            }
+            "Slider" => {
+                Self::insert_raw_component(
+                    scene,
+                    selected,
+                    name,
+                    "min=0;max=1;value=0.25;fill=UiControlSliderFill;handle=UiControlSliderHandle",
+                );
+            }
+            "Progress" => {
+                Self::insert_raw_component(
+                    scene,
+                    selected,
+                    name,
+                    "min=0;max=1;value=0.5;fill=UiControlProgressFill",
+                );
+            }
+            "Scrollbar" => {
+                Self::insert_raw_component(
+                    scene,
+                    selected,
+                    name,
+                    "value=0.3;size=0.25;handle=UiControlScrollbarHandle",
+                );
             }
             other => {
                 if let Some(entity) = scene.scene.entities.get_mut(&selected) {

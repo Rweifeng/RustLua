@@ -921,3 +921,4 @@ fn sample_project_ui_adjustments_persist_after_save_and_reopen() {
     assert_eq!(layout.offsets, [-48.0, 24.0, -48.0, 24.0]);
     let _ = fs::remove_dir_all(root);
 }
+mod component_defaults;
