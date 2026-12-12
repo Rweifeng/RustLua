@@ -156,7 +156,7 @@ FAIL steps=<N> checks=<M> failed=<K> | <step id>: <message> | ...
 | 逐场景 headless 实例化 + 步进 | `sample_project_runs_every_scene_headless` | 场景/脚本在无输入下能跑 |
 | 脚本全量编译 | `sample_project_scripts_all_compile` | 语法与 `require` |
 | Lua API 覆盖 | `sample_project_demos_cover_every_lua_api` | 52/446 每个函数都有真实调用点 |
-| 组件覆盖 | `sample_project_scenes_cover_every_runtime_component` | 32 个运行时组件 |
+| 组件覆盖 | `sample_project_scenes_cover_every_runtime_component` | 37 个运行时组件 |
 | 目录三方一致 | `sample_project_index_menu_lists_every_scene` | `demos.lua` ↔ `scenes/*.scene` ↔ 卡片 |
 | 卡片可点 | `sample_project_index_cards_are_clickable` | 解算矩形 + 真实点击切场景 |
 | 点击真的切场景 | `sample_project_index_click_opens_the_demo` | 点卡片后 `scene.reload()` 读到目标场景 |

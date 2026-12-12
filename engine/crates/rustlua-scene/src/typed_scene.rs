@@ -3,7 +3,10 @@
 use std::collections::BTreeMap;
 
 use crate::scene::{Scene, SceneEntityId};
-use rustlua_animation::{animation::AnimationStateMachine, animation3d::Animation3dDescriptor};
+use rustlua_animation::{
+    animation::AnimationStateMachine, animation_player::AnimationPlayer,
+    animation3d::Animation3dDescriptor,
+};
 use rustlua_assets::resource_db::{AssetId, ResourceDatabase};
 use rustlua_ecs::{
     entity_script::EntityScript, particle::ParticleEmitter, spatial_transform::LocalTransform,
@@ -86,6 +89,11 @@ pub enum ComponentId {
     RenderMode,
     /// M84 P1：Spine 2D 骨骼动画（载荷文法在 `rustlua-spine`）。
     SpineSkeleton,
+    Visibility,
+    AnimationPlayer,
+    Persistent,
+    UiBindings,
+    UiAnimation,
 }
 
 impl ComponentId {
@@ -132,6 +140,11 @@ impl ComponentId {
         Self::Script,
         Self::RenderMode,
         Self::SpineSkeleton,
+        Self::Visibility,
+        Self::AnimationPlayer,
+        Self::Persistent,
+        Self::UiBindings,
+        Self::UiAnimation,
     ];
 
     /// 场景/Prefab 文件里写的组件名（与 `compile_component` 的 match 分支一一对应）。
@@ -170,6 +183,11 @@ impl ComponentId {
             Self::Script => "Script",
             Self::RenderMode => "RenderMode",
             Self::SpineSkeleton => "SpineSkeleton",
+            Self::Visibility => "Visibility",
+            Self::AnimationPlayer => "AnimationPlayer",
+            Self::Persistent => rustlua_ecs::component_schema::PERSISTENT_COMPONENT,
+            Self::UiBindings => "UiBindings",
+            Self::UiAnimation => "UiAnimation",
         }
     }
 }
@@ -196,6 +214,8 @@ pub enum TypedComponent {
         /// `(source_path, asset_id)`：`asset_id` 为 `None` 表示"没有传资源库或库里没有这条记录"，
         /// 不要用编造的 ID 顶替。
         assets: Vec<(String, Option<AssetId>)>,
+        /// Codec 在加载边界编译出的可复用组件值；`None` 仅用于暂未提供typed codec的兼容项。
+        compiled: Option<rustlua_component_codec::CompiledComponent>,
     },
     Tilemap(Tilemap),
     /// docs/54 §8-①：粒子发射器是**场景组件**（连续发射由 `rate` 表达），
@@ -207,6 +227,8 @@ pub enum TypedComponent {
     Animation3d(Animation3dDescriptor),
     /// docs/54 §4.1：每实体脚本（文件 + 启用开关）。
     Script(EntityScript),
+    AnimationPlayer(AnimationPlayer),
+    Persistent,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -251,6 +273,9 @@ fn component_id_for_opaque(name: &str) -> Option<ComponentId> {
         // M84 P1：Spine 骨骼动画走 Opaque 载荷，字段校验/资源路径由
         // `rustlua-spine::scene_codec` 提供，scene 层不反向依赖 spine crate。
         "SpineSkeleton" => ComponentId::SpineSkeleton,
+        "Visibility" => ComponentId::Visibility,
+        "UiBindings" => ComponentId::UiBindings,
+        "UiAnimation" => ComponentId::UiAnimation,
         // docs/54 §4.3：显式 2D 显示模式——"这段几何走哪条路"从全局开关下放到实体。
         "RenderMode" => ComponentId::RenderMode,
         "UiLayout" => ComponentId::UiLayout,
@@ -344,11 +369,15 @@ fn compile_component(
                 Ok(codec) => codec,
                 Err(error) => return Some(Err(error.to_string())),
             };
-            if let Err(error) = codec.validate(value) {
-                return Some(Err(error));
-            }
-            let resolved = codec
-                .asset_paths(value)
+            let compiled = match codec.compile(value) {
+                Ok(compiled) => compiled,
+                Err(error) => return Some(Err(error)),
+            };
+            let paths = compiled
+                .as_ref()
+                .map(|component| component.asset_paths().to_vec())
+                .unwrap_or_else(|| codec.asset_paths(value));
+            let resolved = paths
                 .into_iter()
                 .map(|path| {
                     let asset_id = assets.and_then(|resolver| resolver.asset_id(&path));
@@ -360,6 +389,7 @@ fn compile_component(
                 TypedComponent::Opaque {
                     payload: value.to_owned(),
                     assets: resolved,
+                    compiled,
                 },
             ))
         }
@@ -397,6 +427,15 @@ fn compile_component(
                 )
             })
             .map_err(|error| error.to_string()),
+        "AnimationPlayer" => AnimationPlayer::from_component_str(value)
+            .map(|component| {
+                (
+                    ComponentId::AnimationPlayer,
+                    TypedComponent::AnimationPlayer(component),
+                )
+            })
+            .map_err(|error| error.to_string()),
+        "Persistent" => Ok((ComponentId::Persistent, TypedComponent::Persistent)),
         // docs/54 §4.1：脚本归属从"工程级一份"下放到实体。
         "Script" => EntityScript::from_component_str(value)
             .map(|component| (ComponentId::Script, TypedComponent::Script(component)))
@@ -451,6 +490,37 @@ impl TypedScene {
             entities,
             parent_first,
         })
+    }
+
+    /// 运行时装载边界：**组件载荷**非法 ⇒ `Err`（fail-fast）；**父链**非法 ⇒ `Ok` +
+    /// 诊断，由宿主当成"加载期点名"。
+    ///
+    /// 为什么两条口径不同：
+    /// - 组件载荷错（坏枚举、坏尺寸、坏贴图引用）不会报错，只会**静默画错**，所以必须
+    ///   在装载期硬失败；
+    /// - 父链错（悬空/成环 `parent`）不影响实体自身组件值，把它也做成硬失败会让"旧场景里
+    ///   有一条过期引用"升级成"游戏起不来"。`docs/54 §8-②` 要的正是**加载期点名**而不是
+    ///   拒绝加载，回归在 `runtime_scene::tests::camera_physics`。
+    pub fn compile_v2_for_runtime(
+        scene: &Scene,
+        assets: Option<&dyn AssetResolver>,
+    ) -> Result<(Self, Vec<TypedSceneDiagnostic>), Vec<TypedSceneDiagnostic>> {
+        install_codecs_for_tests();
+        let (entities, component_diagnostics) = compile_entities(scene, assets);
+        if !component_diagnostics.is_empty() {
+            return Err(component_diagnostics);
+        }
+        let mut parent_diagnostics = Vec::new();
+        let parent_first = parent_first_order(&entities, &mut parent_diagnostics);
+        Ok((
+            Self {
+                source_version: scene.version,
+                name: scene.name.clone(),
+                entities,
+                parent_first,
+            },
+            parent_diagnostics,
+        ))
     }
 
     /// 宽容编译：非法组件被丢弃并记为诊断，父链错误只记录不中断。
@@ -611,6 +681,17 @@ mod tests {
                 .insert((*key).to_owned(), (*value).to_owned());
         }
         scene
+    }
+
+    fn compiled_payload(
+        name: &str,
+        value: &str,
+    ) -> Option<rustlua_component_codec::CompiledComponent> {
+        component_codec::global()
+            .require(name)
+            .expect("test codec installed")
+            .compile(value)
+            .expect("valid component payload")
     }
 
     /// 每个真实源场景出现过的组件名各取一个合法样例；这张表同时锁定"名字 →
@@ -906,6 +987,10 @@ mod tests {
                     "assets/textures/player.png".to_owned(),
                     None,
                 )],
+                compiled: compiled_payload(
+                    "Sprite",
+                    "texture=assets/textures/player.png;size=32x32;pivot=0.500,0.500;tint=1.000,1.000,1.000,1.000;sorting_layer=default;order=0",
+                ),
             }
         );
         assert_eq!(
@@ -914,7 +999,43 @@ mod tests {
                 payload: "text=Hello;font_size=24".to_owned(),
                 // Text 没有自定义字体 → 不报资源引用（用项目默认字体）。
                 assets: Vec::new(),
+                compiled: compiled_payload("Text", "text=Hello;font_size=24"),
             }
+        );
+    }
+
+    #[test]
+    fn scene_v2_roundtrip_preserves_typed_transform_camera_and_hierarchy() {
+        let parent = SceneEntityId(1);
+        let child = SceneEntityId(2);
+        let mut scene = Scene::new("typed-roundtrip");
+        scene.add_entity(parent, "Parent", None).unwrap();
+        scene.add_entity(child, "Child", Some(parent)).unwrap();
+        scene.entities.get_mut(&parent).unwrap().components.insert(
+            "Transform".into(),
+            "position=4,5,6;rotation=0,0,0,1;scale=2,2,2".into(),
+        );
+        scene.entities.get_mut(&child).unwrap().components.insert(
+            "Transform".into(),
+            "position=1,2,3;rotation=0,0,0,1;scale=1,1,1".into(),
+        );
+        scene.entities.get_mut(&child).unwrap().components.insert(
+            "Camera".into(),
+            "projection=perspective;position=0,1,5;target=0,0,0;fov=60;near=0.1;far=100".into(),
+        );
+        scene.metadata.insert("spatial".into(), "local".into());
+
+        let serialized = scene.to_text();
+        let restored = Scene::from_text(&serialized).expect("Scene v2 parses after roundtrip");
+        assert_eq!(
+            restored.to_text(),
+            serialized,
+            "Scene serialization is stable"
+        );
+        assert_eq!(
+            TypedScene::compile_v2(&restored).unwrap(),
+            TypedScene::compile_v2(&scene).unwrap(),
+            "typed component values and parent-first order survive disk roundtrip"
         );
     }
 
@@ -942,6 +1063,7 @@ mod tests {
             TypedComponent::Opaque {
                 payload: MESH.to_owned(),
                 assets: vec![(MESH_MESH_PATH.to_owned(), Some(registered))],
+                compiled: compiled_payload("MeshRenderer", MESH),
             }
         );
 
@@ -952,6 +1074,7 @@ mod tests {
             TypedComponent::Opaque {
                 payload: MESH.to_owned(),
                 assets: vec![(MESH_MESH_PATH.to_owned(), None)],
+                compiled: compiled_payload("MeshRenderer", MESH),
             }
         );
     }

@@ -1,0 +1,5 @@
+version=1
+name=sprite_flip
+duration=0.800
+looped=true
+track=Sprite.region;interp=step;keys=0:0;0.4:1

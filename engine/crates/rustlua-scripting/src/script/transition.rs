@@ -52,6 +52,16 @@ impl LuaRuntime {
         let scene = Scene::from_packed_bytes(&path, &bytes).map_err(|error| {
             LuaBridgeError::Api(format!("scene {name} failed to load: {error}"))
         })?;
+        let typed_scene = {
+            let compiler = self.state.borrow().scene_compiler.clone();
+            compiler
+                .map(|compiler| (compiler.0)(&scene))
+                .transpose()
+                .map_err(|error| {
+                    LuaBridgeError::Api(format!("scene {name} typed compile failed: {error}"))
+                })?
+        };
+        self.despawn_all_entity_scripts()?;
         {
             let mut state = self.state.borrow_mut();
             // P1 ⑤-7：世界是能力单元，换世界 = 覆盖句柄里的那份（宿主与绑定看到同一个新世界）。
@@ -100,7 +110,10 @@ impl LuaRuntime {
         for hook in self.scene_transition_hooks.borrow().iter() {
             hook();
         }
-        let instantiated = self.instantiate_scene(&scene)?;
+        let instantiated = match typed_scene.as_ref() {
+            Some(typed_scene) => self.instantiate_compiled_scene(&scene, typed_scene, false)?,
+            None => self.instantiate_scene(&scene)?,
+        };
         // 恢复持久实体：新场景未定义的名字用持久快照重生（新场景定义胜出）。
         //
         // 快照的 `parent_name` 存的是**名字**：spawn 时父实体可能还没进世界（BTreeMap

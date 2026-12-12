@@ -346,9 +346,11 @@ pub fn install(
                 .world_mut()?
                 .insert(id, sprite_value)
                 .map_err(world_error)?;
+            // 运行期改贴图 ⇒ 身份必须重新解析：`SpriteAsset::new` 的 `handle` 是
+            // `None`，提取侧会按新路径补登记；若沿用旧句柄就会画出上一张贴图。
             state
                 .world_mut()?
-                .insert(id, SpriteAsset(texture_path))
+                .insert(id, SpriteAsset::new(texture_path))
                 .map_err(world_error)?;
             // 排序层必须与 `Sprite` 同批写入：渲染侧读的是独立的 `SpriteSorting` 组件
             // （`runtime_scene/frame_data.rs`），漏写就等于运行期声明的 `sorting_layer=` /
@@ -393,7 +395,7 @@ pub fn install(
                     .world()?
                     .get::<SpriteAsset>(id)
                     .map_err(world_error)?
-                    .map(|asset| asset.0.clone()),
+                    .map(|asset| asset.path().to_owned()),
             )?;
             // 有动画时渲染走 clip 的 sheet（覆盖 Sprite 的 texture），
             // 一并以 animation_sheet 给出，避免调用方以为"贴图没换"。
@@ -429,7 +431,10 @@ pub fn install(
             require_alive(state, id)?;
             state
                 .world_mut()?
-                .insert(id, SpriteAsset(crate::texture_lua::texture_key(tex_id)))
+                .insert(
+                    id,
+                    SpriteAsset::new(crate::texture_lua::texture_key(tex_id)),
+                )
                 .map_err(world_error)?;
             Ok(())
         })?,

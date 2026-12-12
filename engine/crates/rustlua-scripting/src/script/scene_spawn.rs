@@ -21,6 +21,9 @@ use crate::script::domain::render::mesh3d::MeshRenderer;
 use crate::script::domain::render::sprite::SpriteAsset;
 use crate::script::domain::render::sprite::SpriteComponent;
 use crate::script::domain::scene::scene::Scene;
+use crate::script::domain::scene::typed_scene::{
+    ComponentId, TypedComponent, TypedEntity, TypedScene,
+};
 use crate::script::error::LuaBridgeError;
 use crate::script::guard::{BudgetSlot, ScriptErrorPolicy};
 use mlua::Value;
@@ -38,6 +41,25 @@ fn world_borrow(error: mlua::Error) -> LuaBridgeError {
     LuaBridgeError::Api(format!("world borrow failed: {error}"))
 }
 
+fn typed_component<'a>(entity: Option<&'a TypedEntity>, name: &str) -> Option<&'a TypedComponent> {
+    let id = ComponentId::ALL
+        .iter()
+        .copied()
+        .find(|id| id.as_str() == name)?;
+    entity?.components.get(&id)
+}
+
+fn typed_opaque<T: Clone + std::any::Any>(entity: Option<&TypedEntity>, name: &str) -> Option<T> {
+    let TypedComponent::Opaque {
+        compiled: Some(compiled),
+        ..
+    } = typed_component(entity, name)?
+    else {
+        return None;
+    };
+    compiled.downcast_ref::<T>().cloned()
+}
+
 impl LuaRuntime {
     /// Spawns every scene entity into the runtime world, parsing the editor's
     /// `Transform` and `Sprite` component strings and registering names so Lua
@@ -51,6 +73,25 @@ impl LuaRuntime {
     pub fn instantiate_scene_with_editor_visibility(
         &mut self,
         scene: &Scene,
+        honor_editor_hidden: bool,
+    ) -> Result<usize, LuaBridgeError> {
+        self.instantiate_scene_inner(scene, None, honor_editor_hidden)
+    }
+
+    /// Instantiate a scene from its already-compiled typed snapshot.
+    pub fn instantiate_compiled_scene(
+        &mut self,
+        scene: &Scene,
+        typed_scene: &TypedScene,
+        honor_editor_hidden: bool,
+    ) -> Result<usize, LuaBridgeError> {
+        self.instantiate_scene_inner(scene, Some(typed_scene), honor_editor_hidden)
+    }
+
+    fn instantiate_scene_inner(
+        &mut self,
+        scene: &Scene,
+        typed_scene: Option<&TypedScene>,
         honor_editor_hidden: bool,
     ) -> Result<usize, LuaBridgeError> {
         // 实例化也是一段"卡住就致命"的同步工作（组件装配会触发每实体脚本），周期从这一刻清零。
@@ -136,11 +177,18 @@ impl LuaRuntime {
             if honor_editor_hidden && scene.is_entity_hidden_with_ancestors(entity.id) {
                 continue;
             }
-            let handle = Self::spawn_entity_components(
+            let typed_entity = typed_scene.and_then(|typed| {
+                typed
+                    .entities
+                    .iter()
+                    .find(|typed_entity| typed_entity.id == entity.id)
+            });
+            let handle = Self::spawn_entity_components_with_typed(
                 &mut state,
                 &entity.name,
                 &entity.components,
                 &entity.resources,
+                typed_entity,
             )?;
             entities
                 .borrow_mut()
@@ -352,7 +400,17 @@ impl LuaRuntime {
         state: &mut ScriptState,
         name: &str,
         components: &BTreeMap<String, String>,
+        resources: &BTreeMap<String, AssetId>,
+    ) -> Result<EntityId, LuaBridgeError> {
+        Self::spawn_entity_components_with_typed(state, name, components, resources, None)
+    }
+
+    fn spawn_entity_components_with_typed(
+        state: &mut ScriptState,
+        name: &str,
+        components: &BTreeMap<String, String>,
         _resources: &BTreeMap<String, AssetId>,
+        typed_entity: Option<&TypedEntity>,
     ) -> Result<EntityId, LuaBridgeError> {
         let id = state.world_mut().map_err(world_borrow)?.spawn();
         // **唯一的 `Transform` 组件**：载荷只有一个形态（`position/rotation/scale`），
@@ -362,13 +420,19 @@ impl LuaRuntime {
         // 3D 消费方读后者——两边都拿得到同一个组件里的同一份数据。
         let raw_transform = components.get("Transform").cloned();
         if let Some(value) = raw_transform.as_deref() {
-            let local =
-                crate::script::domain::ecs::spatial_transform::LocalTransform::from_unified_component_str(value)
+            let local = match typed_component(typed_entity, "Transform") {
+                Some(TypedComponent::Transform(transform)) => {
+                    crate::script::domain::ecs::spatial_transform::LocalTransform::from_3d(
+                        *transform,
+                    )
+                }
+                _ => crate::script::domain::ecs::spatial_transform::LocalTransform::from_unified_component_str(value)
                     .map_err(|reason| {
-                    LuaBridgeError::Api(format!(
-                        "entity {name:?} has an invalid Transform: {reason}"
-                    ))
-                })?;
+                        LuaBridgeError::Api(format!(
+                            "entity {name:?} has an invalid Transform: {reason}"
+                        ))
+                    })?,
+            };
             let space = crate::script::domain::ecs::spatial_transform::entity_space(components);
             match space {
                 crate::script::domain::ecs::spatial_transform::SpatialKind::TwoD => {
@@ -396,9 +460,12 @@ impl LuaRuntime {
             }
         }
         if let Some(raw) = components.get("Sprite") {
-            let component = SpriteComponent::from_component_str(raw).map_err(|error| {
-                LuaBridgeError::Api(format!("entity {name:?} has an invalid Sprite: {error}"))
-            })?;
+            let component = match typed_opaque::<SpriteComponent>(typed_entity, "Sprite") {
+                Some(component) => component,
+                None => SpriteComponent::from_component_str(raw).map_err(|error| {
+                    LuaBridgeError::Api(format!("entity {name:?} has an invalid Sprite: {error}"))
+                })?,
+            };
             let sprite = component.sprite().map_err(|error| {
                 LuaBridgeError::Api(format!(
                     "failed to build sprite for entity {name:?}: {error}"
@@ -434,10 +501,12 @@ impl LuaRuntime {
                 .map_err(world_borrow)?
                 .insert(id, sprite)
                 .map_err(|error| LuaBridgeError::Api(error.to_string()))?;
+            // 路径是装配产物（图集引用已解析成页或散图）；运行时身份由 `RuntimeScene`
+            // 在装载边界统一登记后写回，装配期不查资源库（这里也没有身份表）。
             state
                 .world_mut()
                 .map_err(world_borrow)?
-                .insert(id, SpriteAsset(texture_path))
+                .insert(id, SpriteAsset::new(texture_path))
                 .map_err(|error| LuaBridgeError::Api(error.to_string()))?;
             state
                 .world_mut()
@@ -449,10 +518,16 @@ impl LuaRuntime {
         // `Sprite`，因为"这个实体是一个矩形"要在运行时可查、可改（`quad.get/set`），而且
         // Quad 不参与帧动画——那是 `Sprite` 的纹理区域才有的语义。
         if let Some(value) = components.get("Quad") {
-            let quad = crate::script::domain::render::quad::Quad::from_component_str(value)
-                .map_err(|error| {
-                    LuaBridgeError::Api(format!("entity {name:?} has an invalid Quad: {error}"))
-                })?;
+            let quad = match typed_opaque::<crate::script::domain::render::quad::Quad>(
+                typed_entity,
+                "Quad",
+            ) {
+                Some(quad) => quad,
+                None => crate::script::domain::render::quad::Quad::from_component_str(value)
+                    .map_err(|error| {
+                        LuaBridgeError::Api(format!("entity {name:?} has an invalid Quad: {error}"))
+                    })?,
+            };
             state
                 .world_mut()
                 .map_err(world_borrow)?
@@ -460,9 +535,12 @@ impl LuaRuntime {
                 .map_err(|error| LuaBridgeError::Api(error.to_string()))?;
         }
         if let Some(value) = components.get("Tilemap") {
-            let tilemap = Tilemap::from_component_str(value).map_err(|error| {
-                LuaBridgeError::Api(format!("entity {name:?} has an invalid Tilemap: {error}"))
-            })?;
+            let tilemap = match typed_component(typed_entity, "Tilemap") {
+                Some(TypedComponent::Tilemap(tilemap)) => tilemap.clone(),
+                _ => Tilemap::from_component_str(value).map_err(|error| {
+                    LuaBridgeError::Api(format!("entity {name:?} has an invalid Tilemap: {error}"))
+                })?,
+            };
             state
                 .world_mut()
                 .map_err(world_borrow)?
@@ -482,15 +560,19 @@ impl LuaRuntime {
         let root_guard = state.project_root.borrow().ok();
         let project_root = root_guard.as_deref().and_then(|project| project.path());
         for (component, raw) in components {
-            if state.component_appliers.get(component).is_none() {
+            let typed = typed_component(typed_entity, component);
+            let typed_applier = typed.and_then(|_| state.component_appliers.get_typed(component));
+            let raw_applier = state.component_appliers.get(component);
+            if typed_applier.is_none() && raw_applier.is_none() {
                 continue;
             }
             let mut world = state.world_mut().map_err(world_borrow)?;
-            let applier = state
-                .component_appliers
-                .get(component)
-                .expect("上面刚判过 Some");
-            applier(&mut world, id, raw, project_root).map_err(|reason| {
+            let result = if let (Some(applier), Some(typed)) = (typed_applier, typed) {
+                applier(&mut world, id, typed, project_root)
+            } else {
+                raw_applier.expect("上面刚判过 Some")(&mut world, id, raw, project_root)
+            };
+            result.map_err(|reason| {
                 LuaBridgeError::Api(format!(
                     "entity {name:?} has an invalid {component}: {reason}"
                 ))
@@ -499,11 +581,14 @@ impl LuaRuntime {
         // docs/54 §8-①：场景可以**声明**粒子发射器（连续发射由 `rate` 表达）。这里插入的是
         // 带累计器的运行时形态；发射本身由 `scene_emitters_step` 每步按速率推进。
         if let Some(value) = components.get("ParticleEmitter") {
-            let emitter = ParticleEmitter::from_component_str(value).map_err(|error| {
-                LuaBridgeError::Api(format!(
-                    "entity {name:?} has an invalid ParticleEmitter: {error}"
-                ))
-            })?;
+            let emitter = match typed_component(typed_entity, "ParticleEmitter") {
+                Some(TypedComponent::ParticleEmitter(emitter)) => *emitter,
+                _ => ParticleEmitter::from_component_str(value).map_err(|error| {
+                    LuaBridgeError::Api(format!(
+                        "entity {name:?} has an invalid ParticleEmitter: {error}"
+                    ))
+                })?,
+            };
             state
                 .world_mut()
                 .map_err(world_borrow)?
@@ -511,11 +596,14 @@ impl LuaRuntime {
                 .map_err(|error| LuaBridgeError::Api(error.to_string()))?;
         }
         if let Some(value) = components.get("MeshRenderer") {
-            let renderer = MeshRenderer::from_component_str(value).map_err(|error| {
-                LuaBridgeError::Api(format!(
-                    "entity {name:?} has an invalid MeshRenderer: {error}"
-                ))
-            })?;
+            let renderer = match typed_opaque::<MeshRenderer>(typed_entity, "MeshRenderer") {
+                Some(renderer) => renderer,
+                None => MeshRenderer::from_component_str(value).map_err(|error| {
+                    LuaBridgeError::Api(format!(
+                        "entity {name:?} has an invalid MeshRenderer: {error}"
+                    ))
+                })?,
+            };
             state
                 .world_mut()
                 .map_err(world_borrow)?
@@ -523,9 +611,12 @@ impl LuaRuntime {
                 .map_err(|error| LuaBridgeError::Api(error.to_string()))?;
         }
         if let Some(value) = components.get("Light") {
-            let light = Light::from_component_str(value).map_err(|error| {
-                LuaBridgeError::Api(format!("entity {name:?} has an invalid Light: {error}"))
-            })?;
+            let light = match typed_opaque::<Light>(typed_entity, "Light") {
+                Some(light) => light,
+                None => Light::from_component_str(value).map_err(|error| {
+                    LuaBridgeError::Api(format!("entity {name:?} has an invalid Light: {error}"))
+                })?,
+            };
             state
                 .world_mut()
                 .map_err(world_borrow)?
@@ -535,13 +626,20 @@ impl LuaRuntime {
         // docs/54 §4.2：可见层遮罩（`RenderView::visibility` 的实体侧）。缺组件 = 全可见，
         // 因此既有场景一字不改。
         if let Some(value) = components.get("Visibility") {
-            let visibility =
-                crate::script::domain::render::visibility::Visibility::from_component_str(value)
-                    .map_err(|error| {
-                        LuaBridgeError::Api(format!(
-                            "entity {name:?} has an invalid Visibility: {error}"
-                        ))
-                    })?;
+            let visibility = match typed_opaque::<
+                crate::script::domain::render::visibility::Visibility,
+            >(typed_entity, "Visibility")
+            {
+                Some(visibility) => visibility,
+                None => {
+                    crate::script::domain::render::visibility::Visibility::from_component_str(value)
+                        .map_err(|error| {
+                            LuaBridgeError::Api(format!(
+                                "entity {name:?} has an invalid Visibility: {error}"
+                            ))
+                        })?
+                }
+            };
             state
                 .world_mut()
                 .map_err(world_borrow)?
@@ -553,13 +651,15 @@ impl LuaRuntime {
         if let Some(value) =
             components.get(crate::script::domain::ecs::entity_script::SCRIPT_COMPONENT)
         {
-            let script =
-                crate::script::domain::ecs::entity_script::EntityScript::from_component_str(value)
-                    .map_err(|error| {
-                        LuaBridgeError::Api(format!(
-                            "entity {name:?} has an invalid Script: {error}"
-                        ))
-                    })?;
+            let script = match typed_component(typed_entity, "Script") {
+                Some(TypedComponent::Script(script)) => script.clone(),
+                _ => crate::script::domain::ecs::entity_script::EntityScript::from_component_str(
+                    value,
+                )
+                .map_err(|error| {
+                    LuaBridgeError::Api(format!("entity {name:?} has an invalid Script: {error}"))
+                })?,
+            };
             state
                 .world_mut()
                 .map_err(world_borrow)?
@@ -569,13 +669,20 @@ impl LuaRuntime {
         // docs/54 §4.3：显式 2D 显示模式（world/overlay/screen）。运行时不插入 = 跟随全局开关，
         // 因此既有场景一字不改；声明了的实体在提取时被路由到对应通道。
         if let Some(value) = components.get("RenderMode") {
-            let mode =
-                crate::script::domain::render::render_mode::RenderMode::from_component_str(value)
-                    .map_err(|error| {
+            let mode = match typed_opaque::<crate::script::domain::render::render_mode::RenderMode>(
+                typed_entity,
+                "RenderMode",
+            ) {
+                Some(mode) => mode,
+                None => crate::script::domain::render::render_mode::RenderMode::from_component_str(
+                    value,
+                )
+                .map_err(|error| {
                     LuaBridgeError::Api(format!(
                         "entity {name:?} has an invalid RenderMode: {error}"
                     ))
-                })?;
+                })?,
+            };
             state
                 .world_mut()
                 .map_err(world_borrow)?
@@ -651,15 +758,35 @@ impl LuaRuntime {
         state: &mut ScriptState,
         prefab: &crate::script::domain::scene::prefab::Prefab,
     ) -> Result<PrefabSpawn, LuaBridgeError> {
+        let typed_scene = if let Some(compiler) = &state.scene_compiler {
+            let mut source = Scene::new(prefab.name.clone());
+            source.entities = prefab.entities.clone();
+            source.metadata = prefab.metadata.clone();
+            Some((compiler.0)(&source).map_err(|error| {
+                LuaBridgeError::Api(format!(
+                    "prefab {} typed compile failed: {error}",
+                    prefab.name
+                ))
+            })?)
+        } else {
+            None
+        };
         let mut map = BTreeMap::new();
         let mut handles = Vec::with_capacity(prefab.entities.len());
         let mut names = BTreeMap::new();
         for (source_id, entity) in &prefab.entities {
-            let handle = Self::spawn_entity_components(
+            let typed_entity = typed_scene.as_ref().and_then(|typed| {
+                typed
+                    .entities
+                    .iter()
+                    .find(|typed_entity| typed_entity.id == *source_id)
+            });
+            let handle = Self::spawn_entity_components_with_typed(
                 state,
                 &entity.name,
                 &entity.components,
                 &entity.resources,
+                typed_entity,
             )?;
             map.insert(*source_id, handle);
             handles.push(handle);

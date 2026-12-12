@@ -34,7 +34,66 @@
 //! 宽容编译记一条诊断——两种编译都能被人看见。
 //!
 //! [`CodecError`]: 见 [`ComponentCodecRegistry::require`]
-use std::collections::BTreeMap;
+use std::{any::Any, collections::BTreeMap, sync::Arc};
+
+/// A parsed component value carried from scene compilation to runtime assembly.
+#[derive(Clone)]
+pub struct CompiledComponent {
+    value: Arc<dyn Any + Send + Sync>,
+    asset_paths: Vec<String>,
+}
+
+impl CompiledComponent {
+    fn new<T: Any + Send + Sync>(value: T, asset_paths: Vec<String>) -> Self {
+        Self {
+            value: Arc::new(value),
+            asset_paths,
+        }
+    }
+
+    #[must_use]
+    pub fn downcast_ref<T: Any>(&self) -> Option<&T> {
+        self.value.downcast_ref()
+    }
+
+    #[must_use]
+    pub fn asset_paths(&self) -> &[String] {
+        &self.asset_paths
+    }
+}
+
+impl std::fmt::Debug for CompiledComponent {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CompiledComponent")
+            .field("type_id", &self.value.type_id())
+            .field("asset_paths", &self.asset_paths)
+            .finish()
+    }
+}
+
+impl PartialEq for CompiledComponent {
+    fn eq(&self, other: &Self) -> bool {
+        self.value.type_id() == other.value.type_id() && self.asset_paths == other.asset_paths
+    }
+}
+
+/// Types whose serialized component payload can be compiled once at the scene boundary.
+pub trait ComponentPayload: Any + Send + Sync + Sized {
+    fn parse_component(value: &str) -> Result<Self, String>;
+
+    fn asset_paths(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+fn compile_payload<T: ComponentPayload>(value: &str) -> Result<CompiledComponent, String> {
+    let parsed = T::parse_component(value)?;
+    let asset_paths = parsed.asset_paths();
+    Ok(CompiledComponent::new(parsed, asset_paths))
+}
+
+type CompileFn = fn(&str) -> Result<CompiledComponent, String>;
 use std::sync::OnceLock;
 
 /// 一个表现层组件的编解码入口。
@@ -45,6 +104,7 @@ pub struct ComponentCodec {
     name: &'static str,
     validate: fn(&str) -> Result<(), String>,
     asset_paths: fn(&str) -> Vec<String>,
+    compile: Option<CompileFn>,
 }
 
 impl ComponentCodec {
@@ -55,6 +115,7 @@ impl ComponentCodec {
             name,
             validate,
             asset_paths: no_assets,
+            compile: None,
         }
     }
 
@@ -71,6 +132,13 @@ impl ComponentCodec {
         }
     }
 
+    /// Compile the payload into a reusable, typed runtime value.
+    #[must_use]
+    pub const fn with_typed_payload<T: ComponentPayload>(mut self) -> Self {
+        self.compile = Some(compile_payload::<T>);
+        self
+    }
+
     /// 组件名，与场景/Prefab 文件里写的那个名字逐字节相同。
     #[must_use]
     pub const fn name(&self) -> &'static str {
@@ -80,6 +148,17 @@ impl ComponentCodec {
     /// 校验载荷；`Err` 是**诊断原文**（归属 crate 的解析器错误，含行内定位信息）。
     pub fn validate(&self, value: &str) -> Result<(), String> {
         (self.validate)(value)
+    }
+
+    /// Validate and, when configured, compile the payload exactly once.
+    pub fn compile(&self, value: &str) -> Result<Option<CompiledComponent>, String> {
+        match self.compile {
+            Some(compile) => compile(value).map(Some),
+            None => {
+                self.validate(value)?;
+                Ok(None)
+            }
+        }
     }
 
     /// 这段载荷引用的源资源路径（默认空）。

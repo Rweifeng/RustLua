@@ -212,6 +212,14 @@ pub struct LuaParticleStream {
 /// 只把已有的工程根原样递过去，不认识具体资源类型。
 pub(crate) type ComponentApplier =
     Box<dyn Fn(&mut World, EntityId, &str, Option<&std::path::Path>) -> Result<(), String>>;
+pub(crate) type TypedComponentApplier = Box<
+    dyn Fn(
+        &mut World,
+        EntityId,
+        &crate::script::domain::scene::typed_scene::TypedComponent,
+        Option<&std::path::Path>,
+    ) -> Result<(), String>,
+>;
 
 /// 领域登记过的组件装配器（见 [`ComponentApplier`]）。
 ///
@@ -219,6 +227,21 @@ pub(crate) type ComponentApplier =
 #[derive(Default)]
 pub(crate) struct ComponentAppliers {
     entries: std::collections::BTreeMap<&'static str, ComponentApplier>,
+    typed_entries: std::collections::BTreeMap<&'static str, TypedComponentApplier>,
+}
+
+pub(crate) type SceneCompilerFn = dyn Fn(
+        &crate::script::domain::scene::scene::Scene,
+    ) -> Result<crate::script::domain::scene::typed_scene::TypedScene, String>
+    + 'static;
+
+#[derive(Clone)]
+pub(crate) struct TypedSceneCompiler(pub(crate) std::rc::Rc<SceneCompilerFn>);
+
+impl std::fmt::Debug for TypedSceneCompiler {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("TypedSceneCompiler(..)")
+    }
 }
 
 impl ComponentAppliers {
@@ -229,6 +252,14 @@ impl ComponentAppliers {
     pub(crate) fn get(&self, component: &str) -> Option<&ComponentApplier> {
         self.entries.get(component)
     }
+
+    pub(crate) fn insert_typed(&mut self, component: &'static str, applier: TypedComponentApplier) {
+        self.typed_entries.insert(component, applier);
+    }
+
+    pub(crate) fn get_typed(&self, component: &str) -> Option<&TypedComponentApplier> {
+        self.typed_entries.get(component)
+    }
 }
 
 impl std::fmt::Debug for ComponentAppliers {
@@ -236,6 +267,10 @@ impl std::fmt::Debug for ComponentAppliers {
         formatter
             .debug_struct("ComponentAppliers")
             .field("names", &self.entries.keys().collect::<Vec<_>>())
+            .field(
+                "typed_names",
+                &self.typed_entries.keys().collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -279,6 +314,8 @@ pub(crate) struct ScriptState {
     particles: ParticleSystem,
     /// 领域登记的组件装配器（见 [`ComponentAppliers`]）：本层按名字转交，不认识类型。
     component_appliers: ComponentAppliers,
+    /// Production scene compiler injected by the host composition root.
+    scene_compiler: Option<TypedSceneCompiler>,
     /// Lua 声明的 3D 连续发射器。宿主每帧快照后同步给渲染器的环形流；
     /// 与场景 `ParticleEmitter{rate>0,mode=gpu}` 共用同一条渲染通道。
     /// 脚本显式 `particles.stop_stream3d` 才移除——没有 TTL，避免每帧都要重新声明。

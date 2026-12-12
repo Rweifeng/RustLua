@@ -7,9 +7,19 @@
 //!
 //! **装表**：`engine::host::scene_codecs` 把 [`scene_codecs()`] 与渲染层/UI 层一起装表。
 
-use rustlua_component_codec::ComponentCodec;
+use rustlua_component_codec::{ComponentCodec, ComponentPayload};
 
 use crate::model::SpineSkeletonComponent;
+
+impl ComponentPayload for SpineSkeletonComponent {
+    fn parse_component(value: &str) -> Result<Self, String> {
+        Self::from_component_str(value).map_err(|error| error.to_string())
+    }
+
+    fn asset_paths(&self) -> Vec<String> {
+        self.asset_paths()
+    }
+}
 
 /// `SpineSkeleton`：`.spine` 清单 + 动画/皮肤/速度/缩放/深度/循环/开关/排序层/次序。
 ///
@@ -28,8 +38,9 @@ fn spine_assets(value: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-static SPINE_SKELETON: ComponentCodec =
-    ComponentCodec::new("SpineSkeleton", validate_spine).with_assets(spine_assets);
+static SPINE_SKELETON: ComponentCodec = ComponentCodec::new("SpineSkeleton", validate_spine)
+    .with_assets(spine_assets)
+    .with_typed_payload::<SpineSkeletonComponent>();
 
 /// 本 crate 负责的组件 codec（目前只有 `SpineSkeleton`）。
 #[must_use]

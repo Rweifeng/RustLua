@@ -1112,8 +1112,11 @@ fn sample_project_scenes_cover_every_runtime_component() {
     let mut missing = Vec::new();
     for component in ComponentId::ALL {
         let name = component.as_str();
-        // 组件行形如 `component\t<实体 id>\t<组件名>\t<载荷>`。
-        if !text.contains(&format!("\t{name}\t")) {
+        // 组件行形如 `component\t<实体 id>\t<组件名>\t<载荷>`；**空载荷的标记组件**
+        // （如 `Persistent`）按规范不写尾随制表符，行尾就是组件名，所以两种形态都算。
+        let inline = format!("\t{name}\t");
+        let at_line_end = format!("\t{name}");
+        if !text.contains(&inline) && !text.lines().any(|line| line.ends_with(&at_line_end)) {
             missing.push(name);
         }
     }

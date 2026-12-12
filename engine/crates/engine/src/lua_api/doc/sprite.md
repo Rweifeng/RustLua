@@ -8,7 +8,7 @@
 
 ## `sprite.get(id: i64)`
 
-> 绑定：`engine/crates/rustlua-render/src/renderable_lua.rs:370`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-render/src/renderable_lua.rs:372`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 

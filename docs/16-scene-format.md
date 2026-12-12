@@ -6,6 +6,22 @@
 
 当前支持版本为 `2`。
 
+## 加载与运行时契约（M92-01）
+
+- `.scene` 文本是持久化真源；`RuntimeScene` 在装配前将 Scene v2 严格编译为 `TypedScene`，并把同一快照交给实体和 Prefab 装配器。编译失败时不创建半成品实体；Lua `scene.load` 会先编译目标场景，失败时保留当前 World。
+- 已知组件由 `ComponentId` 与 builtin schema 对拍；字段解析由组件归属 crate 的 parser/codec 完成。typed codec 在边界解析一次，运行时 applier 消费已编译值；文本载荷仍保留用于保存、迁移和诊断。
+- 未知 Lua/平台扩展组件不会被推断成引擎组件；它们留在原始 Scene/Prefab 数据中，由扩展自己的装配入口处理。已知组件缺 codec 或载荷非法是硬错误，不静默丢弃。
+- 表现层 `Opaque` 是依赖方向上的类型擦除包装，不表示运行时只拿字符串：其中携带原文、已解析 payload 和资源引用。未配置资源库或资源未登记时 `AssetId=None`，不得伪造 ID。
+- `AssetId` 是资源数据库中的工程身份；`AssetHandle` 是运行期跨帧句柄，两者语义不同，不互相替代。运行时缓存仍由 AssetHandle 管理。
+- **贴图身份在装载边界确定**：`RuntimeScene` 建完世界后把每个 `Sprite` 的贴图路径登记成 `AssetHandle` 并写回 `SpriteAsset`；帧提取按句柄登记本帧资源，稳态帧不再按路径查表。运行期 `sprite.set`、脚本 spawn、Prefab 运行期实例产生的 `SpriteAsset` 句柄为空，由提取侧按路径补登记——"句柄为空"只表示**尚未解析**，不表示资源不存在。
+- **句柄失效必须退回路径**：资源释放后下标会复用，旧句柄指向的是别人的贴图；因此提取侧先判存活再使用，判死就重新按路径登记并拿到新世代。`AssetHandle` 因此是加速档，不是资源存在性的判据。
+- 示例工程必须覆盖 `ComponentId::ALL` 的每个组件名（`host::sample_project` 的覆盖率门）：新增运行时组件时，除 codec 与 applier 外还要在 `examples/game_api` 的场景里留下一条可运行的组件行。
+- **空载荷不写尾随制表符**：组件行是 `component\t<实体 id>\t<组件名>[\t<载荷>]`，载荷省略即空载荷（标记组件，如 `Persistent`）。写侧省略最后一列，读侧同时接受旧的「空载荷 + 尾随制表符」写法——否则任何带标记组件的工程文件每行都带尾随空白，`git diff --check` 会在作者没做错任何事时判红。
+- 普通加载不自动迁移旧版本。两个迁移入口的能力不同，别互相代替：
+  - `rustlua_scene::scene_migration`（编辑器的空间迁移命令）：先 dry-run；写模式先备份 `<file>.bak`（已存在则不覆盖）、原子写、写回前复核源字节未被外部修改，并提供 `restore` 回滚。
+  - `cargo run -p editor --example migrate_project`（一次性组件改名：`Transform3D`→`Transform`、旧相机名）：先 dry-run；`--write` 写回前同样复核源字节（被外部改过就拒绝覆盖）并做"写出去能原样读回"的自检，但**不保留 `.bak`**——需要备份/回滚时用上面那条。
+  - 两个入口都会跳过并点名"不是实体文档"的 `.prefab`（例如 `kind=effect` 的特效预设）：它们与实体预制体共用扩展名，但没有坏。
+
 ## 版本
 
 - 当前版本是 `2`，包含 2D 组件、3D 组件和分离的 `UiLayout`。

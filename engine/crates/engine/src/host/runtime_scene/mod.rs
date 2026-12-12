@@ -202,7 +202,9 @@ impl FrameExtractInput {
 pub(crate) struct TextureIdentities {
     assets: std::cell::RefCell<AssetStore<AssetRecord>>,
     paths: Vec<String>,
-    lookup: HashMap<String, u32>,
+    /// 本帧去重表。键是**跨帧句柄**而不是路径：调用方已经持有句柄时（场景装载时
+    /// 登记过的那批精灵），这里只做一次 u64 比较，不再把路径字符串哈希一遍。
+    lookup: HashMap<AssetHandle, u32>,
     handles: Vec<AssetHandle>,
 }
 
@@ -228,14 +230,39 @@ impl TextureIdentities {
     /// 身份表（跨帧）与路径表（本帧）各查一次哈希、都是 O(1)：批量精灵档不会因为引入
     /// 身份而多出线性扫描。
     pub(crate) fn id_of(&mut self, path: &str) -> u32 {
-        if let Some(index) = self.lookup.get(path) {
+        let handle = self.intern_asset(path, ResourceKind::from_path(path));
+        self.id_of_handle(handle, path)
+    }
+
+    /// 优先按**已知句柄**登记本帧资源；句柄缺失或已失效时退回按路径登记。
+    ///
+    /// 走这条路的调用方（帧提取的 `SpriteAsset`）在场景装载时已经解析过一次身份，
+    /// 因此稳态帧不需要把路径字符串再哈希一遍——`docs/54 §4.4` 要求的"运行帧不再做
+    /// 资源路径查找"在 2D 贴图这条链上到此为止。
+    ///
+    /// 句柄失效（资源被释放、世代前进）必须退回路径：拿旧句柄继续画等于把**别人**的
+    /// 资源贴到这张精灵上，那是这个模块开头点名的"最危险的一类错误"。
+    pub(crate) fn id_of_resolved(&mut self, handle: Option<AssetHandle>, path: &str) -> u32 {
+        match handle {
+            Some(handle) if self.is_live(handle) => self.id_of_handle(handle, path),
+            _ => self.id_of(path),
+        }
+    }
+
+    /// 句柄在当前身份表里是否仍然指向一条活资源。
+    pub(crate) fn is_live(&self, handle: AssetHandle) -> bool {
+        self.assets.borrow().get(handle).is_some()
+    }
+
+    /// 本帧表里按句柄去重；路径只在**本帧首次**出现时分配。
+    fn id_of_handle(&mut self, handle: AssetHandle, path: &str) -> u32 {
+        if let Some(index) = self.lookup.get(&handle) {
             return *index;
         }
-        let handle = self.intern_asset(path, ResourceKind::from_path(path));
         let index = self.paths.len() as u32;
         self.paths.push(path.to_owned());
         self.handles.push(handle);
-        self.lookup.insert(path.to_owned(), index);
+        self.lookup.insert(handle, index);
         index
     }
 
@@ -391,6 +418,9 @@ pub type StagedMotionBatch = (
 );
 
 pub struct RuntimeScene {
+    /// 加载边界编译后的 TypedScene。运行时装配必须以它为已校验快照；未知/自定义组件
+    /// 的原始逃生通道仍保留在磁盘 Scene 和 Lua 动态组件边界，不进此 typed 快照。
+    pub(crate) typed_scene: rustlua_scene::typed_scene::TypedScene,
     /// Lua 桥。**crate 内可见**：工程级门（`host::sample_project`）要用它驱动
     /// `on_click` / `scene.load` / 控制台表达式，验证示例工程的菜单与演示真的能跑；
     /// 对外仍然只暴露 `RuntimeScene` 自己的方法。

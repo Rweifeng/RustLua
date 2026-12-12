@@ -67,7 +67,7 @@ fn spawned_sprite(runtime: &mut LuaRuntime) -> (String, Sprite) {
             .expect("SpriteAsset 应随图集引用落进世界");
         let asset = world.get::<SpriteAsset>(id).unwrap().unwrap();
         let sprite = *world.get::<Sprite>(id).unwrap().unwrap();
-        (asset.0.clone(), sprite)
+        (asset.path().to_owned(), sprite)
     })
 }
 

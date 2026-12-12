@@ -142,7 +142,7 @@ advisory DB，默认不进全量门；用 `verify.ps1 -Security` 或 CI 的 `sec
   **52 个模块表 / 446 个 Lua 函数**（这个数由 `scripts/docgen/gen-lua-api-docs.js --check`、
   `scripts/verify/check-doc-claims.mjs` 与覆盖率门自动守，不靠人记；1.3 版核对时把 README 里过期的
   40/270 改正，2026-10-27 又把 283 校正为 313，2026-10-28 随 `nav` 模块校正为 319，
-  2026-10-29 随 `net.now()` 校正为 328）/ 32 个运行时组件全部有演示；引擎新增一个
+  2026-10-29 随 `net.now()` 校正为 328）/ 37 个运行时组件全部有演示；引擎新增一个
   Lua 函数，示例工程不补演示就会被覆盖率门判红。
   3.0（2026-11-17）在 2.0 的分步 Lab 上补**能力图谱**（`scripts/capabilities.lua`，64 条能力 /
   8 个分组，按 A 在入口菜单打开）与**渲染/UI 展廊**（地形/水面/PBR/体素、Shader Graph

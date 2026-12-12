@@ -28,6 +28,32 @@ fn runtime_with_one_declared_entity() -> RuntimeScene {
     RuntimeScene::from_scene_edit(None, scene).expect("runtime scene")
 }
 
+/// 加载边界必须拒绝已知组件的非法载荷，不能在实例化后再靠各模块静默退化。
+#[test]
+fn runtime_scene_rejects_invalid_typed_component_at_load_boundary() {
+    let mut scene = Scene::new("invalid-typed-component");
+    let id = rustlua_scene::scene::SceneEntityId(1);
+    scene.add_entity(id, "BrokenSprite", None).unwrap();
+    scene
+        .entities
+        .get_mut(&id)
+        .unwrap()
+        .components
+        .insert("Sprite".into(), "texture=;size=bad".into());
+
+    let error = match RuntimeScene::from_scene_edit(None, scene) {
+        Ok(_) => panic!("非法 Sprite 不应通过 RuntimeScene 初始化"),
+        Err(error) => error,
+    };
+    let message = error.to_string();
+    assert!(
+        message.contains("TypedScene 编译失败")
+            || message.contains("非法")
+            || message.contains("Sprite"),
+        "诊断应点名 TypedScene 或 Sprite，实际是: {message}"
+    );
+}
+
 fn console(runtime: &mut RuntimeScene, source: &str) {
     runtime
         .with_script(|script| script.execute_console(source))

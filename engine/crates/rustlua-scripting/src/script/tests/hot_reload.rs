@@ -258,6 +258,10 @@ fn scene_transition_rearms_entity_spawn_for_reused_slots() {
 
     let mut runtime = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
     runtime.set_project_root(root.clone());
+    runtime.set_scene_compiler(|scene| {
+        rustlua_scene::typed_scene::TypedScene::compile_v2(scene)
+            .map_err(|diagnostics| format!("{} diagnostics", diagnostics.len()))
+    });
     runtime.instantiate_scene(&first).unwrap();
     assert_eq!(runtime.call_entity_scripts(0.0).unwrap(), 1);
 
@@ -309,6 +313,118 @@ fn scene_transition_rearms_entity_spawn_for_reused_slots() {
         .get("spawn_count")
         .expect("读取 spawn_count");
     assert_eq!(spawn_count, 2, "两个场景应各触发一次 on_spawn");
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn failed_scene_compile_keeps_the_current_world_alive() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "rustlua-scene-compile-atomic-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir_all(root.join("scenes")).unwrap();
+    let mut next = rustlua_scene::scene::Scene::new("next");
+    next.add_entity(rustlua_scene::scene::SceneEntityId(2), "Next", None)
+        .unwrap();
+    next.save(root.join("scenes/next.scene")).unwrap();
+
+    let mut current = rustlua_scene::scene::Scene::new("current");
+    current
+        .add_entity(rustlua_scene::scene::SceneEntityId(1), "Current", None)
+        .unwrap();
+    current
+        .entities
+        .get_mut(&rustlua_scene::scene::SceneEntityId(1))
+        .unwrap()
+        .components
+        .insert(
+            "Transform".into(),
+            "position=1,2,0;rotation=0,0,0,1;scale=1,1,1".into(),
+        );
+
+    let mut runtime = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
+    runtime.set_project_root(root.clone());
+    runtime.instantiate_scene(&current).unwrap();
+    let previous_id = runtime
+        .with_world(|world| world.entities_with::<Transform>().into_iter().next())
+        .expect("current scene entity exists");
+    runtime.set_scene_compiler(|_| Err("intentional compile rejection".to_owned()));
+    runtime.state.borrow_mut().scene_pending_load = Some("next".to_owned());
+
+    let result = runtime.process_scene_transition();
+    assert!(
+        result.is_err(),
+        "typed compile failure must reject scene transition"
+    );
+    assert!(
+        runtime.with_world(|world| world.is_alive(previous_id)),
+        "compile failure must leave the previous ECS world intact"
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
+/// 实体真正从世界消失时必须调用一次 `on_despawn(id)`，不能只剪掉脚本请求缓存。
+#[test]
+fn entity_script_despawn_calls_on_despawn_once() {
+    let root = std::env::temp_dir().join(format!("rustlua-entity-despawn-{}", std::process::id()));
+    let scripts = root.join("scripts");
+    fs::create_dir_all(&scripts).unwrap();
+    fs::write(
+        scripts.join("probe.lua"),
+        "despawned = {}\n\
+         function on_spawn(id) spawn_count = (spawn_count or 0) + 1 end\n\
+         function on_despawn(id) despawned[id] = true end\n",
+    )
+    .unwrap();
+
+    let mut scene = rustlua_scene::scene::Scene::new("entity-despawn");
+    let id = rustlua_scene::scene::SceneEntityId(1);
+    scene.add_entity(id, "Probe", None).unwrap();
+    scene.entities.get_mut(&id).unwrap().components.insert(
+        "Transform".into(),
+        "position=0,0,0;rotation=0,0,0,1;scale=1,1,1".into(),
+    );
+    scene
+        .entities
+        .get_mut(&id)
+        .unwrap()
+        .components
+        .insert("Script".into(), "file=scripts/probe.lua".into());
+
+    let mut runtime = LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).unwrap();
+    runtime.set_project_root(root.clone());
+    runtime.instantiate_scene(&scene).unwrap();
+    runtime.call_entity_scripts(0.016).unwrap();
+
+    let entity_id = runtime
+        .with_world(|world| {
+            world
+                .entities_with::<rustlua_ecs::transform::Transform>()
+                .first()
+                .copied()
+        })
+        .expect("脚本实体存在");
+    runtime.with_world_mut(|world| world.despawn(entity_id).expect("销毁脚本实体"));
+    runtime.call_entity_scripts(0.016).unwrap();
+
+    let despawned_table: mlua::Table = runtime
+        .entity_scripts
+        .get("scripts/probe.lua")
+        .expect("实体脚本已加载")
+        .lua
+        .globals()
+        .get("despawned")
+        .expect("读取 despawned 表");
+    let despawned: bool = despawned_table
+        .get(crate::script::values::entity_lua_id(entity_id))
+        .unwrap_or(false);
+    assert!(despawned, "on_despawn 应收到被销毁实体的 Lua句柄");
 
     let _ = fs::remove_dir_all(root);
 }

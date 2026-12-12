@@ -38,3 +38,19 @@ fn every_component_id_the_runtime_knows_has_a_schema() {
     );
     assert!(registry.contains_key("ParticleEmitter"));
 }
+
+#[test]
+fn every_builtin_schema_has_a_typed_scene_component_id() {
+    let registry = builtin_registry();
+    let known: std::collections::BTreeSet<&str> =
+        ComponentId::ALL.iter().map(|id| id.as_str()).collect();
+    let missing: Vec<&str> = registry
+        .keys()
+        .copied()
+        .filter(|name| !known.contains(name))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "builtin component schemas without ComponentId/typed compiler entry: {missing:?}"
+    );
+}

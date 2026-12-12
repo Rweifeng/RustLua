@@ -13,6 +13,7 @@ use rustlua_render::render_settings::{
 };
 use rustlua_render::runtime_gpu::EnvironmentRenderer;
 use rustlua_scene::scene::Scene;
+use rustlua_scene::typed_scene::{ComponentId, TypedComponent, TypedScene};
 
 use super::RuntimeScene;
 
@@ -70,6 +71,30 @@ pub struct EnvironmentReport {
     pub error: Option<String>,
 }
 
+/// 场景里第一个 `Environment` 组件（按实体 id 顺序，决定确定性）。
+#[must_use]
+pub fn environment_payload(scene: &Scene) -> Option<String> {
+    scene
+        .entities
+        .values()
+        .find_map(|entity| entity.components.get("Environment").cloned())
+}
+
+/// 按**源串**解析环境：没有 typed 快照、或快照里没有这个组件时使用。
+///
+/// 这是 `load_typed` 的回退档，不是测试专用：宽容编译（编辑器场景视图）会把非法
+/// `Environment` 从 typed 快照里丢掉，此时只有源串还留着作者的原文。行为与旧实现一致
+/// ——声明了但坏掉时返回**带 `error` 的报告**，而不是 `None`（`None` 的含义是"没声明"，
+/// 两者混同会让"写错了"看起来像"没写"）。
+#[must_use]
+pub fn load(project_root: Option<&Path>, scene: &Scene) -> Option<RuntimeSceneEnvironment> {
+    let source = environment_payload(scene)?;
+    match EnvironmentComponent::from_component_str(&source) {
+        Ok(component) => Some(load_component(project_root, source, component)),
+        Err(error) => Some(invalid_environment_report(source, error.to_string())),
+    }
+}
+
 impl EnvironmentReport {
     /// 人类可读的一行状态（日志/面板）。
     #[must_use]
@@ -84,19 +109,59 @@ impl EnvironmentReport {
     }
 }
 
-/// 场景里第一个 `Environment` 组件（按实体 id 排序，决定确定性）。
-#[must_use]
-pub fn environment_payload(scene: &Scene) -> Option<String> {
-    scene
+pub fn load_typed(
+    project_root: Option<&Path>,
+    scene: &Scene,
+    typed_scene: &TypedScene,
+) -> Option<RuntimeSceneEnvironment> {
+    // 快照里没有这个组件时退回源串解析：宽容编译会把非法 `Environment` 丢掉，
+    // 而"写错了"必须在报告里看得见（否则等价于静默没有环境）。
+    let Some(entity) = typed_scene
         .entities
-        .values()
-        .find_map(|entity| entity.components.get("Environment").cloned())
+        .iter()
+        .find(|entity| entity.components.contains_key(&ComponentId::Environment))
+    else {
+        return load(project_root, scene);
+    };
+    let Some(source) = scene
+        .entities
+        .get(&entity.id)
+        .and_then(|entity| entity.components.get("Environment").cloned())
+    else {
+        return load(project_root, scene);
+    };
+    let component = match entity.components.get(&ComponentId::Environment) {
+        Some(TypedComponent::Opaque {
+            compiled: Some(compiled),
+            ..
+        }) => compiled
+            .downcast_ref::<EnvironmentComponent>()
+            .cloned()
+            .ok_or_else(|| "Environment typed payload has an unexpected type".to_owned()),
+        _ => Err("Environment typed payload is missing".to_owned()),
+    };
+    match component {
+        Ok(component) => Some(load_component(project_root, source, component)),
+        Err(error) => Some(invalid_environment_report(source, error)),
+    }
 }
 
-/// 解析 + 读取 + 解码。没有声明时返回 `None`；声明了但坏掉时返回带 `error` 的报告。
-#[must_use]
-pub fn load(project_root: Option<&Path>, scene: &Scene) -> Option<RuntimeSceneEnvironment> {
-    let source = environment_payload(scene)?;
+fn invalid_environment_report(source: String, error: String) -> RuntimeSceneEnvironment {
+    RuntimeSceneEnvironment {
+        source,
+        component: None,
+        resolved_path: String::new(),
+        asset: None,
+        lighting: None,
+        error: Some(format!("Environment 组件无效：{error}")),
+    }
+}
+
+fn load_component(
+    project_root: Option<&Path>,
+    source: String,
+    component: EnvironmentComponent,
+) -> RuntimeSceneEnvironment {
     let mut report = RuntimeSceneEnvironment {
         source: source.clone(),
         component: None,
@@ -105,18 +170,11 @@ pub fn load(project_root: Option<&Path>, scene: &Scene) -> Option<RuntimeSceneEn
         lighting: None,
         error: None,
     };
-    let component = match EnvironmentComponent::from_component_str(&source) {
-        Ok(component) => component,
-        Err(error) => {
-            report.error = Some(format!("Environment 组件无效：{error}"));
-            return Some(report);
-        }
-    };
     report.resolved_path = component.resolved_rlenv_path();
     report.component = Some(component.clone());
     let Some(root) = project_root else {
         report.error = Some("没有工程根目录，无法读取环境资产".to_owned());
-        return Some(report);
+        return report;
     };
     let absolute = root.join(&report.resolved_path);
     let bytes = read_bytes(&absolute).map_err(|error| error.to_string());
@@ -124,14 +182,14 @@ pub fn load(project_root: Option<&Path>, scene: &Scene) -> Option<RuntimeSceneEn
         Ok(bytes) => bytes,
         Err(error) => {
             report.error = Some(format!("读取 {} 失败：{error}", absolute.display()));
-            return Some(report);
+            return report;
         }
     };
     let asset = match EnvironmentAsset::decode(&bytes) {
         Ok(asset) => asset,
         Err(error) => {
             report.error = Some(format!("{} 不是合法的 .rlenv：{error}", absolute.display()));
-            return Some(report);
+            return report;
         }
     };
     let lighting = EnvironmentLighting {
@@ -143,7 +201,7 @@ pub fn load(project_root: Option<&Path>, scene: &Scene) -> Option<RuntimeSceneEn
     };
     report.asset = Some(asset);
     report.lighting = Some(lighting);
-    Some(report)
+    report
 }
 
 /// 桌面走文件系统、Web/发布包走 VFS（与工程脚本的存在性判断同一口径）。

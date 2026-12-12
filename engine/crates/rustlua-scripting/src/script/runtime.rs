@@ -217,6 +217,36 @@ impl LuaRuntime {
             .insert(component, Box::new(install));
     }
 
+    /// Register the typed counterpart used by precompiled Scene/Prefab payloads.
+    /// Raw appliers remain the compatibility path for runtime-created entities.
+    pub fn add_typed_component_applier<F>(&mut self, component: &'static str, install: F)
+    where
+        F: Fn(
+                &mut World,
+                EntityId,
+                &crate::script::domain::scene::typed_scene::TypedComponent,
+                Option<&Path>,
+            ) -> Result<(), String>
+            + 'static,
+    {
+        self.state
+            .borrow_mut()
+            .component_appliers
+            .insert_typed(component, Box::new(install));
+    }
+
+    /// Install the host-owned compiler used by subsequent runtime scene transitions.
+    pub fn set_scene_compiler<F>(&mut self, compile: F)
+    where
+        F: Fn(
+                &crate::script::domain::scene::scene::Scene,
+            ) -> Result<crate::script::domain::scene::typed_scene::TypedScene, String>
+            + 'static,
+    {
+        self.state.borrow_mut().scene_compiler =
+            Some(crate::script::TypedSceneCompiler(std::rc::Rc::new(compile)));
+    }
+
     pub fn execute_project_script(&mut self, path: &Path) -> Result<(), LuaBridgeError> {
         let source = read_project_script(path)?;
         let candidate = match self.load_candidate(path, &source) {
@@ -329,7 +359,7 @@ impl LuaRuntime {
     /// 因此既有工程与无工程根的诊断模式一字未改。有脚本却没有工程根时报错——那说明场景声明了
     /// 一个无法解析的路径，静默跳过只会让"脚本没跑"变成谜题。
     pub fn sync_entity_scripts(&mut self) -> Result<usize, LuaBridgeError> {
-        self.refresh_entity_script_requests();
+        self.refresh_entity_script_requests()?;
         if self.entity_script_requests.is_empty() {
             return Ok(0);
         }
@@ -398,7 +428,7 @@ impl LuaRuntime {
     pub fn call_entity_scripts(&mut self, delta_seconds: f32) -> Result<usize, LuaBridgeError> {
         self.sync_entity_scripts()?;
         // `sync_entity_scripts` 内部已刷新过缓存；这里再确认一次（修订号没变则零成本）。
-        self.refresh_entity_script_requests();
+        self.refresh_entity_script_requests()?;
         let mut called = 0;
         for (id, file) in &self.entity_script_requests {
             let Some(state) = self.entity_scripts.get(file) else {
@@ -454,7 +484,7 @@ impl LuaRuntime {
             }
             let (lua, fingerprint) = self.load_entity_script(&path, &file)?;
             self.entity_scripts
-                .insert(file, EntityScriptState { lua, fingerprint });
+                .insert(file.clone(), EntityScriptState { lua, fingerprint });
             reloaded += 1;
         }
         Ok(reloaded)
@@ -472,15 +502,15 @@ impl LuaRuntime {
     ///
     /// 失效判据是 `World::revision`：只有组件结构（insert/remove/despawn）变化才会重建。
     /// 稳态（脚本实体不增不减）下本函数是 O(1)，此前是每帧 O(n log n) 的全量遍历 + 排序。
-    fn refresh_entity_script_requests(&mut self) {
+    fn refresh_entity_script_requests(&mut self) -> Result<(), LuaBridgeError> {
         // P1 ⑤-7：世界是能力单元，先取句柄副本再借用（借不到只可能是重入，直接跳过本帧）。
         let handle = self.state.borrow().world.clone();
         let Ok(world) = handle.borrow() else {
-            return;
+            return Ok(());
         };
         let revision = world.revision();
         if revision == self.entity_script_requests_revision {
-            return;
+            return Ok(());
         }
         let mut requests: Vec<(EntityId, String)> = Vec::new();
         world.for_each::<crate::script::domain::ecs::entity_script::EntityScript>(|id, script| {
@@ -490,6 +520,34 @@ impl LuaRuntime {
         });
         drop(world);
         requests.sort_by_key(|(id, _)| *id);
+
+        let removed = self
+            .entity_script_requests
+            .iter()
+            .filter(|(id, file)| {
+                !requests
+                    .iter()
+                    .any(|(next_id, next_file)| next_id == id && next_file == file)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for (id, file) in removed {
+            if !self.entity_scripts_spawned.remove(&id) {
+                continue;
+            }
+            let Some(script) = self.entity_scripts.get(&file) else {
+                continue;
+            };
+            match call_entity_hook(&script.lua, "on_despawn", id, None, Path::new(&file)) {
+                Ok(()) => {
+                    self.guard
+                        .borrow_mut()
+                        .record_success(BudgetSlot::Entity(id, EntityHook::Despawn));
+                }
+                Err(error) => self.contain_entity_hook(id, EntityHook::Despawn, error)?,
+            }
+        }
+
         // 消亡实体的容错预算在这里剪掉：`EntityId` 的槽位会被复用、generation 每次都不同，
         // 不剪就是"每生成一次实体泄漏一条预算"。
         self.guard
@@ -497,6 +555,31 @@ impl LuaRuntime {
             .prune_entities(requests.iter().map(|(id, _)| id));
         self.entity_script_requests = requests;
         self.entity_script_requests_revision = revision;
+        Ok(())
+    }
+
+    /// 场景切换或明确销毁世界前，给仍存活实体调用一次 `on_despawn(id)`。
+    /// 调用结果遵循与其它每实体钩子相同的容错策略；成功只清空该实体的状态。
+    pub(crate) fn despawn_all_entity_scripts(&mut self) -> Result<(), LuaBridgeError> {
+        let requests = std::mem::take(&mut self.entity_script_requests);
+        for (id, file) in requests {
+            if !self.entity_scripts_spawned.remove(&id) {
+                continue;
+            }
+            let Some(script) = self.entity_scripts.get(&file) else {
+                continue;
+            };
+            match call_entity_hook(&script.lua, "on_despawn", id, None, Path::new(&file)) {
+                Ok(()) => {
+                    self.guard
+                        .borrow_mut()
+                        .record_success(BudgetSlot::Entity(id, EntityHook::Despawn));
+                }
+                Err(error) => self.contain_entity_hook(id, EntityHook::Despawn, error)?,
+            }
+        }
+        self.entity_script_requests_revision = u64::MAX;
+        Ok(())
     }
 
     /// 分发一个运行时实体事件（E03-3）。事件只投给**该实体自己的**脚本；没有脚本、

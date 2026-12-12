@@ -1,5 +1,6 @@
 //! CPU-side Sprite geometry generation for the 2D renderer.
 
+use rustlua_assets::asset_handle::AssetHandle;
 use rustlua_camera::camera::{Camera2D, CoordinateError, OrthoTerms, Viewport};
 use rustlua_ecs::transform::Transform;
 use rustlua_math::math2d::Vec2;
@@ -41,14 +42,64 @@ pub struct SpriteVertex {
 /// The asset path of the texture a sprite renders with, from the scene's
 /// `Sprite` component value. The host renderer resolves it against the project
 /// root and samples it with the sprite's UVs.
+///
+/// `handle` 是**加载边界**解析出的运行时身份（docs/54 §4.4）：场景装载时
+/// `RuntimeScene` 用同一张跨帧身份表登记一次并写回这里，帧提取于是可以直接按
+/// 句柄登记本帧资源，不必每帧把路径再哈希一遍。
+///
+/// `None` 有四种正常来源，且**都不等于"没有贴图"**：运行期 `sprite.set` 换了贴图、
+/// 脚本 `entity.spawn` 新建的实体、预制体运行期实例、身份表释放过该资源。
+/// 提取侧遇到 `None` 会按路径补登记（并拿到当前世代），所以句柄只是加速档，
+/// 不是资源是否存在的判据。
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SpriteAsset(pub String);
+pub struct SpriteAsset {
+    path: String,
+    handle: Option<AssetHandle>,
+}
 
 impl SpriteAsset {
+    /// 只带路径的贴图引用：身份尚未解析（或已被改动作废）。
+    #[must_use]
+    pub fn new(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            handle: None,
+        }
+    }
+
+    /// 已解析出运行时身份的贴图引用（装载边界用）。
+    #[must_use]
+    pub fn with_handle(path: impl Into<String>, handle: AssetHandle) -> Self {
+        Self {
+            path: path.into(),
+            handle: Some(handle),
+        }
+    }
+
     /// Returns the asset path this sprite samples.
     #[must_use]
     pub fn path(&self) -> &str {
-        &self.0
+        &self.path
+    }
+
+    /// 跨帧稳定的运行时身份；`None` = 尚未解析。
+    #[must_use]
+    pub fn handle(&self) -> Option<AssetHandle> {
+        self.handle
+    }
+
+    /// 写入装载边界解析出的身份。
+    pub fn set_handle(&mut self, handle: AssetHandle) {
+        self.handle = Some(handle);
+    }
+
+    /// 作废身份：贴图被运行期改动后必须调用，否则会拿旧句柄去画新路径的图。
+    ///
+    /// 目前所有改贴图的入口（`sprite.set`、程序化贴图）都是**新建** `SpriteAsset`
+    /// 而不是改字段，因此这条没有调用点；留着是为了让"改路径忘了清句柄"这件事
+    /// 有一个语义明确的出口，而不是让人直接写 `handle = None`。
+    pub fn clear_handle(&mut self) {
+        self.handle = None;
     }
 }
 

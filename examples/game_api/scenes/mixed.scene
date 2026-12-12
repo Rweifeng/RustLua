@@ -16,3 +16,13 @@ component	5	Transform	position=2.500000000,0.000000000,0.000000000;rotation=0.00
 entity	6	Veil
 component	6	Sprite	texture=assets/textures/red-1x1.png;size=2x2;pivot=0.500,0.500;tint=1.000,1.000,1.000,0.500;sorting_layer=default;order=0;z=0
 component	6	Transform	position=0.000000000,1.500000000,0.000000000;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1.000000000,1.000000000,1.000000000
+# `.anim` 片段播放（`AnimationPlayer`）：`frames=2` 声明贴图是 1×2 横排子区域，
+# 片段里的 `Sprite.region` 轨道按 `interp=step` 在 0/1 之间切换，`looped=true` 让它循环。
+# 片段路径相对工程根，与 `Sprite.texture` 同一套解析口径。
+entity	7	AnimClipPlayer
+component	7	Sprite	texture=assets/textures/player.png;size=1x1;pivot=0.500,0.500;tint=1.000,1.000,1.000,1.000;sorting_layer=default;order=0;z=0
+component	7	AnimationPlayer	clip=assets/anims/sprite_flip.anim;autoplay=true;looped=true;speed=1;frames=2
+# 可见层遮罩：位图，默认 `0xFFFFFFFF`（全可见）。只保留层 1 时，宿主用 RenderView
+# 遮掉其它层这个实体会跟着消失；不声明 = 全可见，所以既有场景一字不改。
+component	7	Visibility	layers=1
+component	7	Transform	position=0.000000000,0.000000000,0.000000000;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1.000000000,1.000000000,1.000000000

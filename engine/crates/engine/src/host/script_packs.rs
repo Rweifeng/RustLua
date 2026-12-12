@@ -35,9 +35,24 @@ use rustlua_ecs::entity::EntityId;
 use rustlua_ecs::world::World;
 use rustlua_lua_api::Handle;
 use rustlua_physics::physics_state::PhysicsState;
+use rustlua_scene::typed_scene::TypedComponent;
 use rustlua_scripting::script::LuaRuntime;
 use std::path::Path;
 use std::rc::Rc;
+
+fn opaque_payload<T: Clone + std::any::Any>(component: &TypedComponent) -> Result<T, String> {
+    let TypedComponent::Opaque {
+        compiled: Some(compiled),
+        ..
+    } = component
+    else {
+        return Err("typed payload is missing".to_owned());
+    };
+    compiled
+        .downcast_ref::<T>()
+        .cloned()
+        .ok_or_else(|| "typed payload has an unexpected component type".to_owned())
+}
 
 /// 宿主需要留着自己驱动的那部分领域句柄。
 ///
@@ -114,6 +129,15 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
             Ok(())
         },
     );
+    script.add_typed_component_applier("Camera", |world, id, component, _| {
+        let TypedComponent::Camera(camera) = component else {
+            return Err("typed Camera payload is missing".to_owned());
+        };
+        world
+            .insert(id, *camera)
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    });
 
     // ③ 切场景：选中项记的是实体 id，换世界后必须作废（控制器与每帧快照保留）。
     let transition = camera.clone();
@@ -144,10 +168,48 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
             .map_err(|error| error.to_string())?;
         Ok(())
     });
+    script.add_typed_component_applier("Animation", |world, id, component, _| {
+        let TypedComponent::Animation(machine) = component else {
+            return Err("typed Animation payload is missing".to_owned());
+        };
+        world
+            .insert(id, machine.clone())
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    });
     script.add_component_applier("AnimationPlayer", |world, id, value, project_root| {
         let mut player =
             rustlua_animation::animation_player::AnimationPlayer::from_component_str(value)
                 .map_err(|error| error.to_string())?;
+        let root = project_root
+            .ok_or_else(|| "needs a project root to load its AnimationPlayer clip".to_owned())?;
+        let clip_path = root.join(player.clip_path());
+        let text = rustlua_infra::vfs::read_resource(&clip_path)
+            .and_then(|bytes| {
+                String::from_utf8(bytes)
+                    .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+            })
+            .map_err(|error| {
+                format!(
+                    "AnimationPlayer failed to read {}: {error}",
+                    player.clip_path()
+                )
+            })?;
+        let clip = rustlua_animation::anim_asset::AnimClip::from_text(player.clip_path(), &text)
+            .map_err(|error| format!("invalid clip {}: {error}", player.clip_path()))?;
+        player.attach_clip(clip).map_err(|error| {
+            format!("AnimationPlayer cannot use {}: {error}", player.clip_path())
+        })?;
+        world
+            .insert(id, player)
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    });
+    script.add_typed_component_applier("AnimationPlayer", |world, id, component, project_root| {
+        let TypedComponent::AnimationPlayer(descriptor) = component else {
+            return Err("typed AnimationPlayer payload is missing".to_owned());
+        };
+        let mut player = descriptor.clone();
         let root = project_root
             .ok_or_else(|| "needs a project root to load its AnimationPlayer clip".to_owned())?;
         let clip_path = root.join(player.clip_path());
@@ -180,6 +242,20 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
             .ok_or_else(|| "needs a project root to load its Animation3D mesh".to_owned())?;
         let animation =
             rustlua_animation::animation3d::Animation3D::from_gltf_path(root, &descriptor)
+                .map_err(|error| error.to_string())?;
+        world
+            .insert(id, animation)
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    });
+    script.add_typed_component_applier("Animation3D", |world, id, component, project_root| {
+        let TypedComponent::Animation3d(descriptor) = component else {
+            return Err("typed Animation3D payload is missing".to_owned());
+        };
+        let root = project_root
+            .ok_or_else(|| "needs a project root to load its Animation3D mesh".to_owned())?;
+        let animation =
+            rustlua_animation::animation3d::Animation3D::from_gltf_path(root, descriptor)
                 .map_err(|error| error.to_string())?;
         world
             .insert(id, animation)
@@ -234,9 +310,53 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
         })
     });
     let applier = physics.clone();
+    script.add_typed_component_applier("Collider", move |world, id, component, _| {
+        let TypedComponent::Collider(collider) = component else {
+            return Err("typed Collider payload is missing".to_owned());
+        };
+        let position = world
+            .get::<rustlua_ecs::transform::Transform>(id)
+            .ok()
+            .flatten()
+            .map(|transform| transform.position)
+            .unwrap_or_default();
+        applier.with_mut(|state| {
+            state
+                .world2d_mut()
+                .add_body(id, position, collider.dynamic, vec![collider.clone()])
+                .map_err(|error| error.to_string())
+        })
+    });
+    let applier = physics.clone();
     script.add_component_applier("Tilemap", move |world, id, _, _| {
         // ECS 的 `Tilemap` 组件由脚本层的手写分支先插入（在装配器循环之前），这里只加它的
         // 固态格对应的静态刚体——所以是"装配后副作用"，不是组件本体的装配。
+        let Some(tilemap) = world
+            .get::<rustlua_ecs::tilemap::Tilemap>(id)
+            .ok()
+            .flatten()
+        else {
+            return Ok(());
+        };
+        if !tilemap.solid.iter().any(|solid| *solid) {
+            return Ok(());
+        }
+        let colliders = rustlua_physics::tilemap_lua::solid_cell_colliders(tilemap);
+        let position = world
+            .get::<rustlua_ecs::transform::Transform>(id)
+            .ok()
+            .flatten()
+            .map(|transform| transform.position)
+            .unwrap_or_default();
+        applier.with_mut(|state| {
+            state
+                .world2d_mut()
+                .add_body(id, position, false, colliders)
+                .map_err(|error| error.to_string())
+        })
+    });
+    let applier = physics.clone();
+    script.add_typed_component_applier("Tilemap", move |world, id, _component, _| {
         let Some(tilemap) = world
             .get::<rustlua_ecs::tilemap::Tilemap>(id)
             .ok()
@@ -275,6 +395,24 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
             state
                 .world3d_mut()
                 .add_body(id, position, collider.dynamic, vec![collider])
+                .map_err(|error| error.to_string())
+        })
+    });
+    let applier = physics.clone();
+    script.add_typed_component_applier("Collider3d", move |world, id, component, _| {
+        let TypedComponent::Collider3d(collider) = component else {
+            return Err("typed Collider3d payload is missing".to_owned());
+        };
+        let position = world
+            .get::<rustlua_ecs::transform::Transform3D>(id)
+            .ok()
+            .flatten()
+            .map(|transform| transform.position)
+            .unwrap_or(rustlua_math::math3d::Vec3::ZERO);
+        applier.with_mut(|state| {
+            state
+                .world3d_mut()
+                .add_body(id, position, collider.dynamic, vec![collider.clone()])
                 .map_err(|error| error.to_string())
         })
     });
@@ -448,6 +586,13 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
                     .map_err(|error| error.to_string())?;
                 Ok(())
             });
+            script.add_typed_component_applier($component, |world, id, typed, _| {
+                let component = opaque_payload::<$type>(typed)?;
+                world
+                    .insert(id, component)
+                    .map_err(|error| error.to_string())?;
+                Ok(())
+            });
         };
     }
     ui_applier!("Text", rustlua_ui::ui::UiText);
@@ -468,6 +613,13 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
     script.add_component_applier("UiEvents", |world, id, value, _| {
         let events =
             rustlua_ui::ui_events::UiEvents::parse(value).map_err(|error| error.to_string())?;
+        world
+            .insert(id, events)
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    });
+    script.add_typed_component_applier("UiEvents", |world, id, typed, _| {
+        let events = opaque_payload::<rustlua_ui::ui_events::UiEvents>(typed)?;
         world
             .insert(id, events)
             .map_err(|error| error.to_string())?;
@@ -500,6 +652,22 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
         let root = project_root
             .ok_or_else(|| "needs a project root to load its .spine manifest".to_owned())?;
         // 首次装配时把工程根交给 SpineState（给 `spine.snapshot` 用）。
+        if let Some(handle) = spine_root_slot.borrow_mut().take()
+            && let Ok(mut state) = handle.borrow_mut()
+        {
+            state.set_project_root(std::path::PathBuf::from(root));
+        }
+        let player = load_spine_player(root, &component)?;
+        world
+            .insert(id, player)
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    });
+    let spine_root_slot = std::cell::RefCell::new(Some(spine.clone()));
+    script.add_typed_component_applier("SpineSkeleton", move |world, id, typed, project_root| {
+        let component = opaque_payload::<rustlua_spine::SpineSkeletonComponent>(typed)?;
+        let root = project_root
+            .ok_or_else(|| "needs a project root to load its .spine manifest".to_owned())?;
         if let Some(handle) = spine_root_slot.borrow_mut().take()
             && let Ok(mut state) = handle.borrow_mut()
         {

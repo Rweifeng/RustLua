@@ -893,7 +893,12 @@ impl RuntimeScene {
                             }
                         };
                         match world.get::<SpriteAsset>(id).ok().flatten() {
-                            Some(asset) => (textures.id_of(asset.path()), sampled),
+                            // 装载边界已解析过的贴图直接用句柄；运行期改过贴图的实体会退回
+                            // 按路径登记（`SpriteAsset::handle` 为 `None`）。
+                            Some(asset) => (
+                                textures.id_of_resolved(asset.handle(), asset.path()),
+                                sampled,
+                            ),
                             None => return,
                         }
                     } else {
@@ -939,7 +944,10 @@ impl RuntimeScene {
                                             };
                                             (textures.id_of(&page), sampled)
                                         }
-                                        None => (textures.id_of(asset.path()), *sprite),
+                                        None => (
+                                            textures.id_of_resolved(asset.handle(), asset.path()),
+                                            *sprite,
+                                        ),
                                     }
                                 }
                                 None => return,

@@ -179,7 +179,10 @@ pub fn migrate_scene_file(
     path: &Path,
     options: MigrationOptions,
 ) -> Result<SceneMigrationOutcome, String> {
-    let scene = Scene::load(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let original_bytes =
+        std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let scene = Scene::from_packed_bytes(path, &original_bytes)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
     let removed_designs = scene_removed_designs(&scene);
     let entities = scene.entities.len();
 
@@ -219,6 +222,8 @@ pub fn migrate_scene_file(
         });
     }
 
+    ensure_source_unchanged(path, &original_bytes)?;
+
     // 写回是危险操作：先备份（必须是"最原始"那份——已存在时不覆盖，宁可报错）。
     let backup = options.backup.then(|| backup_path(path));
     if let Some(backup) = &backup {
@@ -253,6 +258,7 @@ pub fn migrate_scene_file(
 
     // 原子写 + 读回校验（标记与组件数据在同一次写里落盘，只有一个提交点）。
     let contents = migrated_scene.to_text();
+    ensure_source_unchanged(path, &original_bytes)?;
     write_scene_atomically(path, &contents)?;
 
     Ok(SceneMigrationOutcome {
@@ -267,6 +273,18 @@ pub fn migrate_scene_file(
         backup,
         removed_designs,
     })
+}
+
+fn ensure_source_unchanged(path: &Path, expected: &[u8]) -> Result<(), String> {
+    let current = std::fs::read(path)
+        .map_err(|error| format!("{}: 迁移写回前复核失败：{error}", path.display()))?;
+    if current != expected {
+        return Err(format!(
+            "{} 在迁移读取后被外部修改：拒绝覆盖磁盘上的新内容",
+            path.display()
+        ));
+    }
+    Ok(())
 }
 
 /// v2 → 空间层级的迁移：把"父世界矩阵的逆"烘进子实体的新局部变换，世界位置不变。
@@ -490,6 +508,24 @@ mod tests {
         )
         .expect("child transform")
         .position
+    }
+
+    #[test]
+    fn migration_refuses_to_overwrite_a_source_changed_after_read() {
+        let dir = temp_dir("external-change");
+        let path = dir.join("main.scene");
+        hierarchy_scene().save(&path).expect("save scene");
+        let snapshot = std::fs::read(&path).expect("read snapshot");
+        std::fs::write(&path, b"external writer content").expect("simulate external writer");
+
+        let error =
+            ensure_source_unchanged(&path, &snapshot).expect_err("must detect changed bytes");
+        assert!(
+            error.contains("被外部修改"),
+            "unexpected diagnostic: {error}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"external writer content");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// dry-run 不写盘；写回把子实体改成局部坐标（世界位置靠继承保持）。

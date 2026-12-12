@@ -30,8 +30,8 @@ fn installing_the_render_and_ui_tables_enables_sprite_and_text() {
     assert!(component_codec::is_installed());
     assert_eq!(
         component_codec::global().len(),
-        22,
-        "渲染层 6 个 + UI 层 16 个（M76-07 新增 UiVirtualList）= 22"
+        25,
+        "渲染层 7 个 + UI 层 18 个（新增 Visibility、UiBindings、UiAnimation）= 25"
     );
 
     let scene = scene_with(&[
@@ -42,12 +42,22 @@ fn installing_the_render_and_ui_tables_enables_sprite_and_text() {
     let typed = TypedScene::compile_v2(&scene).expect("装表后应能编译");
 
     // 原文逐字节带进 `Opaque`：`.scene` 往返不会被本层改写。
-    let Some(TypedComponent::Opaque { payload, assets }) =
-        typed.entities[0].components.get(&ComponentId::Sprite)
+    let Some(TypedComponent::Opaque {
+        payload,
+        assets,
+        compiled,
+    }) = typed.entities[0].components.get(&ComponentId::Sprite)
     else {
         panic!("Sprite 应编译成 Opaque 组件");
     };
     assert_eq!(payload, "texture=assets/hero.png;size=8x8");
+    assert!(
+        compiled
+            .as_ref()
+            .and_then(|value| value.downcast_ref::<rustlua_render::sprite::SpriteComponent>())
+            .is_some(),
+        "Sprite codec must carry its parsed component"
+    );
     assert_eq!(
         assets,
         &vec![("assets/hero.png".to_owned(), None)],

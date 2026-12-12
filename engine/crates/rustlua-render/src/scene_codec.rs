@@ -11,7 +11,7 @@
 //!
 //! **不许**在本 crate 里反向依赖 `rustlua-scene`：那会把渲染层拖进场景层，环就换了个方向。
 
-use rustlua_component_codec::ComponentCodec;
+use rustlua_component_codec::{ComponentCodec, ComponentPayload};
 
 use crate::environment::EnvironmentComponent;
 use crate::light::Light;
@@ -19,6 +19,65 @@ use crate::mesh3d::MeshRenderer;
 use crate::quad::Quad;
 use crate::render_mode::RenderMode;
 use crate::sprite::SpriteComponent;
+use crate::visibility::Visibility;
+
+macro_rules! component_payload {
+    ($type:ty, $parse:path) => {
+        impl ComponentPayload for $type {
+            fn parse_component(value: &str) -> Result<Self, String> {
+                $parse(value).map_err(|error| error.to_string())
+            }
+        }
+    };
+}
+
+component_payload!(Light, Light::from_component_str);
+component_payload!(RenderMode, RenderMode::from_component_str);
+component_payload!(Visibility, Visibility::from_component_str);
+
+impl ComponentPayload for EnvironmentComponent {
+    fn parse_component(value: &str) -> Result<Self, String> {
+        Self::from_component_str(value).map_err(|error| error.to_string())
+    }
+
+    fn asset_paths(&self) -> Vec<String> {
+        vec![self.map.clone()]
+    }
+}
+
+impl ComponentPayload for MeshRenderer {
+    fn parse_component(value: &str) -> Result<Self, String> {
+        Self::from_component_str(value).map_err(|error| error.to_string())
+    }
+
+    fn asset_paths(&self) -> Vec<String> {
+        if crate::mesh3d::is_builtin_mesh_path(&self.mesh) {
+            Vec::new()
+        } else {
+            vec![self.mesh.clone()]
+        }
+    }
+}
+
+impl ComponentPayload for Quad {
+    fn parse_component(value: &str) -> Result<Self, String> {
+        Self::from_component_str(value).map_err(|error| error.to_string())
+    }
+
+    fn asset_paths(&self) -> Vec<String> {
+        self.texture.iter().cloned().collect()
+    }
+}
+
+impl ComponentPayload for SpriteComponent {
+    fn parse_component(value: &str) -> Result<Self, String> {
+        Self::from_component_str(value).map_err(|error| error.to_string())
+    }
+
+    fn asset_paths(&self) -> Vec<String> {
+        vec![self.texture.clone()]
+    }
+}
 
 /// `Light`：颜色/强度/类型/范围。不引用资源。
 fn validate_light(value: &str) -> Result<(), String> {
@@ -98,21 +157,41 @@ fn environment_assets(value: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-static LIGHT: ComponentCodec = ComponentCodec::new("Light", validate_light);
-static ENVIRONMENT: ComponentCodec =
-    ComponentCodec::new("Environment", validate_environment).with_assets(environment_assets);
-static MESH: ComponentCodec =
-    ComponentCodec::new("MeshRenderer", validate_mesh).with_assets(mesh_assets);
-static QUAD: ComponentCodec = ComponentCodec::new("Quad", validate_quad).with_assets(quad_assets);
-static SPRITE: ComponentCodec =
-    ComponentCodec::new("Sprite", validate_sprite).with_assets(sprite_assets);
-static RENDER_MODE: ComponentCodec = ComponentCodec::new("RenderMode", validate_render_mode);
+static LIGHT: ComponentCodec =
+    ComponentCodec::new("Light", validate_light).with_typed_payload::<Light>();
+static ENVIRONMENT: ComponentCodec = ComponentCodec::new("Environment", validate_environment)
+    .with_assets(environment_assets)
+    .with_typed_payload::<EnvironmentComponent>();
+static MESH: ComponentCodec = ComponentCodec::new("MeshRenderer", validate_mesh)
+    .with_assets(mesh_assets)
+    .with_typed_payload::<MeshRenderer>();
+static QUAD: ComponentCodec = ComponentCodec::new("Quad", validate_quad)
+    .with_assets(quad_assets)
+    .with_typed_payload::<Quad>();
+static SPRITE: ComponentCodec = ComponentCodec::new("Sprite", validate_sprite)
+    .with_assets(sprite_assets)
+    .with_typed_payload::<SpriteComponent>();
+static RENDER_MODE: ComponentCodec =
+    ComponentCodec::new("RenderMode", validate_render_mode).with_typed_payload::<RenderMode>();
+static VISIBILITY: ComponentCodec = ComponentCodec::new("Visibility", |value| {
+    Visibility::from_component_str(value)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+})
+.with_typed_payload::<Visibility>();
 
-/// 本 crate 负责的六个组件 codec。组合根把它们与 `rustlua_ui::scene_codecs()` 一起装表。
+/// 本 crate 负责的七个组件 codec。组合根把它们与 UI/Spine codec 一起装表。
 #[must_use]
 pub fn scene_codecs() -> &'static [&'static ComponentCodec] {
-    static CODECS: [&ComponentCodec; 6] =
-        [&LIGHT, &ENVIRONMENT, &MESH, &QUAD, &SPRITE, &RENDER_MODE];
+    static CODECS: [&ComponentCodec; 7] = [
+        &LIGHT,
+        &ENVIRONMENT,
+        &MESH,
+        &QUAD,
+        &SPRITE,
+        &RENDER_MODE,
+        &VISIBILITY,
+    ];
     &CODECS
 }
 
@@ -120,7 +199,7 @@ pub fn scene_codecs() -> &'static [&'static ComponentCodec] {
 mod tests {
     use super::*;
 
-    /// 六个名字：五个既有渲染组件 + P3-R03-4 的 `Environment`。
+    /// 七个名字：渲染组件、Environment 和实体 Visibility。
     #[test]
     fn codecs_cover_every_render_component_name() {
         let names: Vec<&str> = scene_codecs().iter().map(|codec| codec.name()).collect();
@@ -132,7 +211,8 @@ mod tests {
                 "MeshRenderer",
                 "Quad",
                 "Sprite",
-                "RenderMode"
+                "RenderMode",
+                "Visibility"
             ]
         );
     }

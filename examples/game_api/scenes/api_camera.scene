@@ -28,3 +28,6 @@ entity	9	Hud
 component	9	Text	text=HUD (screen space Text + UiLayout): no camera ever moves this;font_size=13.00;color=0.760,0.880,0.980
 component	9	Transform	position=0.000000000,0.000000000,0.000000000;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1.000000000,1.000000000,1.000000000
 component	9	UiLayout	anchors=1.0000,0.0000,1.0000,0.0000;offsets=-215.00,26.00,-215.00,26.00;min_size=0.00,0.00;max_size=0.00,0.00;pivot=0.5000,0.5000
+# `Persistent` 是**无载荷标记组件**（不是 metadata 标志）：切场景后仍要存活的实体才加它，
+# 存盘/回收按这个键判定。这里挂在 HUD 上演示"标记本身不改变这一帧的绘制"。
+component	9	Persistent

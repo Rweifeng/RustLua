@@ -56,6 +56,8 @@ enum Skip {
     SpaceNotInferable,
     /// 同一实体两个旧相机名并存：不猜，报告出来让人决定。
     ConflictingCameras,
+    /// 读盘之后、写回之前文件被别人改了：拒绝覆盖（等价于编辑器的"外部修改保护"）。
+    ChangedOnDisk,
 }
 
 impl fmt::Display for Skip {
@@ -73,6 +75,10 @@ impl fmt::Display for Skip {
                 formatter,
                 "{LEGACY_CAMERA_2D} 与 {LEGACY_CAMERA_3D} 并存，不猜（保持原样）"
             ),
+            Self::ChangedOnDisk => write!(
+                formatter,
+                "文件在迁移读取后被外部修改：拒绝覆盖磁盘上的新内容（保持原样）"
+            ),
         }
     }
 }
@@ -85,6 +91,11 @@ struct Report {
     transforms_renamed: usize,
     transforms_reshaped: usize,
     cameras_renamed: usize,
+    /// 不是实体文档（例如 `kind=effect` 的特效预设与实体预制体共用 `.prefab` 扩展名）。
+    ///
+    /// 单列而不是塞进 `skipped`：它们**没有坏**，把它们报成"读不出来"会让作者以为工程要修；
+    /// 但也不能一声不响——所以打印、但不影响退出码。
+    ignored: Vec<(PathBuf, String)>,
     skipped: Vec<(PathBuf, u64, String, Skip)>,
 }
 
@@ -125,6 +136,15 @@ fn print_report(report: &Report, write: bool) {
         "  {LEGACY_TRANSFORM_3D} → {TRANSFORM}：{} 处；2D 旧形态 → 统一形态：{} 处；相机改名：{} 处",
         report.transforms_renamed, report.transforms_reshaped, report.cameras_renamed
     );
+    if !report.ignored.is_empty() {
+        println!(
+            "  忽略 {} 个非实体文档（没有坏，只是不是实体场景/预制体）：",
+            report.ignored.len()
+        );
+        for (path, kind) in &report.ignored {
+            println!("  · {}（kind={kind}）", path.display());
+        }
+    }
     for (path, entity, component, skip) in &report.skipped {
         println!(
             "  ! {} 实体 {entity} 组件 {component}：{skip}",
@@ -281,12 +301,13 @@ enum Document {
 }
 
 impl Document {
-    fn load(path: &Path) -> Result<Self, String> {
+    /// 从**已读进内存的原文**解析：原文同时留作写回前的比对基准（外部改动保护）。
+    fn from_text(path: &Path, text: &str) -> Result<Self, String> {
         match path.extension().and_then(|ext| ext.to_str()) {
-            Some("prefab") => Prefab::load(path)
+            Some("prefab") => Prefab::from_text(text)
                 .map(Self::Prefab)
                 .map_err(|error| error.to_string()),
-            _ => Scene::load(path)
+            _ => Scene::from_text(text)
                 .map(Self::Scene)
                 .map_err(|error| error.to_string()),
         }
@@ -315,8 +336,48 @@ impl Document {
     }
 }
 
+/// 不是实体场景/预制体的文档的 `kind`（`None` = 是实体文档，照常迁移）。
+///
+/// 现状只有 `.prefab` 会撞上：特效预设用 `kind=effect` 与实体预制体共用扩展名。
+/// 只看**头部**（前 32 行）而且只认 `kind=` 这个显式声明——不靠"解析失败"反推，
+/// 否则一个真坏掉的实体预制体会被误当成"非实体文档"而静默绕过。
+fn non_entity_document_kind(path: &Path) -> Option<String> {
+    if path.extension().and_then(|ext| ext.to_str()) != Some("prefab") {
+        return None;
+    }
+    let text = fs::read_to_string(path).ok()?;
+    text.lines()
+        .take(32)
+        .filter_map(|line| line.trim().strip_prefix("kind="))
+        .map(str::trim)
+        .find(|kind| !kind.is_empty())
+        .map(str::to_owned)
+}
+
 fn migrate_file(path: &Path, write: bool, report: &mut Report) {
-    let Ok(mut updated) = Document::load(path) else {
+    // 先分拣"非实体文档"：`.prefab` 目录里也住着特效预设（`kind=effect`），它们与实体
+    // 预制体共用扩展名与 `prefab_version`，但字段集不同、本来就不该被迁移。把它们报成
+    // "读不出来"会让作者以为工程坏了。
+    if let Some(kind) = non_entity_document_kind(path) {
+        report.ignored.push((path.to_path_buf(), kind));
+        return;
+    }
+    // 读一遍原文并留作写回前的比对基准：磁盘在"读 → 写"之间被别人改过时拒绝覆盖。
+    // 完整版（备份 `.bak` + 原子写 + 回滚）在 `rustlua_scene::scene_migration`；本工具
+    // 只做组件改名，但同样**不许**把别人刚写进去的内容冲掉。
+    let Ok(original) = fs::read_to_string(path) else {
+        report.skipped.push((
+            path.to_path_buf(),
+            0,
+            "<file>".to_owned(),
+            Skip::BrokenPayload {
+                component: "<scene>".to_owned(),
+                reason: "场景/Prefab 文件读不出来".to_owned(),
+            },
+        ));
+        return;
+    };
+    let Ok(mut updated) = Document::from_text(path, &original) else {
         report.skipped.push((
             path.to_path_buf(),
             0,
@@ -362,6 +423,23 @@ fn migrate_file(path: &Path, write: bool, report: &mut Report) {
         eprintln!("{} 迁移结果自检失败：已放弃写回", path.display());
         return;
     }
+    // 外部改动保护：读盘到现在之间文件被改过 ⇒ 拒绝覆盖（不是提示，是真不写）。
+    match fs::read_to_string(path) {
+        Ok(current) if current == original => {}
+        Ok(_) => {
+            report.skipped.push((
+                path.to_path_buf(),
+                0,
+                "<file>".to_owned(),
+                Skip::ChangedOnDisk,
+            ));
+            return;
+        }
+        Err(error) => {
+            eprintln!("{} 写回前复读失败：{error}", path.display());
+            return;
+        }
+    }
     if let Err(error) = fs::write(path, &text) {
         eprintln!("{} 写回失败：{error}", path.display());
         return;
@@ -383,5 +461,6 @@ fn skip_component(skip: &Skip) -> String {
         Skip::BrokenPayload { component, .. } => component.clone(),
         Skip::SpaceNotInferable => LEGACY_TRANSFORM_3D.to_owned(),
         Skip::ConflictingCameras => format!("{LEGACY_CAMERA_2D}+{LEGACY_CAMERA_3D}"),
+        Skip::ChangedOnDisk => "<file>".to_owned(),
     }
 }

@@ -96,8 +96,9 @@ fn compiles_every_project_scene_and_matches_serialized_extraction() {
                     else {
                         return None;
                     };
-                    let Some(TypedComponent::Opaque { payload, assets }) =
-                        entity.components.get(&ComponentId::MeshRenderer)
+                    let Some(TypedComponent::Opaque {
+                        payload, assets, ..
+                    }) = entity.components.get(&ComponentId::MeshRenderer)
                     else {
                         return None;
                     };
@@ -183,4 +184,24 @@ fn compiles_every_project_scene_and_matches_serialized_extraction() {
         }
     }
     assert!(scene_count > 0, "没有找到任何源场景，对拍门实际未执行");
+}
+
+#[test]
+fn runtime_scene_instantiates_typed_snapshots_for_representative_projects() {
+    engine::host::scene_codecs::install();
+    let project_root = rustlua_infra::games_dir().join("examples/game_api");
+    for name in ["main", "unified", "api_3d", "api_prefab", "api_spine"] {
+        let path = project_root.join("scenes").join(format!("{name}.scene"));
+        let scene =
+            Scene::load(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let expected_entities = scene.entities.len();
+        let runtime = engine::host::RuntimeScene::from_scene_edit(Some(&project_root), scene)
+            .unwrap_or_else(|error| panic!("{name} typed runtime assembly failed: {error}"));
+        assert_eq!(
+            runtime.typed_scene().entities.len(),
+            expected_entities,
+            "{name}"
+        );
+        assert_eq!(runtime.scene_entity_count(), expected_entities, "{name}");
+    }
 }

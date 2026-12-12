@@ -54,6 +54,7 @@ pub enum BudgetSlot {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum EntityHook {
     Spawn,
+    Despawn,
     Update,
     Interact,
     Collision,
@@ -64,6 +65,7 @@ impl EntityHook {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Spawn => "on_spawn",
+            Self::Despawn => "on_despawn",
             Self::Update => "on_update",
             Self::Interact => "on_interact",
             Self::Collision => "on_collision",

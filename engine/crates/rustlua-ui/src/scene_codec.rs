@@ -8,10 +8,11 @@
 //! **装表**：`engine` / `editor` 启动时把 `scene_codecs()` 与
 //! `rustlua_render::scene_codecs()` 一起装进 `rustlua_component_codec::install(...)`。
 
-use rustlua_component_codec::ComponentCodec;
+use rustlua_component_codec::{ComponentCodec, ComponentPayload};
 
 use crate::ui::UiImage;
 use crate::ui::UiText;
+use crate::ui_binding::UiBindings;
 use crate::ui_canvas_group::CanvasGroup;
 use crate::ui_events::UiEvents;
 use crate::ui_layout::{ContainerStyle, LayoutItem, UiRectLayout};
@@ -24,6 +25,80 @@ use crate::ui_states::ButtonStateSet;
 use crate::ui_toggle::Toggle;
 use crate::ui_virtual_list::UiVirtualList;
 use crate::world_text::WorldText;
+
+macro_rules! component_payload {
+    ($type:ty, $parse:path) => {
+        impl ComponentPayload for $type {
+            fn parse_component(value: &str) -> Result<Self, String> {
+                $parse(value).map_err(|error| error.to_string())
+            }
+        }
+    };
+}
+
+component_payload!(UiRectLayout, UiRectLayout::from_component_str);
+component_payload!(ContainerStyle, ContainerStyle::from_component_str);
+component_payload!(LayoutItem, LayoutItem::from_component_str);
+component_payload!(UiEvents, UiEvents::parse);
+component_payload!(ButtonStateSet, ButtonStateSet::from_component_str);
+component_payload!(Mask, Mask::from_component_str);
+component_payload!(CanvasGroup, CanvasGroup::from_component_str);
+component_payload!(Toggle, Toggle::from_component_str);
+component_payload!(Slider, Slider::from_component_str);
+component_payload!(Progress, Progress::from_component_str);
+component_payload!(ScrollBar, ScrollBar::from_component_str);
+component_payload!(ScrollView, ScrollView::from_component_str);
+component_payload!(UiVirtualList, UiVirtualList::from_component_str);
+component_payload!(UiBindings, UiBindings::from_component_str);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiAnimationPayload(
+    pub std::collections::BTreeMap<String, crate::ui_animation::UiAnimationTrack>,
+);
+
+impl ComponentPayload for UiAnimationPayload {
+    fn parse_component(value: &str) -> Result<Self, String> {
+        crate::ui_animation::UiAnimationClip::tracks_from_component_str(value).map(Self)
+    }
+}
+
+impl ComponentPayload for UiText {
+    fn parse_component(value: &str) -> Result<Self, String> {
+        Self::from_component_str(value).map_err(|error| error.to_string())
+    }
+
+    fn asset_paths(&self) -> Vec<String> {
+        if self.font.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![self.font.clone()]
+        }
+    }
+}
+
+impl ComponentPayload for UiImage {
+    fn parse_component(value: &str) -> Result<Self, String> {
+        Self::from_component_str(value).map_err(|error| error.to_string())
+    }
+
+    fn asset_paths(&self) -> Vec<String> {
+        vec![self.texture.clone()]
+    }
+}
+
+impl ComponentPayload for WorldText {
+    fn parse_component(value: &str) -> Result<Self, String> {
+        Self::from_component_str(value).map_err(|error| error.to_string())
+    }
+
+    fn asset_paths(&self) -> Vec<String> {
+        if self.text.font.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![self.text.font.clone()]
+        }
+    }
+}
 
 /// `UiLayout`：屏幕空间矩形（锚点/偏移/尺寸/层）。
 fn validate_layout(value: &str) -> Result<(), String> {
@@ -128,6 +203,10 @@ fn validate_ui_virtual_list(value: &str) -> Result<(), String> {
     UiVirtualList::from_component_str(value).map(|_| ())
 }
 
+fn validate_ui_animation(value: &str) -> Result<(), String> {
+    crate::ui_animation::UiAnimationClip::tracks_from_component_str(value).map(|_| ())
+}
+
 /// `WorldText`：世界空间文字（文字字段 + 像素偏移 + 居中）。
 ///
 /// 它从 `rustlua-scene` 搬来（P1 ④）：类型内嵌 [`UiText`]，文法本来就在本 crate。
@@ -146,30 +225,55 @@ fn world_text_assets(value: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-static LAYOUT: ComponentCodec = ComponentCodec::new("UiLayout", validate_layout);
-static CONTAINER: ComponentCodec = ComponentCodec::new("Container", validate_container);
-static LAYOUT_ITEM: ComponentCodec = ComponentCodec::new("LayoutItem", validate_layout_item);
-static TEXT: ComponentCodec = ComponentCodec::new("Text", validate_text).with_assets(text_assets);
-static IMAGE: ComponentCodec =
-    ComponentCodec::new("Image", validate_image).with_assets(image_assets);
-static EVENTS: ComponentCodec = ComponentCodec::new("UiEvents", validate_events);
-static BUTTON_STATES: ComponentCodec = ComponentCodec::new("ButtonStates", validate_button_states);
-static MASK: ComponentCodec = ComponentCodec::new("Mask", validate_mask);
-static CANVAS_GROUP: ComponentCodec = ComponentCodec::new("CanvasGroup", validate_canvas_group);
-static TOGGLE: ComponentCodec = ComponentCodec::new("Toggle", validate_toggle);
-static SLIDER: ComponentCodec = ComponentCodec::new("Slider", validate_slider);
-static PROGRESS: ComponentCodec = ComponentCodec::new("Progress", validate_progress);
-static SCROLLBAR: ComponentCodec = ComponentCodec::new("Scrollbar", validate_scrollbar);
-static SCROLL_VIEW: ComponentCodec = ComponentCodec::new("ScrollView", validate_scroll_view);
+static LAYOUT: ComponentCodec =
+    ComponentCodec::new("UiLayout", validate_layout).with_typed_payload::<UiRectLayout>();
+static CONTAINER: ComponentCodec =
+    ComponentCodec::new("Container", validate_container).with_typed_payload::<ContainerStyle>();
+static LAYOUT_ITEM: ComponentCodec =
+    ComponentCodec::new("LayoutItem", validate_layout_item).with_typed_payload::<LayoutItem>();
+static TEXT: ComponentCodec = ComponentCodec::new("Text", validate_text)
+    .with_assets(text_assets)
+    .with_typed_payload::<UiText>();
+static IMAGE: ComponentCodec = ComponentCodec::new("Image", validate_image)
+    .with_assets(image_assets)
+    .with_typed_payload::<UiImage>();
+static EVENTS: ComponentCodec =
+    ComponentCodec::new("UiEvents", validate_events).with_typed_payload::<UiEvents>();
+static BUTTON_STATES: ComponentCodec = ComponentCodec::new("ButtonStates", validate_button_states)
+    .with_typed_payload::<ButtonStateSet>();
+static MASK: ComponentCodec =
+    ComponentCodec::new("Mask", validate_mask).with_typed_payload::<Mask>();
+static CANVAS_GROUP: ComponentCodec =
+    ComponentCodec::new("CanvasGroup", validate_canvas_group).with_typed_payload::<CanvasGroup>();
+static TOGGLE: ComponentCodec =
+    ComponentCodec::new("Toggle", validate_toggle).with_typed_payload::<Toggle>();
+static SLIDER: ComponentCodec =
+    ComponentCodec::new("Slider", validate_slider).with_typed_payload::<Slider>();
+static PROGRESS: ComponentCodec =
+    ComponentCodec::new("Progress", validate_progress).with_typed_payload::<Progress>();
+static SCROLLBAR: ComponentCodec =
+    ComponentCodec::new("Scrollbar", validate_scrollbar).with_typed_payload::<ScrollBar>();
+static SCROLL_VIEW: ComponentCodec =
+    ComponentCodec::new("ScrollView", validate_scroll_view).with_typed_payload::<ScrollView>();
 static UI_VIRTUAL_LIST: ComponentCodec =
-    ComponentCodec::new("UiVirtualList", validate_ui_virtual_list);
-static WORLD_TEXT: ComponentCodec =
-    ComponentCodec::new("WorldText", validate_world_text).with_assets(world_text_assets);
+    ComponentCodec::new("UiVirtualList", validate_ui_virtual_list)
+        .with_typed_payload::<UiVirtualList>();
+static UI_BINDINGS: ComponentCodec = ComponentCodec::new("UiBindings", |value| {
+    UiBindings::from_component_str(value)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+})
+.with_typed_payload::<UiBindings>();
+static UI_ANIMATION: ComponentCodec = ComponentCodec::new("UiAnimation", validate_ui_animation)
+    .with_typed_payload::<UiAnimationPayload>();
+static WORLD_TEXT: ComponentCodec = ComponentCodec::new("WorldText", validate_world_text)
+    .with_assets(world_text_assets)
+    .with_typed_payload::<WorldText>();
 
-/// 本 crate 负责的十六个组件 codec。组合根把它们与 `rustlua_render::scene_codecs()` 一起装表。
+/// 本 crate 负责的十八个组件 codec。组合根把它们与渲染层/Spine codec 一起装表。
 #[must_use]
 pub fn scene_codecs() -> &'static [&'static ComponentCodec] {
-    static CODECS: [&ComponentCodec; 16] = [
+    static CODECS: [&ComponentCodec; 18] = [
         &LAYOUT,
         &CONTAINER,
         &LAYOUT_ITEM,
@@ -186,6 +290,8 @@ pub fn scene_codecs() -> &'static [&'static ComponentCodec] {
         &SCROLL_VIEW,
         &UI_VIRTUAL_LIST,
         &WORLD_TEXT,
+        &UI_BINDINGS,
+        &UI_ANIMATION,
     ];
     &CODECS
 }
@@ -215,7 +321,11 @@ mod tests {
                 "Scrollbar",
                 "ScrollView",
                 "UiVirtualList",
-                "WorldText"
+                "WorldText",
+                // M92-01：界面属性绑定与界面动画是**场景组件**（编辑器/工具消费），
+                // 与前面的运行时控件同一张表；顺序与 `scene_codecs()` 的 `CODECS` 一致。
+                "UiBindings",
+                "UiAnimation"
             ]
         );
     }

@@ -15,7 +15,7 @@
 ## 1. 一句话状态
 
 `examples/game_api` 从"一个能力一个场景的展示工程"改成 **"每个 Lua API 都有一处可运行演示"的
-活文档**：52 个模块表 / 446 个 Lua 函数、32 个运行时组件（2026-12-10 复核；本文 1.0 交付时为 43/319），全部有演示；演示能否跑起来由
+活文档**：52 个模块表 / 446 个 Lua 函数、37 个运行时组件（2026-12-10 复核；本文 1.0 交付时为 43/319），全部有演示；演示能否跑起来由
 `host::sample_project` 的 16 条门在 `cargo test -p engine` 里自动验证。
 
 旧的玩法型场景（`arena` / `production` / `menu` / `game3d` / `ui_layout` / `tilemap` /
@@ -92,7 +92,7 @@ examples/game_api/
 | `sample_project_runs_every_scene_headless` | 场景文件从 `scenes/` **目录读**（不再手抄名单）：逐个加载 + 实例化 + 步进 3 步，任何 Lua 报错直接判红 |
 | `sample_project_scripts_all_compile` | `scripts/**/*.lua` 全部能编译（只编译不执行，秒级） |
 | `sample_project_demos_cover_every_lua_api` | **API 覆盖率**：运行期导出 `_G` 里的模块表与函数名（52 表 / 446 个），逐个要求在演示脚本里找到真实调用点 |
-| `sample_project_scenes_cover_every_runtime_component` | **组件覆盖率**：`ComponentId::ALL`（32 个运行时组件）每个都要在某个场景里出现 |
+| `sample_project_scenes_cover_every_runtime_component` | **组件覆盖率**：`ComponentId::ALL`（37 个运行时组件）每个都要在某个场景里出现。其中 `Persistent`/`UiBindings`/`UiAnimation` 是**编辑器/工具消费**的场景组件（运行期没有装配器），演示只证明"载荷合约 + 编译门 + 场景可加载"，不证明运行期行为 |
 | `sample_project_index_menu_lists_every_scene` | `demos.lua` ↔ `scenes/*.scene` ↔ 入口菜单卡片三方一致 |
 | `sample_project_index_click_opens_the_demo` | 逐个走"点击卡片 → `scene.load` → 过渡 → 新场景的演示模块 `on_create` + 一帧 `update`" |
 | `sample_project_index_cards_are_clickable` | 卡片矩形的真实解算结果（`scene_entity_ui_layout_rects`，与渲染同源）+ 在中心点按左键真的能切场景 |
@@ -137,7 +137,7 @@ examples/game_api/
    每个场景逐实体断言"`parent` 作组织关系"与"`parent` 作局部空间"两种解释下世界位置相同，
    它**不读 `meta spatial`**。因此示例场景里的父子对都把父放在 (0,0,0)（父子同位置），
    要演示"子跟着父走"就在运行期用 `transform.move` 移动父。
-2. **不是每个组件都能写进场景**。`typed_scene` 只认识 `ComponentId::ALL` 里的 32 个组件，
+2. **不是每个组件都能写进场景**。`typed_scene` 只认识 `ComponentId::ALL` 里的 37 个组件，
    而 `compiles_every_project_scene_and_matches_serialized_extraction` 会断言"源组件数 ==
    typed 组件数"，所以下列组件的差异会被判红：
    - `Visibility`：**运行时没有 typed 分支**，场景里写了会导致数量不一致 → 只能由 Lua

@@ -13,7 +13,7 @@
 //! 跑场景校验的 examples/tests。不编译场景的进程（纯运行时帧循环）不调也行：
 //! 它读的是 ECS 里的类型化组件，不是字符串。
 
-/// 期望装进全局表的 codec（渲染层 6 个 + UI 层 16 个 + Spine 层 1 个 = 23 个）。
+/// 期望装进全局表的 codec（渲染层 7 个 + UI 层 18 个 + Spine 层 1 个 = 26 个）。
 fn expected() -> Vec<&'static rustlua_component_codec::ComponentCodec> {
     let mut all: Vec<&'static rustlua_component_codec::ComponentCodec> =
         rustlua_render::scene_codec::scene_codecs().to_vec();
@@ -81,7 +81,7 @@ pub fn ensure_installed() -> Result<InstallReport, InstallError> {
     }
 }
 
-/// 装一次表现层组件 codec 表（渲染层 6 个 + UI 层 16 个 + Spine 层 1 个 = 23 个）。
+/// 装一次表现层组件 codec 表（渲染层 7 个 + UI 层 18 个 + Spine 层 1 个 = 26 个）。
 ///
 /// 幂等：已经装过（或别的入口先装了）就返回 `false`，不报错。**不要**用它来检测"是不是我装的"
 /// ——需要那个语义时用 `rustlua_scene::component_codec::is_installed()`。
@@ -112,9 +112,9 @@ mod tests {
         assert!(rustlua_scene::component_codec::is_installed());
         assert_eq!(
             rustlua_scene::component_codec::global().len(),
-            23,
-            "渲染层 6 个 + UI 层 16 个 + Spine 层 1 个 = 23（M80-04 新增 Toggle/Slider/Progress/Scrollbar；\
-             ScrollView 为 UI Studio 导出链补齐；M76-07 新增 UiVirtualList）"
+            26,
+            "渲染层 7 个 + UI 层 18 个 + Spine 层 1 个 = 26（新增 Visibility、UiBindings、UiAnimation；\
+             保留既有 UI Studio 导出组件 codec）"
         );
     }
 
@@ -122,9 +122,13 @@ mod tests {
     #[test]
     fn ensure_installed_reports_a_complete_table() {
         let report = ensure_installed().expect("完整表必须通过");
-        assert_eq!(report.codecs, 23);
+        assert_eq!(report.codecs, 26);
         let names: Vec<&'static str> = expected().iter().map(|codec| codec.name()).collect();
-        assert_eq!(names.len(), 23);
+        assert_eq!(
+            names.len(),
+            26,
+            "渲染层 7 + UI 层 18 + Spine 层 1；与上面 `report.codecs` 同口径"
+        );
         for name in [
             "Sprite",
             "Text",

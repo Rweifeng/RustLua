@@ -231,9 +231,16 @@ impl Scene {
             for (k, v) in &e.components {
                 let _ = write!(out, "component\t{}\t", e.id.0);
                 push_escaped(&mut out, k);
-                out.push('\t');
-                push_escaped(&mut out, v);
-                out.push('\n');
+                // 空载荷（标记组件，如 `Persistent`）不写尾随制表符：否则每一行都带尾随
+                // 空白，`git diff --check` 这类门会在**作者没做错任何事**时判红。读取侧
+                // 同时接受带尾随制表符的旧写法（见 `from_text`），所以既有文件不受影响。
+                if v.is_empty() {
+                    out.push('\n');
+                } else {
+                    out.push('\t');
+                    push_escaped(&mut out, v);
+                    out.push('\n');
+                }
             }
             for (k, v) in &e.resources {
                 let _ = write!(out, "resource\t{}\t", e.id.0);
@@ -245,9 +252,13 @@ impl Scene {
             for (k, v) in &e.metadata {
                 let _ = write!(out, "entity_meta\t{}\t", e.id.0);
                 push_escaped(&mut out, k);
-                out.push('\t');
-                push_escaped(&mut out, v);
-                out.push('\n');
+                if v.is_empty() {
+                    out.push('\n');
+                } else {
+                    out.push('\t');
+                    push_escaped(&mut out, v);
+                    out.push('\n');
+                }
             }
         }
         out
@@ -302,7 +313,18 @@ impl Scene {
                 continue;
             }
             if f[0] == "component" || f[0] == "resource" || f[0] == "entity_meta" {
-                need(f[0], field_count, 4, n + 1)?;
+                // `resource` 必须带 UUID；`component`/`entity_meta` 允许只有三列——第三列之后
+                // 省略就是空载荷（标记组件的规范写法，写侧也不会补尾随制表符）。
+                if f[0] == "resource" {
+                    need(f[0], field_count, 4, n + 1)?;
+                } else if field_count != 3 && field_count != 4 {
+                    return Err(SceneError::Parse {
+                        line: n + 1,
+                        field: f[0].into(),
+                        reason: format!("expected 3 or 4 fields, got {field_count}"),
+                        path: None,
+                    });
+                }
                 let id = SceneEntityId(number(f[1], n + 1)?);
                 let e = scene
                     .entities
@@ -323,7 +345,11 @@ impl Scene {
                         })?,
                     );
                 } else {
-                    let value = unescape(f[3], n + 1)?;
+                    let value = if field_count == 4 {
+                        unescape(f[3], n + 1)?
+                    } else {
+                        String::new()
+                    };
                     if f[0] == "component" {
                         e.components.insert(key, value);
                     } else {
@@ -595,6 +621,46 @@ mod tests {
         assert!(s.is_entity_hidden_with_ancestors(SceneEntityId(3)));
         s.metadata.insert(key(1), "true".into());
         assert!(s.is_entity_hidden_with_ancestors(SceneEntityId(3)));
+    }
+
+    /// 空载荷（标记组件）必须**不带尾随制表符**地写出来；读侧同时接受旧写法。
+    ///
+    /// 起因：`to_text` 过去对空载荷也补 `name\t`，于是任何带 `Persistent` 的工程文件每行
+    /// 都带尾随空白——`git diff --check` 这类门会在作者没做错任何事时判红。M92-01 给
+    /// 示例工程补标记组件演示时撞到的就是这个。
+    #[test]
+    fn empty_component_payload_roundtrips_without_trailing_whitespace() {
+        let mut scene = Scene::new("marker");
+        scene.add_entity(SceneEntityId(1), "Hud", None).unwrap();
+        {
+            let entity = scene.entities.get_mut(&SceneEntityId(1)).unwrap();
+            entity.components.insert("Persistent".into(), String::new());
+            entity.metadata.insert("note".into(), String::new());
+        }
+
+        let text = scene.to_text();
+        assert!(
+            !text.lines().any(|line| line.ends_with('\t')),
+            "空载荷不得写尾随制表符：\n{text}"
+        );
+        assert!(
+            text.lines().any(|line| line.ends_with("\tPersistent")),
+            "标记组件应以行尾形式出现：\n{text}"
+        );
+
+        let restored = Scene::from_text(&text).expect("空载荷可往返");
+        let entity = &restored.entities[&SceneEntityId(1)];
+        assert_eq!(entity.components["Persistent"], "");
+        assert_eq!(entity.metadata["note"], "");
+        assert_eq!(restored.to_text(), text, "第二次序列化必须逐字节相同");
+
+        // 旧写法（空载荷 + 尾随制表符）仍然能读：读侧放宽，写侧收紧。
+        let legacy = "scene_version=2\nname=legacy\nentity\t1\tHud\ncomponent\t1\tPersistent\t\n";
+        let parsed = Scene::from_text(legacy).expect("旧写法必须继续可读");
+        assert_eq!(
+            parsed.entities[&SceneEntityId(1)].components["Persistent"],
+            ""
+        );
     }
 
     #[test]

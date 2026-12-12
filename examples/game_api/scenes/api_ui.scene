@@ -7,6 +7,13 @@ component	1	Transform	position=0.000000000,0.000000000,0.000000000;rotation=0.00
 component	1	UiLayout	anchors=1.0000,0.0000,1.0000,0.0000;offsets=-248.00,8.00,-16.00,28.00;min_size=0.00,0.00;max_size=0.00,0.00;pivot=1.0000,0.0000
 entity	2	Hud
 component	2	Text	text=entity Text / Image are drawn above every runtime ui.* element;font_size=12;color=0.720,0.800,0.920
+# 属性绑定（`UiBindings`）：把实体的某个可绑定属性指向一份视图模型路径。
+# `property=text.text` 是本行 Text 的文本，`target` 是给宿主/工具回读的名字，
+# `source` 是视图模型里的键（`ui.bind_view_model(...)` 或编辑器预览提供）。
+component	2	UiBindings	property=text.text;target=hud_status;source=player.name
+# 界面动画（`UiAnimation`）：`track.<属性>=时间:值:缓动,...`，多轨用 `|` 分隔。
+# 缓动只认 linear / step / smoothstep；时间必须严格递增（坏值在编译期判红）。
+component	2	UiAnimation	track.opacity=0.000:0.400:linear,0.800:1.000:linear
 component	2	Transform	position=0.000000000,0.000000000,0.000000000;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1.000000000,1.000000000,1.000000000
 component	2	UiLayout	anchors=0.0000,0.0000,0.0000,0.0000;offsets=700.00,46.00,700.00,46.00;min_size=0.00,0.00;max_size=0.00,0.00;pivot=0.0000,0.0000
 # 附：M80-04 值控件（Toggle / Slider / Progress / Scrollbar）。

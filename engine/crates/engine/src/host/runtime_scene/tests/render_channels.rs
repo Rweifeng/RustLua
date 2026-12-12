@@ -7,6 +7,8 @@
 //! - `entity_script_component_runs_inside_the_step_pipeline`
 //! - `mesh_identity_is_stable_across_frames`
 //! - `texture_identity_is_stable_across_frames`
+//! - `load_boundary_stamps_sprite_asset_handle`
+//! - `stale_sprite_handle_falls_back_to_path_registration`
 
 use super::*;
 use rustlua_scene::scene::Scene;
@@ -470,4 +472,136 @@ fn texture_identity_is_stable_across_frames() {
             .map(|record| record.kind),
         Some(ResourceKind::Texture)
     );
+}
+
+/// 夹具：一个带 `Sprite` 的声明实体（不依赖工程目录，纯内存场景）。
+fn runtime_with_one_sprite(texture: &str) -> (RuntimeScene, rustlua_ecs::entity::EntityId) {
+    let mut scene = Scene::new("sprite_asset_identity");
+    scene.add_entity(SceneEntityId(1), "Hero", None).unwrap();
+    {
+        let entity = scene.entities.get_mut(&SceneEntityId(1)).unwrap();
+        entity.components.insert(
+            "Transform".into(),
+            "position=320,180,0;rotation=0,0,0,1;scale=1,1,1".into(),
+        );
+        entity
+            .components
+            .insert("Sprite".into(), format!("texture={texture};size=32x32"));
+    }
+    let runtime = RuntimeScene::from_scene_edit(None, scene).expect("runtime scene");
+    let entity = runtime
+        .script
+        .scene_entity_handle(SceneEntityId(1))
+        .expect("声明实体必须映射到 ECS 句柄");
+    (runtime, entity)
+}
+
+/// 取（实体上的）`SpriteAsset` 已登记句柄；借用不能跨 `with_world` 存活，所以只交出 Copy 值。
+fn sprite_asset_handle(
+    runtime: &RuntimeScene,
+    entity: rustlua_ecs::entity::EntityId,
+) -> Option<rustlua_assets::asset_handle::AssetHandle> {
+    runtime.script.with_world(|world| {
+        world
+            .get::<rustlua_render::sprite::SpriteAsset>(entity)
+            .ok()
+            .flatten()
+            .and_then(rustlua_render::sprite::SpriteAsset::handle)
+    })
+}
+
+/// `docs/54 §4.4`：装载边界要把贴图路径解析成**跨帧身份**并写回 `SpriteAsset`。
+///
+/// 这是"帧提取不再按路径查资源"的前提：句柄在装载时确定，稳态帧只做 u64 比较。
+/// 断言同时锁住"句柄来自同一张身份表"——不是另起一张表自说自话。
+#[test]
+fn load_boundary_stamps_sprite_asset_handle() {
+    const TEXTURE: &str = "assets/textures/player.png";
+    let (mut runtime, entity) = runtime_with_one_sprite(TEXTURE);
+
+    let stamped =
+        sprite_asset_handle(&runtime, entity).expect("装载边界必须给场景精灵解析出运行时身份");
+    assert_eq!(
+        runtime.asset_handle(TEXTURE),
+        Some(stamped),
+        "写回组件的句柄必须来自同一张跨帧身份表"
+    );
+
+    let frame = runtime.vertices(640, 360).expect("frame");
+    let index = frame
+        .paths
+        .iter()
+        .position(|path| path == TEXTURE)
+        .expect("本帧路径表应含这张贴图");
+    assert_eq!(
+        frame.path_handles[index], stamped,
+        "帧提取必须按已解析句柄登记，而不是重新造一个身份"
+    );
+    assert_eq!(
+        runtime
+            .asset_entries()
+            .iter()
+            .filter(|record| record.path == TEXTURE)
+            .count(),
+        1,
+        "同一路径只应有一条身份记录：{:?}",
+        runtime.asset_entries()
+    );
+
+    // 稳态帧不得再新增身份：句柄已解析，第二帧只做本帧表登记（路径不重新解析）。
+    let identities_after_first = runtime.asset_count();
+    let again = runtime.vertices(640, 360).expect("second frame");
+    assert_eq!(
+        runtime.asset_count(),
+        identities_after_first,
+        "相邻两帧不得为同一批贴图新增身份：{:?}",
+        runtime.asset_entries()
+    );
+    let again_index = again
+        .paths
+        .iter()
+        .position(|path| path == TEXTURE)
+        .expect("第二帧仍应含这张贴图");
+    assert_eq!(
+        again.path_handles[again_index], stamped,
+        "同一贴图在相邻两帧必须同句柄"
+    );
+}
+
+/// 句柄失效（资源被释放、世代前进）时，提取必须**退回按路径登记**而不是拿旧句柄继续画。
+///
+/// 拿失效句柄的后果正是身份层要防的那类错误：下标被复用后，这张精灵会画上别人放在
+/// 同一槽位上的贴图。所以 `id_of_resolved` 先查存活、再决定用不用。
+#[test]
+fn stale_sprite_handle_falls_back_to_path_registration() {
+    const TEXTURE: &str = "assets/textures/player.png";
+    let (mut runtime, entity) = runtime_with_one_sprite(TEXTURE);
+    let stale = sprite_asset_handle(&runtime, entity).expect("装载边界句柄");
+
+    // 模拟"资源被释放"：身份表释放后旧句柄失效，但组件上仍留着它（这是最坏时序）。
+    assert!(runtime.textures.assets.borrow_mut().release(stale));
+    assert_eq!(
+        runtime.asset_handle(TEXTURE),
+        None,
+        "释放后不应再能按路径查到"
+    );
+    assert!(!runtime.textures.is_live(stale), "旧句柄必须判为失效");
+
+    let frame = runtime.vertices(640, 360).expect("frame");
+    let index = frame
+        .paths
+        .iter()
+        .position(|path| path == TEXTURE)
+        .expect("失效后仍应按路径重新登记这张贴图");
+    let renewed = frame.path_handles[index];
+    assert_ne!(
+        renewed, stale,
+        "重新登记必须给出新世代句柄，不能沿用失效句柄"
+    );
+    assert_eq!(
+        runtime.asset_handle(TEXTURE),
+        Some(renewed),
+        "重新登记后按路径应查到新句柄"
+    );
+    assert!(runtime.textures.is_live(renewed));
 }

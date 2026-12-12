@@ -22,6 +22,7 @@ use rustlua_render::frame::{HintedAtlasMap, OverlayVertex, SceneDraw, VectorFont
 use rustlua_render::layer::RenderLayer;
 use rustlua_render::sprite_batch::SpriteBatch;
 use rustlua_scene::scene::{Scene, SceneEntityId};
+use rustlua_scene::typed_scene::{AssetResolver, TypedScene};
 use rustlua_scripting::script::LuaRuntime;
 use rustlua_ui::ui::UI_REFERENCE_SIZE;
 use rustlua_ui::ui_layout::{UiRect, UiRectLayout};
@@ -30,6 +31,50 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
+
+fn compile_typed_scene(project_root: Option<&Path>, scene: &Scene) -> Result<TypedScene, String> {
+    let database = project_root
+        .map(rustlua_assets::resource_db::ResourceDatabase::open)
+        .transpose()
+        .map_err(|error| format!("resource database open failed: {error}"))?;
+    // 运行时口径：组件载荷非法 → 拒绝装载；父链非法 → 点名但不拦（docs/54 §8-②）。
+    let compiled = match database.as_ref() {
+        Some(database) => {
+            TypedScene::compile_v2_for_runtime(scene, Some(database as &dyn AssetResolver))
+        }
+        None => TypedScene::compile_v2_for_runtime(scene, None),
+    };
+    compiled
+        .map(|(typed, parent_issues)| {
+            for diagnostic in &parent_issues {
+                tracing::warn!(
+                    target: "scene",
+                    entity = diagnostic.entity.0,
+                    name = %diagnostic.name,
+                    "加载期点名：{} {}（{}）",
+                    diagnostic.name,
+                    diagnostic.message,
+                    diagnostic.component
+                );
+            }
+            typed
+        })
+        .map_err(|diagnostics| {
+            diagnostics
+                .iter()
+                .map(|diagnostic| {
+                    format!(
+                        "entity {} {} component {}: {}",
+                        diagnostic.entity.0,
+                        diagnostic.name,
+                        diagnostic.component,
+                        diagnostic.message
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
+        })
+}
 
 use super::{
     ParticleDispatchReport,
@@ -140,6 +185,12 @@ impl RuntimeScene {
     #[must_use]
     pub fn asset_count(&self) -> usize {
         self.textures.count()
+    }
+
+    /// 加载边界编译后的 TypedScene 快照。它是运行时已校验组件的唯一 typed 事实源。
+    #[must_use]
+    pub fn typed_scene(&self) -> &rustlua_scene::typed_scene::TypedScene {
+        &self.typed_scene
     }
 
     /// 场景声明的实体数（不含脚本运行期 spawn 的实体）。
@@ -679,6 +730,40 @@ impl RuntimeScene {
         self.text_fonts.vector_atlas = vector_atlas;
     }
 
+    /// 场景装载边界：把 `SpriteAsset` 的贴图路径登记成跨帧身份，并把句柄写回组件。
+    ///
+    /// 只在装载时跑一次（`init` 建完世界之后）。此后每帧提取用句柄登记本帧资源，
+    /// 不再把路径字符串哈希一遍；运行期新建/改贴图的实体保持 `None`，由提取侧按路径
+    /// 补登记——那是"这一帧才第一次见到这个资源"的正常路径。
+    ///
+    /// 为什么不在装配时登记：装配发生在 `rustlua-scripting`，那里**没有**身份表
+    /// （身份表属于宿主，写进去会让 scripting 反向依赖渲染/资源层）。这一遍因此放在
+    /// `RuntimeScene`——ECS 世界的唯一主机。
+    fn stamp_loaded_sprite_handles(&mut self) {
+        let textures = &self.textures;
+        let mut stamped = 0usize;
+        self.script.with_world_mut(|world| {
+            world.for_each_mut::<rustlua_render::sprite::SpriteAsset>(|_entity, asset| {
+                if asset.handle().is_some() {
+                    return;
+                }
+                let handle = textures.intern_asset(
+                    asset.path(),
+                    rustlua_assets::resource_kind::ResourceKind::from_path(asset.path()),
+                );
+                asset.set_handle(handle);
+                stamped += 1;
+            });
+        });
+        if stamped > 0 {
+            tracing::debug!(
+                target: "render",
+                stamped,
+                "[render] sprite texture identities resolved at load boundary"
+            );
+        }
+    }
+
     pub(super) fn init(
         project_root: Option<&Path>,
         scene: Scene,
@@ -695,6 +780,8 @@ impl RuntimeScene {
         crate::host::scene_codecs::ensure_installed().map_err(|error| {
             anyhow::anyhow!("表现层组件 codec 装表失败（组件会被静默丢弃）：{error}")
         })?;
+        let typed_scene = compile_typed_scene(project_root, &scene)
+            .map_err(|error| anyhow::anyhow!("场景 TypedScene 编译失败: {error}"))?;
         // docs/54 §4.1：`parent` 的默认语义由**场景自身**声明，而不是由宿主猜。未声明 ⇒ 组织
         // 关系（v2 历史语义），`spatial=local` ⇒ 父子参与空间组合（迁移后的场景）。宿主仍可用
         // `set_spatial_inheritance` 覆盖这次判断（回滚档）。
@@ -727,15 +814,18 @@ impl RuntimeScene {
         if let Some(root) = project_root {
             script.set_project_root(root.to_path_buf());
         }
+        let compiler_root = project_root.map(Path::to_path_buf);
+        script
+            .set_scene_compiler(move |scene| compile_typed_scene(compiler_root.as_deref(), scene));
         // 文本档位要在**跑工程脚本之前**定下来：`ui.measure_text` 在脚本加载期就可能被
         // 调用（菜单布局），hinted 档必须一开始就按量化字号度量，否则首帧按更窄的宽度
         // 居中、实画的行向右溢。初始 render_scale 是 1.0（宿主拿到 surface 后才改）。
         let text_render_mode = project_text_render_mode(project_root);
         script.set_text_hint_scale((text_render_mode == TextRenderMode::Hinted).then_some(1.0));
         let instantiated = if run_script {
-            script.instantiate_scene(&scene)?
+            script.instantiate_compiled_scene(&scene, &typed_scene, false)?
         } else {
-            script.instantiate_scene_with_editor_visibility(&scene, true)?
+            script.instantiate_compiled_scene(&scene, &typed_scene, true)?
         };
         tracing::info!(target: "scene", "[scene] loaded name={} entities={}", scene.name, scene.entities.len());
         tracing::info!(target: "ecs", "[ecs] world initialized entities={instantiated}");
@@ -807,8 +897,9 @@ impl RuntimeScene {
         // 时由 `ensure_font_atlas` 在首次排版文本时按需加载。这样场景编辑（revision
         // 变化 → 运行时重建）不再每次重建都白白预热一遍被丢弃的图集。
         let ui_scene_nodes = build_ui_scene_nodes(&scene, !run_script);
-        let environment = environment::load(project_root, &scene);
+        let environment = environment::load_typed(project_root, &scene, &typed_scene);
         let mut scene = Self {
+            typed_scene,
             script,
             audio,
             input,
@@ -929,6 +1020,7 @@ impl RuntimeScene {
             last_physics_sync: (0, 0),
             last_entity_script_calls: 0,
         };
+        scene.stamp_loaded_sprite_handles();
         scene.register_builtin_frame_systems();
         Ok(scene)
     }
