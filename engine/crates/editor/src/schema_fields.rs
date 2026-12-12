@@ -127,6 +127,28 @@ const DEGREE_FIELDS: &[(&str, &str)] = &[("Camera", "fov")];
 /// 候选值来自项目字体的字段名（`Text.font` / `WorldText.font`）。
 const PROJECT_FONT_FIELDS: &[&str] = &["font"];
 
+/// 数值输入的取值范围（组件, 字段, 最小, 最大），单位是**显示单位**（与 [`DEGREE_FIELDS`]
+/// 同一口径：`Camera.fov` 的范围是角度，不是弧度）。
+///
+/// 只登记"越界就是错"的字段：这些值有物理/语义边界（FOV 必须 (0,180)、alpha 必须 [0,1]），
+/// 让 DragValue 直接夹住比"写完再报错"更早、更直观。其余数值字段不设范围——作者可能需要
+/// 负数或大数，硬夹会把合法编辑变成"拖不动"。
+const FIELD_RANGES: &[(&str, &str, f64, f64)] = &[
+    ("Camera", "fov", 1.0, 179.0),
+    ("CanvasGroup", "alpha", 0.0, 1.0),
+    ("Environment", "intensity", 0.0, 100.0),
+    ("Light", "intensity", 0.0, 100.0),
+];
+
+/// 该字段的输入范围（显示单位）；`None` = 不夹。
+#[must_use]
+pub fn field_range(component: &str, field: &str) -> Option<(f64, f64)> {
+    FIELD_RANGES
+        .iter()
+        .find(|(name, candidate, _, _)| *name == component && *candidate == field)
+        .map(|(_, _, min, max)| (*min, *max))
+}
+
 /// 该字段的显示单位。
 #[must_use]
 pub fn field_unit(component: &str, field: &str) -> FieldUnit {
@@ -183,6 +205,8 @@ pub struct SchemaFieldRow {
     pub hint: String,
     /// 显示单位（只影响编辑器）。
     pub unit: FieldUnit,
+    /// 数值输入的取值范围（显示单位）；`None` = 不夹。
+    pub range: Option<(f64, f64)>,
     /// 候选值来源（静态 choices 还是项目资源）。
     pub choices_source: ChoiceSource,
     /// **多选混合值**：其它选中实体的同一字段取值不同（视图显示"——"，提交仍写全部目标）。
@@ -384,6 +408,7 @@ pub fn rows_for_component(entity: &SceneEntity, component: &str) -> Option<Vec<S
                 field_unit(component, field.name).label()
             ),
             unit: field_unit(component, field.name),
+            range: field_range(component, field.name),
             choices_source,
             mixed: false,
             mixed_values: Vec::new(),
@@ -2035,4 +2060,53 @@ fn mixed_values_compare_typed_values_not_raw_text() {
         .find(|row| row.component == "Transform" && row.field == "position")
         .expect("Transform.position 行");
     assert!(position.mixed, "4,5,6 与 1,2,3 必须判成混合");
+}
+/// 范围表只登记真实存在的 schema 字段（拼错的 (组件, 字段) 永远不会生效，也不会报错）。
+#[test]
+fn field_ranges_reference_real_schema_fields() {
+    let registry = builtin_registry();
+    for (component, field, min, max) in FIELD_RANGES {
+        let schema = registry
+            .get(component)
+            .unwrap_or_else(|| panic!("范围表引用了不存在的组件 {component}"));
+        assert!(
+            schema
+                .fields
+                .iter()
+                .any(|candidate| candidate.name == *field),
+            "范围表引用了 {component} 上不存在的字段 {field}"
+        );
+        assert!(
+            min < max,
+            "{component}.{field} 的范围必须非空：{min}..{max}"
+        );
+    }
+}
+
+/// 数值行带上范围；没有边界的字段不夹。
+#[test]
+fn numeric_rows_carry_the_declared_range() {
+    let mut scene = rustlua_scene::scene::Scene::new("ranges");
+    scene.add_entity(SceneEntityId(1), "Cam", None).unwrap();
+    let camera =
+        rustlua_camera::camera::Camera::Perspective(rustlua_camera::camera::Camera3D::default());
+    scene
+        .entities
+        .get_mut(&SceneEntityId(1))
+        .unwrap()
+        .components
+        .insert("Camera".into(), camera.to_component_str());
+    let entity = &scene.entities[&SceneEntityId(1)];
+
+    let rows = rows_for_entity(entity);
+    let fov = rows
+        .iter()
+        .find(|row| row.component == "Camera" && row.field == "fov")
+        .expect("Camera.fov 行");
+    assert_eq!(fov.range, Some((1.0, 179.0)), "FOV 必须夹在 (0,180) 内");
+    let near = rows
+        .iter()
+        .find(|row| row.component == "Camera" && row.field == "near")
+        .expect("Camera.near 行");
+    assert_eq!(near.range, None, "near 没有语义上界，不该被硬夹");
 }

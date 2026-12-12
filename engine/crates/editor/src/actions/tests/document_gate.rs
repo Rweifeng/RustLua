@@ -470,3 +470,31 @@ fn stop_recovers_when_the_session_is_missing_but_the_state_machine_is_playing() 
 
     let _ = fs::remove_dir_all(root);
 }
+/// 阶段 5：连续 100 轮 Play/Stop 不得在编辑文档或历史里留下任何痕迹。
+///
+/// 文档层已有 `play_stop_can_repeat_one_hundred_times_without_edit_state_drift`（PlaySession
+/// 快照往返），这条补的是**编辑器状态机**这一侧：100 轮后必须回到 `Editing`、计数准确、
+/// 编辑文档逐字节不变、历史不增长。
+#[test]
+fn one_hundred_play_stop_cycles_leave_no_drift() {
+    let (mut app, root) = open_sample_production("play-100-cycles");
+    let before = app.document.current_scene.clone();
+
+    for _ in 0..100 {
+        app.play.begin_start().expect("开始运行");
+        app.play.mark_running().expect("进入运行");
+        app.play.begin_stop().expect("开始停止");
+        app.play.finish_stop().expect("停止完成");
+    }
+
+    assert_eq!(app.play.state(), editor::PlayState::Editing);
+    assert_eq!(app.play.starts(), 100);
+    assert_eq!(app.play.stops(), 100);
+    assert_eq!(
+        app.document.current_scene, before,
+        "100 轮 Play/Stop 后编辑文档必须原样（含选择之外的隐藏状态）"
+    );
+    assert_eq!(app.history.undo_len(), 0, "Play/Stop 不得产生历史");
+
+    let _ = fs::remove_dir_all(root);
+}

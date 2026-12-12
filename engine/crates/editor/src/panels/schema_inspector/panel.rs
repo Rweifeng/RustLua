@@ -295,13 +295,14 @@ impl EditorApp {
                         // **显示单位**在这里生效：如 `Camera3D.fov` 显示角度、组件串存弧度。
                         let stored: f64 = buffer.text.trim().parse().unwrap_or_default();
                         let mut value = row.unit.to_display(stored);
-                        let response = ui
-                            .add(
-                                egui::DragValue::new(&mut value)
-                                    .speed(if integer { 1.0 } else { 0.1 })
-                                    .max_decimals(if integer { 0 } else { 4 }),
-                            )
-                            .on_hover_text(row.hint.as_str());
+                        let mut drag = egui::DragValue::new(&mut value)
+                            .speed(if integer { 1.0 } else { 0.1 })
+                            .max_decimals(if integer { 0 } else { 4 });
+                        // 有物理/语义边界的字段直接夹住（显示单位）：FOV 必须 (0,180)、alpha 必须 [0,1]。
+                        if let Some((min, max)) = row.range {
+                            drag = drag.range(min..=max);
+                        }
+                        let response = ui.add(drag).on_hover_text(row.hint.as_str());
                         if response.changed() {
                             let converted = row.unit.from_display(value);
                             let text = if integer {

@@ -55,6 +55,7 @@ fn font_fields_use_project_choices_and_units_show_up_in_hints() {
             editor::field_unit("Camera", fov.name).label()
         ),
         unit: editor::field_unit("Camera", fov.name),
+        range: editor::field_range("Camera", fov.name),
         choices_source: editor::field_choice_source(fov.name),
         mixed: false,
         mixed_values: Vec::new(),
