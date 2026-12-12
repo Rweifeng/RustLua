@@ -138,6 +138,7 @@ fn interaction_app() -> EditorApp {
 }
 
 mod entities;
+mod frame_focus;
 mod gizmo;
 mod interaction;
 mod projection;

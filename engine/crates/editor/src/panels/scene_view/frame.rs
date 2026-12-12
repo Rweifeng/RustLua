@@ -126,6 +126,26 @@ pub(crate) fn pan_centered_on(center: egui::Vec2, zoom: f32) -> egui::Vec2 {
     egui::vec2(-center.x * zoom, -center.y * zoom)
 }
 
+/// 3D 聚焦包围盒：每个实体按**网格规格 × 世界缩放**算世界 AABB，再取并集。
+///
+/// 与拾取（`pick_scene_3d_entity`）和 `Center` 轴心同用 `entity_local_bounds`：早先这里
+/// 给每个实体一个固定 ±0.5 立方，于是对 100m 地面按 F 会把镜头推到地面内部，而"框选
+/// 能点到"的范围又是真实 AABB——同一份选择在"点"和"聚焦"上给出两个答案。
+pub(crate) fn focus_bounds_3d(
+    entities: impl IntoIterator<Item = (Vec3, Vec3, std::sync::Arc<str>)>,
+) -> Option<FocusBounds> {
+    let mut bounds: Option<FocusBounds> = None;
+    for (position, scale, mesh) in entities {
+        let local = entity_local_bounds(&mesh, scale);
+        // `entity_local_bounds` 的盒以原点为中心；世界盒平移到实体世界位置。
+        let center = position + (local.min + local.max) * 0.5;
+        let half = (local.max - local.min) * 0.5;
+        let one = FocusBounds::around(center, half);
+        bounds = Some(bounds.map_or(one, |current| current.union(one)));
+    }
+    bounds
+}
+
 impl EditorApp {
     /// 聚焦当前选择（Unity `Frame Selected`，`F`）：按选中集合的**并集包围盒**适配视图。
     ///
@@ -148,29 +168,27 @@ impl EditorApp {
 
     fn frame_selection_3d(&mut self, ids: &[SceneEntityId]) -> String {
         self.ensure_scene_view_3d_typed();
-        let mut bounds: Option<FocusBounds> = None;
-        let mut focused = 0_usize;
+        // 与拾取 / Center 轴心同源：包围盒 = 网格规格 × 世界缩放，再平移到世界位置。
+        // 早先用固定 ±0.5 立方，对 100m 地面或 4m 立方按 F 会把镜头推进模型里。
+        let mut entities = Vec::new();
         for id in ids {
-            // 世界变换（父链已传播）优先；typed 缓存只收 3D 实体，其余回落到文档局部值。
-            let position = self
-                .scene_view_3d_world_transform(*id)
-                .map(|transform| transform.position)
-                .or_else(|| {
-                    let entity = self.current_scene()?.scene.entities.get(id)?;
-                    Transform3D::from_component_str(entity.components.get("Transform")?)
-                        .ok()
-                        .map(|transform| transform.position)
-                });
-            let Some(position) = position else {
+            let Some(world) = self.scene_view_3d_world_transform(*id) else {
                 continue;
             };
-            let one = FocusBounds::around(position, Vec3::new(0.5, 0.5, 0.5));
-            bounds = Some(bounds.map_or(one, |bounds| bounds.union(one)));
-            focused += 1;
+            let mesh = self
+                .scene_view_3d_typed
+                .entities
+                .iter()
+                .find(|entity| entity.id == *id)
+                .map(|entity| entity.mesh_path.clone())
+                // 没有网格的 3D 实体（只有 Transform3D）仍可聚焦：空路径走单位立方兜底。
+                .unwrap_or_else(|| std::sync::Arc::from(""));
+            entities.push((world.position, world.scale, mesh));
         }
-        let Some(bounds) = bounds else {
+        let Some(bounds) = focus_bounds_3d(entities) else {
             return "当前选择没有可聚焦的 3D 位置".to_owned();
         };
+        let focused = ids.len();
         let aspect = {
             let rect = self.scene_canvas_rect;
             if rect.width() > 1.0 && rect.height() > 1.0 {
@@ -218,11 +236,31 @@ impl EditorApp {
             let Some(entity) = scene.scene.entities.get(id) else {
                 continue;
             };
-            let transform = entity
-                .components
-                .get("Transform")
-                .and_then(|value| parse_transform(value))
-                .unwrap_or_default();
+            // 位置/缩放取**世界**值（父链已组合）：文档里存的是局部值，带父子关系时按局部值
+            // 聚焦会把镜头对到"子实体在原点附近"而不是它实际所在的位置。
+            //
+            // 用 `scene_space::world_transform_2d`（纯函数、尊重 `spatial` 声明）而不是运行时
+            // 的 `world_transform_2d_of`：后者读 `GlobalTransform`，要等一次传播/一帧渲染才有值，
+            // 而 F 可能在第一帧就被按下。两者在传播后同值，文档侧这份更早可用、也可测。
+            let (position, scale) =
+                rustlua_scene::scene_space::world_transform_2d(&scene.scene, *id)
+                    .map(|world| {
+                        (
+                            egui::vec2(world.position.x, world.position.y),
+                            egui::vec2(world.scale.x, world.scale.y),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        let transform = entity
+                            .components
+                            .get("Transform")
+                            .and_then(|value| parse_transform(value))
+                            .unwrap_or_default();
+                        (
+                            egui::vec2(transform.position_x, transform.position_y),
+                            egui::vec2(transform.scale_x, transform.scale_y),
+                        )
+                    });
             let mut size = egui::vec2(112.0, 44.0);
             if let Some(raw) = entity.components.get("Sprite")
                 && let Ok(sprite) = SpriteComponent::from_component_str(raw)
@@ -237,13 +275,13 @@ impl EditorApp {
                 );
             }
             let half = egui::vec2(
-                size.x * transform.scale_x.abs().max(0.25) * 0.5,
-                size.y * transform.scale_y.abs().max(0.25) * 0.5,
+                size.x * scale.x.abs().max(0.25) * 0.5,
+                size.y * scale.y.abs().max(0.25) * 0.5,
             );
-            min.x = min.x.min(transform.position_x - half.x);
-            min.y = min.y.min(transform.position_y - half.y);
-            max.x = max.x.max(transform.position_x + half.x);
-            max.y = max.y.max(transform.position_y + half.y);
+            min.x = min.x.min(position.x - half.x);
+            min.y = min.y.min(position.y - half.y);
+            max.x = max.x.max(position.x + half.x);
+            max.y = max.y.max(position.y + half.y);
             found = true;
         }
         found.then(|| {
@@ -353,4 +391,59 @@ mod tests {
             .clamp(SCENE_ZOOM_MIN, SCENE_ZOOM_MAX);
         assert!((zoom - expected).abs() < 1.0e-5);
     }
+}
+/// 3D 聚焦用**真实网格包围盒**，不是固定 ±0.5 立方。
+///
+/// 这条守的是一类"看得见但按 F 就钻模"的问题：`__ground_plane__` 在 5× 缩放下半径约
+/// 5，而未知网格走单位立方兜底；两者若相等就说明又在用固定立方。
+#[test]
+fn focus_bounds_3d_uses_the_mesh_extent() {
+    let ground = focus_bounds_3d([(
+        Vec3::ZERO,
+        Vec3::new(5.0, 5.0, 5.0),
+        std::sync::Arc::from(rustlua_render::mesh3d::GROUND_PLANE_SENTINEL),
+    )])
+    .expect("地面应有包围盒");
+    let unit = focus_bounds_3d([(
+        Vec3::ZERO,
+        Vec3::new(1.0, 1.0, 1.0),
+        std::sync::Arc::from("assets/models/unknown.glb"),
+    )])
+    .expect("未知网格走单位兜底");
+    assert!(
+        ground.radius() > unit.radius() * 2.0,
+        "地面盒半径 {} 不应与单位立方 {} 同量级",
+        ground.radius(),
+        unit.radius()
+    );
+}
+
+/// 多实体聚焦取并集：远处的实体必须把包围盒撑大。
+#[test]
+fn focus_bounds_3d_unions_every_selected_entity() {
+    let near = focus_bounds_3d([(
+        Vec3::ZERO,
+        Vec3::new(1.0, 1.0, 1.0),
+        std::sync::Arc::from("a.glb"),
+    )])
+    .expect("单个实体");
+    let union = focus_bounds_3d([
+        (
+            Vec3::ZERO,
+            Vec3::new(1.0, 1.0, 1.0),
+            std::sync::Arc::from("a.glb"),
+        ),
+        (
+            Vec3::new(20.0, 0.0, 0.0),
+            Vec3::new(1.0, 1.0, 1.0),
+            std::sync::Arc::from("b.glb"),
+        ),
+    ])
+    .expect("并集");
+    assert!(
+        union.radius() > near.radius() * 5.0,
+        "并集半径 {} 必须覆盖 20 单位外的实体（单个 {}）",
+        union.radius(),
+        near.radius()
+    );
 }

@@ -428,7 +428,15 @@ pub fn rows_for_selection(entities: &[&SceneEntity]) -> Vec<SchemaFieldRow> {
                 // 没有该组件的实体不参与判定（见上面的文档）。
                 continue;
             };
-            if text != row.text {
+            // 混合判定必须按**类型化值**比较：`0.5` 与 `0.500000` 是同一个值，按文本比
+            // 会把一整批实体误标成"混合"。`field_text_equal` 与撤销/脏标记同一口径。
+            let equal = rustlua_ecs::property_path::field_text_equal(
+                row.component,
+                row.field,
+                &text,
+                &row.text,
+            );
+            if !equal {
                 row.mixed = true;
             }
             if !values.contains(&text) && values.len() < MAX_LISTED_VALUES {
@@ -1967,4 +1975,64 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+/// 混合值判定按**类型化值**比较，不是按原始文本。
+///
+/// `position=1,2,3` 与 `position=1.0,2.0,3.0` 是同一个值；按文本比会把整批实体误标成
+/// "混合"，而撤销/脏标记那边用的是解析后比较（`field_text_equal`）——两处口径必须一致。
+#[test]
+fn mixed_values_compare_typed_values_not_raw_text() {
+    let mut scene = rustlua_scene::scene::Scene::new("mixed");
+    scene.add_entity(SceneEntityId(1), "A", None).unwrap();
+    scene.add_entity(SceneEntityId(2), "B", None).unwrap();
+    scene
+        .entities
+        .get_mut(&SceneEntityId(1))
+        .unwrap()
+        .components
+        .insert(
+            "Transform".into(),
+            "position=1,2,3;rotation=0,0,0,1;scale=1,1,1".into(),
+        );
+    scene
+        .entities
+        .get_mut(&SceneEntityId(2))
+        .unwrap()
+        .components
+        .insert(
+            "Transform".into(),
+            "position=1.0,2.0,3.0;rotation=0,0,0,1;scale=1,1,1".into(),
+        );
+    {
+        let a = &scene.entities[&SceneEntityId(1)];
+        let b = &scene.entities[&SceneEntityId(2)];
+        let rows = rows_for_selection(&[a, b]);
+        let position = rows
+            .iter()
+            .find(|row| row.component == "Transform" && row.field == "position")
+            .expect("Transform.position 行");
+        assert!(
+            !position.mixed,
+            "1,2,3 与 1.0,2.0,3.0 是同一个值，不该判混合"
+        );
+    }
+
+    // 反面对照：真的不同时必须判成混合，证明上一条不是"永远不 mixed"。
+    scene
+        .entities
+        .get_mut(&SceneEntityId(2))
+        .unwrap()
+        .components
+        .insert(
+            "Transform".into(),
+            "position=4,5,6;rotation=0,0,0,1;scale=1,1,1".into(),
+        );
+    let a = &scene.entities[&SceneEntityId(1)];
+    let b = &scene.entities[&SceneEntityId(2)];
+    let rows = rows_for_selection(&[a, b]);
+    let position = rows
+        .iter()
+        .find(|row| row.component == "Transform" && row.field == "position")
+        .expect("Transform.position 行");
+    assert!(position.mixed, "4,5,6 与 1,2,3 必须判成混合");
 }
