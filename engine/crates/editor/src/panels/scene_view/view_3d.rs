@@ -693,9 +693,33 @@ impl EditorApp {
         if self.show_camera_frustum {
             self.draw_camera_frustum_3d(&painter, rect);
         }
+        if self.show_cull_metrics {
+            self.draw_cull_metrics_hud(&painter, rect);
+        }
         self.draw_scene_tool_panel(ui, rect);
     }
 
+    /// 左上角的剔除读数：候选 / 视锥剔除 / 本帧 draw（渲染器 `last_frame_metrics`）。
+    ///
+    /// 不自己算"应该剔多少"：数字直接来自渲染器刚结束的一帧，与性能面板/台账同源。
+    fn draw_cull_metrics_hud(&self, painter: &egui::Painter, rect: egui::Rect) {
+        let Some(renderer) = self.scene_renderer.as_ref() else {
+            return;
+        };
+        let metrics = renderer.last_frame_metrics();
+        let text = cull_metrics_text(
+            metrics.cull_candidates,
+            metrics.cull_frustum,
+            metrics.draw_calls,
+        );
+        painter.text(
+            rect.left_top() + egui::vec2(8.0, 8.0),
+            egui::Align2::LEFT_TOP,
+            text,
+            egui::FontId::monospace(12.0),
+            egui::Color32::from_rgb(230, 220, 150),
+        );
+    }
     /// 画场景相机的视锥线框（阶段 3「视锥与裁剪」）。
     ///
     /// 相机来自运行时（`scene_camera_3d`，与渲染选帧同一台：`enabled`/`set_active` 一致），
@@ -902,4 +926,15 @@ pub(crate) fn view_gizmo_hit(
         .into_iter()
         .find(|(_, pill, _)| (*pill - pointer).length() <= radius * 0.5)
         .map(|(_, _, angles)| angles)
+}
+/// 剔除读数的一行文本：`候选 / 视锥剔除 / draw`，并给出剔除率。
+///
+/// 候选与剔除都来自渲染器（`RenderFrameMetrics`）；纯 2D 帧两者皆 0，此时不显示百分比，
+/// 避免 "0/0 = 0%" 这种看着像"没剔除"的误读。
+pub(crate) fn cull_metrics_text(candidates: u64, culled: u64, draw_calls: u64) -> String {
+    if candidates == 0 {
+        return format!("剔除：无 3D 候选（draw {draw_calls}）");
+    }
+    let percent = culled as f64 * 100.0 / candidates as f64;
+    format!("剔除：视锥 {culled}/{candidates}（{percent:.0}%） draw {draw_calls}")
 }

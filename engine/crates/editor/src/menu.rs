@@ -352,6 +352,8 @@ pub(crate) enum MenuAction {
     ToggleSceneCamera,
     /// 窗口 ▸ 显示相机视锥（3D）：在 3D 视图里画场景相机的视锥线框。
     ToggleCameraFrustum,
+    /// 窗口 ▸ 显示剔除读数（3D）：左上角显示渲染器的候选/视锥剔除/draw 计数。
+    ToggleCullMetrics,
     ToggleCollisionOverlay,
     ToggleSnap,
     /// 窗口 ▸ 设备模拟：循环切到下一台机型（末台后回到"自定义"）。
@@ -576,6 +578,10 @@ const WINDOW_MENU: &[MenuRow] = &[
     MenuRow::Item(MenuItem::new(
         "显示相机视锥（3D）",
         MenuAction::ToggleCameraFrustum,
+    )),
+    MenuRow::Item(MenuItem::new(
+        "显示剔除读数（3D）",
+        MenuAction::ToggleCullMetrics,
     )),
     MenuRow::SubMenu {
         label: "设备模拟",
@@ -1027,6 +1033,14 @@ impl EditorApp {
             MenuAction::TogglePixelGrid => self.show_pixel_grid = !self.show_pixel_grid,
             MenuAction::ToggleSceneGuides => self.show_scene_guides = !self.show_scene_guides,
             MenuAction::ToggleSafeArea => self.show_safe_area = !self.show_safe_area,
+            MenuAction::ToggleCullMetrics => {
+                self.show_cull_metrics = !self.show_cull_metrics;
+                self.status = if self.show_cull_metrics {
+                    "3D 视图显示剔除读数（候选/视锥剔除/draw）".to_owned()
+                } else {
+                    "3D 视图隐藏剔除读数".to_owned()
+                };
+            }
             MenuAction::ToggleCameraFrustum => {
                 self.show_camera_frustum = !self.show_camera_frustum;
                 self.status = if self.show_camera_frustum {

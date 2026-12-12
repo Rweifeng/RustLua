@@ -481,6 +481,8 @@ struct EditorApp {
     scene_view_use_scene_camera: bool,
     /// 3D 视图里画场景相机的视锥线框（诊断/取景对照）。
     show_camera_frustum: bool,
+    /// 3D 视图左上角显示渲染器的剔除读数（候选/视锥剔除/draw）。
+    show_cull_metrics: bool,
     scene_state: SceneEditorState,
     inspector_clipboard: Option<ComponentClipboard>,
     progress: ProgressPanel,
@@ -1415,6 +1417,7 @@ impl EditorApp {
             inspector_field_filter: String::new(),
             scene_view_use_scene_camera: false,
             show_camera_frustum: false,
+            show_cull_metrics: false,
             scene_state: SceneEditorState::default(),
             inspector_clipboard: None,
             progress: ProgressPanel::default(),

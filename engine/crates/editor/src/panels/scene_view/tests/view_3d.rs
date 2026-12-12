@@ -1,6 +1,8 @@
 //! 3D 场景视图的覆盖层：实体标记/名字的显示开关只影响画层，不动物体列表。
 
-use super::super::view_3d::{VIEW_GIZMO_RADIUS, view_gizmo_axes, view_gizmo_hit};
+use super::super::view_3d::{
+    VIEW_GIZMO_RADIUS, cull_metrics_text, view_gizmo_axes, view_gizmo_hit,
+};
 use super::*;
 
 /// 画一帧 3D 场景视图（不经过 dock，避免层级面板里的同名文本混进读数），
@@ -220,4 +222,28 @@ fn camera_frustum_overlay_toggles_from_the_menu() {
     );
     app.run_menu_action(crate::menu::MenuAction::ToggleCameraFrustum);
     assert!(!app.show_camera_frustum);
+}
+/// 剔除读数的一行文本：候选为 0 时不说百分比（纯 2D 帧别误读成"没剔除"）。
+#[test]
+fn cull_metrics_text_reports_ratio_and_handles_empty_candidates() {
+    assert_eq!(cull_metrics_text(10, 4, 6), "剔除：视锥 4/10（40%） draw 6");
+    assert_eq!(cull_metrics_text(0, 0, 12), "剔除：无 3D 候选（draw 12）");
+    // 全部剔掉也不除以零/越界。
+    assert_eq!(cull_metrics_text(3, 3, 0), "剔除：视锥 3/3（100%） draw 0");
+}
+
+/// 「显示剔除读数（3D）」是菜单开关：开/关只改视图态并回显状态栏。
+#[test]
+fn cull_metrics_overlay_toggles_from_the_menu() {
+    let mut app = interaction_app();
+    assert!(!app.show_cull_metrics, "默认不显示剔除读数");
+    app.run_menu_action(crate::menu::MenuAction::ToggleCullMetrics);
+    assert!(app.show_cull_metrics);
+    assert!(
+        app.status.contains("剔除读数"),
+        "状态栏要说明切换：{}",
+        app.status
+    );
+    app.run_menu_action(crate::menu::MenuAction::ToggleCullMetrics);
+    assert!(!app.show_cull_metrics);
 }
