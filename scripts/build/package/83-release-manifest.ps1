@@ -6,8 +6,10 @@
 # -----------------------------------------------------------------------------
 
     # 发布许可登记：把入库的 docs/THIRD_PARTY.md 复制进发布根，让制品自包含"用了什么、
-    # 什么许可"。复制失败不阻断发布，但清单会记 absent，校验门可按需判红。
-    $releaseLicensePath = Join-Path $distRoot "THIRD_PARTY.md"
+    # 什么许可"。微信代码包只上传白名单后缀，`.md` 读不到——所以那边落成 `THIRD_PARTY.md.txt`
+    # （内容不变，后缀合规），清单登记实际文件名。
+    $releaseLicenseName = if ($Platform -eq "wechat-minigame") { "THIRD_PARTY.md.txt" } else { "THIRD_PARTY.md" }
+    $releaseLicensePath = Join-Path $distRoot $releaseLicenseName
     $workspaceLicensePath = Join-Path $workspaceRoot "docs\THIRD_PARTY.md"
     if (Test-Path -LiteralPath $workspaceLicensePath -PathType Leaf) {
         Copy-Item -LiteralPath $workspaceLicensePath -Destination $releaseLicensePath -Force
@@ -50,7 +52,20 @@
     }
 
     . (Join-Path $packageScriptRoot "release-manifest.ps1")
-    $packManifestForRelease = Join-Path $packRoot "manifest.txt"
+    # 微信分包形态的首屏清单位于主包 `pack/`（pack-sub 是分包 root，只放非首屏资源）；
+    # 其它平台/形态仍取 `$packRoot`。取错会让清单把"包内资源索引"错记成 absent。
+    $packManifestForRelease = if ($Platform -eq "wechat-minigame" -and $isSubpackagePack) {
+        Join-Path $mainPackRoot "manifest.txt"
+    }
+    else {
+        Join-Path $packRoot "manifest.txt"
+    }
+    $packManifestRelative = if ($Platform -eq "wechat-minigame" -and $isSubpackagePack) {
+        "$mainPackDirName/manifest.txt"
+    }
+    else {
+        "$packDirName/manifest.txt"
+    }
     $manifest = New-ReleaseManifest `
         -Root $distRoot `
         -Platform $Platform `
@@ -61,9 +76,9 @@
         -WorkspaceRoot $workspaceRoot `
         -FileRoot $distRoot `
         -PackManifestPath $packManifestForRelease `
-        -PackManifestRelative ("$packDirName/manifest.txt") `
+        -PackManifestRelative $packManifestRelative `
         -DepsPath (Join-Path $distRoot "deps.txt") `
-        -LicensePath "THIRD_PARTY.md" `
+        -LicensePath $releaseLicenseName `
         -SbomPath "sbom.cdx.json" `
         -PreviousRoot $finalRoot `
         -RemoteAssetRoot $assetPackStage `

@@ -41,7 +41,7 @@ if ($SelfTest) {
         # 小游戏是静态包：断言隔离目录里运行时与配置齐全，并用无头 harness 实跑一次。
         # 发布根下有 launcher/（首包）与 assets/（资源包）两个兄弟目录，验证脚本吃的是这两个。
         $isolatedRoot = Join-Path $isolatedReleaseRoot "launcher"
-        $isolatedSkeletonRoot = if ($isSubpackagePack) { Join-Path $isolatedRoot "mainpack" } else { Join-Path $isolatedRoot $packDirName }
+        $isolatedSkeletonRoot = if ($isSubpackagePack) { Join-Path $isolatedRoot $mainPackDirName } else { Join-Path $isolatedRoot $packDirName }
         # wasm 内核与主包骨架同一个判据：内核入分包时它在 pack/ 里（见上面那次搬运），
         # 隔离副本按旧位置找就会把"产物是好的"报成"缺文件"。
         # 判据是 `$wasmInSubpackage` 而不是 `$isSubpackagePack`：remote + -WasmInSubpackage 也搬内核（第 53 轮）。
@@ -91,7 +91,7 @@ if ($SelfTest) {
             foreach ($entry in $isolatedEntries) {
                 $hostName = if ($isolatedRenamed.ContainsKey($entry)) { $isolatedRenamed[$entry] } else { $entry }
                 $relative = $hostName -replace '/', '\'
-                if (-not (Test-Path -LiteralPath (Join-Path $isolatedRoot ("mainpack\" + $relative)))) { $misplaced += "missing in mainpack/: $hostName" }
+                if (-not (Test-Path -LiteralPath (Join-Path $isolatedRoot ("$mainPackDirName\" + $relative)))) { $misplaced += "missing in ${mainPackDirName}/: $hostName" }
                 if (Test-Path -LiteralPath (Join-Path $isolatedRoot ("$packDirName\" + $relative))) { $misplaced += "still in ${packDirName}/: $hostName" }
             }
             if ($misplaced.Count -ne 0) {
