@@ -1,0 +1,29 @@
+[project]
+# M92-07 垂直切片工程：一个开发者在编辑器里制作、运行、存档、热重载并发布的轻量 3D 游戏。
+name = "game_slice"
+version = "0.1.0"
+engine = "RustLua"
+main_script = "scripts/main.lua"
+startup_scene = "scenes/title.scene"
+font = "assets/fonts/NotoSansSC-VF.ttf"
+font_fallback = ""
+font_weight = 400.0
+text_render_mode = "vector"
+
+[render]
+# 拾取/攻击爆点的软边宽度（深度单位）：0 = 硬边。
+particle_softness = 0.04
+
+# 工程设置与玩家设置共用 project.toml（`settings.toml` 已退役，见 docs/18 与
+# rustlua-gameplay/src/settings.rs）。`[input]` 由编辑器「项目设置」或
+# `input.save_settings` 写回；`input.load_settings()` 在工程入口读这一份。
+[audio]
+master = 1.0
+bgm = 0.7
+sfx = 1.0
+ui = 0.8
+
+[input]
+map = "rustlua-actions-v2\nattack=key:keyj,pad:2\nback=key:escape,pad:1\nconfirm=key:enter,pad:0\njump=key:space,pad:0\nmove_back=key:keys,padaxis:1-,pad:13\nmove_forward=key:keyw,padaxis:1+,pad:12\nmove_left=key:keya,padaxis:0-,pad:14\nmove_right=key:keyd,padaxis:0+,pad:15\npause=key:keyp,pad:9\nrestart=key:keyr,pad:8\nsprint=key:shiftleft,pad:10"
+stick_deadzone = 0.15
+trigger_deadzone = 0.05

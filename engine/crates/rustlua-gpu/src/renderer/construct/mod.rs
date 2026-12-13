@@ -1630,6 +1630,9 @@ pub(super) const PLATFORM_SHADER_FEATURES: &[&str] = &[];
 ///
 /// WebGL2 没有 cube map array（`CUBE_TEXTURES_ARRAY` feature），绑定组里出现 CubeArray 视图会让
 /// 网格管线创建失败。wasm 上这三条绑定连同着色器声明一起去掉；方向光 CSM 阴影不受影响。
+/// 点光阴影纹理本身也不能按 48 个方形层去建：wgpu-hal 会判成 cube-compatible 并用
+/// `TEXTURE_CUBE_MAP_ARRAY` 调 `bindTexture`，WebGL2 报 `INVALID_ENUM`；wasm 上用 1×1 占位图，
+/// 面视图只为结构体字段完整（见 `shadow_textures.rs`）。
 /// 这不是 ESM 的 depth-load 判定：原生 GL 的 point cube 保持启用，但尚缺真机运行验证。
 pub(super) fn platform_keeps_point_shadow_cube() -> bool {
     !cfg!(target_arch = "wasm32")

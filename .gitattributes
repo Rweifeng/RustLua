@@ -40,3 +40,7 @@ examples/**/artifacts/**/*.json text eol=lf
 # 生效方式：新克隆天然是 LF；已有克隆在拉取本提交后对 *.rs 做一次重新检出（或
 # `git add --renormalize -- '*.rs'`，仓库 blob 本就是 LF，所以不产生内容 diff）。
 *.rs text eol=lf
+
+# M92-08：插件能力快照 golden 按行比对（JSON 文本）。autocrlf=true 的 Windows 克隆把
+# 它检成 CRLF 时，逐行比对不受影响；这里仍钉成 LF，让"生成物与仓库字节"保持同一形态。
+engine/crates/editor/tests/fixtures/plugin_capabilities.golden.json text eol=lf

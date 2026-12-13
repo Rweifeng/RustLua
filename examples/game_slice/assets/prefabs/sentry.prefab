@@ -1,0 +1,10 @@
+prefab_version=1
+asset_id=7c1e0002-9a2b-4c3d-8e4f-000000000002
+name=VaultSentry
+root=1
+entity	1	VaultSentry
+component	1	Animation3D	mesh=assets/models/kaykit-warrior.glb;clip=Idle;looped=true;speed=1;root_motion=false
+component	1	Collider3d	shape=capsule;half_height=0.55;radius=0.4;offset=0,0.95,0;dynamic=false
+component	1	MeshRenderer	mesh=assets/models/kaykit-warrior.glb;material=assets/materials/sentry.material
+component	1	Script	file=scripts/entity/sentry.lua
+component	1	Transform	position=0.000000000,0.000000000,0.000000000;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1.000000000,1.000000000,1.000000000

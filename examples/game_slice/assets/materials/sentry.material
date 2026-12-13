@@ -1,0 +1,7 @@
+version=1
+name=sentry
+base_color=1.00,0.42,0.38,1
+metallic=0
+roughness=0.8
+emissive=0.25,0.02,0.02
+emissive_strength=0.4

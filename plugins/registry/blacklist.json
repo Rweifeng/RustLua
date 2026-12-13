@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "blacklist": [
+    {
+      "id": "community.removed_example",
+      "reason": "示例：被撤销的插件 id（仓库内没有这个包，只演示黑名单格式）"
+    }
+  ]
+}

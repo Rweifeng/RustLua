@@ -77,6 +77,16 @@ return {
         steps = 3,
     },
     {
+        scene = "api_character",
+        module = "demo_character",
+        category = "3D",
+        title = "Character Controller",
+        label = "Capsule / Jump / Third Person",
+        summary = "第三人称胶囊角色：地面检测、跳跃、斜坡/台阶、碰撞事件与相机跟随",
+        modules = { "character", "animation3d", "camera", "input", "world_text", "transform3d" },
+        steps = 4,
+    },
+    {
         scene = "api_gameplay",
         module = "demo_gameplay",
         category = "Gameplay",

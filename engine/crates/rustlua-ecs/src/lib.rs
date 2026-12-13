@@ -1,3 +1,4 @@
+pub mod character_controller;
 pub mod commands;
 pub mod component_schema;
 pub mod data_schema;

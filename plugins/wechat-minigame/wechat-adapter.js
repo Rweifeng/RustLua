@@ -800,16 +800,23 @@ var WECHAT_PUBLISH_NAME = 'jianghu_youtian';
     return out;
   }
 
+  // `resources.meta` / `atlas_redirect.json` 是**可选**发布元数据：工程没登记导入设置、
+  // 没有图集 cook 时它们本来就不存在。这里按文件名识别并降为 quiet，避免每次启动都在
+  // 控制台刷一条"读取失败"；真正的资源缺件（png/json/rlb 等）仍然走 loud 路径。
+  function isOptionalMetadataPath(path) {
+    return /(^|\/)(resources\.meta|atlas_redirect\.json)$/.test(String(path));
+  }
+
   function readText(path, quiet) {
-    var result = readWithStrategies(path, readTextRaw, quiet);
+    var result = readWithStrategies(path, readTextRaw, quiet || isOptionalMetadataPath(path));
     noteRead(path, result);
     return result ? result.value : null;
   }
 
   // 二进制读取：`Response.arrayBuffer()` 必须真的按字节读文件——不能从 utf8 文本反推，
   // 那会把非文本字节（PNG 等）静默替换成 U+FFFD。
-  function readBytes(path) {
-    var result = readWithStrategies(path, readBytesRaw);
+  function readBytes(path, quiet) {
+    var result = readWithStrategies(path, readBytesRaw, quiet || isOptionalMetadataPath(path));
     noteRead(path, result);
     return result ? result.value : null;
   }
@@ -3869,7 +3876,9 @@ var WECHAT_PUBLISH_NAME = 'jianghu_youtian';
         // 这里也回落，否则引擎要字形、适配层不注册 ⇒ 中文全成占位符。
         // 文件真的不在包里时，下面的 `available` 分支照旧降级为系统字体并留警告。
         relative = DEFAULT_FONT_PATH;
-        warn('wechat-adapter: pack/project.toml 未声明 font，按缺省主字体处理: ' + relative);
+        // 空 `font` 是正常工程配置：assetc 把存在的缺省主字体算作声明过，运行期也按它走。
+        // 这不是异常，降到普通日志，别让默认字体工程每次启动都多一条 warning。
+        log('wechat-adapter: pack/project.toml 未声明 font，按缺省主字体处理: ' + relative);
       }
       var fontPath = PACK_PREFIX + relative.replace(/^\.?\//, '');
       // 字体注册由适配层负责（wx.loadFont + wrapContext 里的 ctx.font 族名替换）。留个标记给
@@ -3979,6 +3988,8 @@ var WECHAT_PUBLISH_NAME = 'jianghu_youtian';
     var target = replaced ? shim : g[name];
     var patched = [];
     var blocked = [];
+    var hostKeys = [];
+    var hostLine = '';
     if (!replaced) {
       var keys = Object.keys(shim);
       for (var i = 0; i < keys.length; i++) {
@@ -3987,14 +3998,20 @@ var WECHAT_PUBLISH_NAME = 'jianghu_youtian';
         if (tryPatchMember(target, key, shim[key])) patched.push(key);
         else blocked.push(key);
       }
-      var hostKeys = (target && typeof target === 'object') ? Object.keys(target) : [];
-      warn('wechat-adapter: 宿主已占用全局 ' + name + '（宿主 keys: ' + (hostKeys.length ? hostKeys.join(',') : '（空对象）') + '）' +
+      hostKeys = (target && typeof target === 'object') ? Object.keys(target) : [];
+      hostLine = 'wechat-adapter: 宿主已占用全局 ' + name + '（宿主 keys: ' + (hostKeys.length ? hostKeys.join(',') : '（空对象）') + '）' +
         (patched.length ? '，已就地补齐 ' + patched.join(',') : '') +
-        (blocked.length ? '，补不动的 ' + blocked.join(',') : ''));
+        (blocked.length ? '，补不动的 ' + blocked.join(',') : '');
     }
     var missing = [];
     for (var j = 0; j < required.length; j++) {
       if (!shimMemberUsable(required[j], target[required[j]])) missing.push(required[j]);
+    }
+    // 只“宿主先占了对象、成员已全部补齐”是 DevTools/真机的常态（document 就是典型），
+    // 不应该刷 warning。真正需要亮红灯的是补不动（blocked）或必需成员仍缺（missing）。
+    if (!replaced) {
+      if (blocked.length || missing.length) warn(hostLine);
+      else log(hostLine);
     }
     shimReports[name] = { replaced: replaced, patched: patched, blocked: blocked, missing: missing, hostKeys: (target && typeof target === 'object') ? Object.keys(target) : [] };
     if (missing.length) {
@@ -5330,5 +5347,3 @@ var WECHAT_PUBLISH_NAME = 'jianghu_youtian';
   publishDiag();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();
-
-

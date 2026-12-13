@@ -5,6 +5,42 @@
 度量数字（µs、分配字节、测试计数）、逐条证据、golden 断言与实施细节留在能力文档与任务文件里，不在本文重复：
 重构过程见 [docs/53](docs/53-WP0增量场景帧基准与每帧分配.md) 与 [docs/40](docs/40-引擎全面重构计划.md)，已完成任务的验收记录见 `tasks/done/`。
 
+## Unreleased — M92-08 插件生态：ABI v2、能力快照、提案制与信任链（2026-12-13）
+
+- **插件 ABI v1 → v2（全增量）**：`rustlua-editor-api` 新增资源锁（共享/独占）、依赖版本
+  要求（`DependencySpec` + `VersionReq`）、引擎版本范围、废弃窗口（`remove_after_engine`）、
+  包摘要与 HMAC 签名、权限与路径范围、工具面/Gizmo/发布步骤/Lua 模块/诊断窗口描述符、
+  诊断窗口绘制回调、能力快照与事件日志。v1 插件在注册期被拒绝，错误文案直接给出迁移动作
+  （把 `api_version` 改成 2，代码无需改动）。
+- **能力注册表可审计**：`PluginRegistry::capability_snapshot()` 生成确定性 JSON（插件按 id
+  排序、字段固定、自校验 SHA-256），覆盖 12 类能力与权限/范围/锁/信任结论；
+  `PluginEvent` JSONL + `replay_events` 可重放并比对快照摘要；诊断页「导出能力快照」写
+  `<project>/.rustlua/plugins/`。新增 golden
+  `engine/crates/editor/tests/fixtures/plugin_capabilities.golden.json` 与快照门。
+- **生命周期收口**：依赖版本在加载前核对；共享/独占资源锁在加载期拒绝冲突并在卸载时释放；
+  `reload` 改为**事务式**——新版本 register panic 或扩展点冲突时保留旧上下文（插件继续可用）；
+  revision 进快照与签名载荷；panic 隔离覆盖 register/on_load/on_unload/面板/命令/检查器/
+  诊断窗口。
+- **权限与提案制**：`ProjectRead`/`ProjectSuggest`/`ProjectWrite`/`Network`/`Publish` 五档；
+  写项目只能走 `FileProposal` → 宿主队列 → 用户逐条确认 → 路径规范化/范围校验/符号链接
+  逃逸检查/1 MiB 上限 → 临时文件 + 备份 + rename 原子提交（失败回滚）。`ProjectWrite`
+  没有"自动提交"档位。诊断页显示待确认提案并支持确认/拒绝，历史保留 `Confirmed/Rejected/Failed`。
+- **版本兼容与信任**：`digest_package`（排序路径 + CRLF 归一的 SHA-256 链）、
+  `PluginSignature`（HMAC-SHA256，载荷含 id/version/ABI/revision/digest）、`TrustStore` +
+  `TrustPolicy`（AllowUnsigned/RequireDigest/RequireTrusted）、黑名单优先于白名单；
+  `plugins/registry/{catalog,trust,blacklist}.json` + `scripts/verify/check-plugin-registry.mjs`
+  做摘要/签名/允许列表/字段体检，`--bless` 重签、`--self-test` 带正反例。
+- **生态边界**：新增 `plugins/community`（只依赖契约层、不编进编辑器默认构建）——只读工具
+  与资源导入器两个示例 + 官方模板/检查清单；`cargo test -p rustlua-plugin-community` 覆盖
+  外部装载、只读命令、catalog 签名与篡改拒绝。编辑器启动加载 `trust.json` + `blacklist.json`，
+  外部插件走 `RequireTrusted`。
+- **门**：`verify.ps1` 的 AI/UI 阶段新增插件能力快照门、社区插件契约门与插件仓库门。
+  读数：editor-api 51 单测、editor 插件 18 门、社区 5 门、clippy `--no-deps` 0 告警、
+  `plugin_registry_ok packages=2 trusted=2 blacklist=1`。
+- 回滚：删掉 `plugins/community` 与 `plugins/registry`、把 `PLUGIN_ABI_VERSION` 调回 1 即回到
+  v1 契约；v2 只加字段/变体，不删除 v1 行为。已知限制（进程内插件仍是受信代码、开发期
+  HMAC 密钥、声明式能力不执行、`on_load` 副作用不可回滚）见 `docs/73`。
+
 ## Unreleased — P5 玩法层边界：账本与日历体裁参数化（2026-10-21）
 
 - **P5-01 域账本**：`rustlua-gameplay/src/lib.rs` 写清 crate 的五个文件域（P5-02 后：玩法模型

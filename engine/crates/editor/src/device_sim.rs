@@ -131,6 +131,17 @@ impl DeviceSimState {
         self.preset.and_then(|index| DEVICE_PRESETS.get(index))
     }
 
+    /// 虚拟摇杆是否生效：开关打开 **且**正在模拟某台机型。
+    ///
+    /// 没选机型（「自定义（不模拟）」）= 桌面键鼠预览：触屏控件不该出现在纯桌面开发环境里，
+    /// 真机模拟才需要屏上摇杆。绘制（`game_view::paint_virtual_joystick`）与输入轮询
+    /// （`poll_virtual_joystick`）共用这一处判定，避免"画了但不接线"或"没画却悄悄注入
+    /// WASD"两种半开状态。
+    #[must_use]
+    pub(crate) fn virtual_stick_visible(&self) -> bool {
+        self.joystick && self.active().is_some()
+    }
+
     /// 显示缩放档：未模拟时 = 1.0（读数为"每设计像素 = 1 设备像素"）。
     #[must_use]
     pub(crate) fn dpi(&self) -> f32 {
@@ -408,6 +419,27 @@ mod tests {
 
         state.apply_layout(None);
         assert_eq!(state, DeviceSimState::default());
+    }
+
+    /// 虚拟摇杆只在"正在模拟某台机型"时生效：未选机型时即使开关是开的也不画、不注入。
+    #[test]
+    fn virtual_stick_requires_an_active_preset() {
+        let mut state = DeviceSimState::default();
+        assert!(state.joystick, "默认开关保持开启：选中机型后立即可用");
+        assert!(
+            !state.virtual_stick_visible(),
+            "未选机型（自定义预览）：不显示触屏摇杆"
+        );
+
+        state.preset = Some(0);
+        assert!(state.virtual_stick_visible(), "选中机型：显示");
+
+        state.joystick = false;
+        assert!(!state.virtual_stick_visible(), "选了机型但关掉开关：不显示");
+
+        state.joystick = true;
+        state.preset = None;
+        assert!(!state.virtual_stick_visible(), "退出机型模拟：摇杆随之消失");
     }
 
     /// 摇杆状态机：只在方向变化时输出写入；回中/松开统一释放。

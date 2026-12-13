@@ -73,7 +73,7 @@ use rustlua_camera::camera::DEFAULT_2D_CAMERA_CENTER;
 use rustlua_ecs::tilemap::Tilemap;
 use rustlua_ecs::transform::Transform3D;
 use rustlua_ecs::transform::Vec2;
-use rustlua_editor_api::PluginRegistry;
+use rustlua_editor_api::{PluginRegistry, ProposalQueue};
 use rustlua_gpu::Renderer;
 use rustlua_infra::logging::LogSink;
 use rustlua_infra::preview_diagnostics::DiagnosticCollector;
@@ -460,6 +460,9 @@ struct EditorApp {
     /// 调试覆盖层开关：把当前场景里**所有**碰撞区域（Tilemap solid 格 + 实体 Collider）
     /// 画在 2D Scene 视图上，与选中无关，供跑地图调试用。唯一写入口是 View 菜单。
     show_collision_overlay: bool,
+    /// M92-05：3D 导航体积调试覆盖层。由当前场景的静态 `Collider3d` 烘焙，
+    /// 在 3D 视图里把阻挡格画成半透明红色方块（只读，不写文档）。
+    show_nav_mesh: bool,
     /// 性能面板（独立弹窗）是否打开；数字本身由 `panels::performance` 绘制。
     show_performance_panel: bool,
     snap_enabled: bool,
@@ -787,6 +790,8 @@ struct EditorApp {
     /// E27/E04: fault-isolated extension container held by the editor app.
     plugin_registry: PluginRegistry,
     plugin_status: Vec<String>,
+    /// M92-08：插件写入提案（确认前不落盘）。
+    plugin_proposals: ProposalQueue,
     /// E04-2：插件面板的开/关状态；禁用插件时保留，重新启用后恢复。
     plugin_panel_visible: BTreeMap<String, bool>,
     /// E04-4：插件诊断窗口（列表/错误/启停/重载）。
@@ -1409,6 +1414,7 @@ impl EditorApp {
             show_pixel_grid: false,
             show_entity_labels: true,
             show_collision_overlay: false,
+            show_nav_mesh: false,
             show_performance_panel: false,
             snap_enabled: false,
             snap_step: 0.5,
@@ -1572,6 +1578,7 @@ impl EditorApp {
             ui_layout_cache: UiLayoutCache::default(),
             plugin_registry: PluginRegistry::default(),
             plugin_status: Vec::new(),
+            plugin_proposals: ProposalQueue::default(),
             plugin_panel_visible: BTreeMap::new(),
             show_plugin_diagnostics: false,
             pending_document_change: None,

@@ -15,6 +15,21 @@ AI 驱动开发模式的任务承载目录，与[项目章程](../docs/00-projec
   微信 E2（DevTools 模拟器口径）、Android blocked E0；新增 `metrics/platform-evidence.json`、
   `metrics/desktop-evidence.json`、`check-platform-evidence.mjs`，本地路径/哈希审计与自测通过。
   物理真机（微信 E3/E4、Android、Windows E4）未取证，保持如实档位，见 `done/M92-06` §归档记录。
+- **2026-12-13 归档 M92-05**：按垂直切片交付 3D 角色控制器（`CharacterController3d` +
+  kinematic 胶囊 sweep + `character` 10 函数）、导航体积烘焙/点查询/代理局部避障
+  （`nav.bake_grid` 等 10 函数 + 编辑器 3D 导航覆盖层）、3D 动画参数/转移/事件/速度/
+  根运动（`animation3d` 6 → 17 函数）。示例工程新增第 18 张入口卡 `api_character`；
+  Lua API 面 52/446 → 53/478。边界：静态 AABB 栅格化不是多边形 NavMesh，根运动只做
+  平移，不做 IK/动态重烘焙。读数见 `tasks/done/M92-05-动画导航UI粒子与角色能力.md`。
+- **2026-12-13 归档 M92-08**：插件生态五阶段收口——ABI v2（资源锁、依赖版本要求、
+  引擎范围、废弃窗口、`digest_package` + HMAC 签名、权限与路径范围、工具面/Gizmo/
+  发布步骤/Lua 模块/诊断窗口描述符）、确定性能力快照 + 事件重放、事务式重载、
+  权限/提案制（读范围 + 用户逐条确认 + 原子提交 + 回滚）、信任库/黑名单/本地插件市场
+  目录、`plugins/community` 只读工具与导入器示例 + 官方模板。读数：editor-api 51、
+  editor 插件 18、社区 5 门全绿，`plugin_registry_ok packages=2 trusted=2 blacklist=1`；
+  编辑器全量单线程 872 passed / 1 failed（唯一红是既有的 `ui_source_layout` golden 样例数，
+  来自在途 M92-05 的 `api_character.scene`）。完整总门未跑（工作区带 M92-05 在途改动），
+  边界见 `done/M92-08` §未完成项。
 - **2026-12-13 归档 M92-01 / M92-02**：运行时场景契约与编辑器制作工作流两包收口。此前唯一
   未跑完的 GPU 整包与完整 `verify.ps1` 已以 `verdict=pass exit=0 mode=full steps=48
   duration_s=8411 head=a2ed6d25 tree=clean` 通过：GPU `342 passed / 0 failed`（7233.82s）、

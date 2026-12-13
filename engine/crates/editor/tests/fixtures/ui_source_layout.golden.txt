@@ -28,9 +28,9 @@ game_api/scenes/api_tilemap.scene|1080x1920|nodes=5|ui=1|diags=0|rects=df8fd3ee9
 game_api/scenes/api_ui.scene|1280x720|nodes=18|ui=18|diags=0|rects=bfc1ebfe5eea34b3|diag=cbf29ce484222325
 game_api/scenes/api_ui.scene|1920x1080|nodes=18|ui=18|diags=0|rects=ee88b79f0d9faa99|diag=cbf29ce484222325
 game_api/scenes/api_ui.scene|1080x1920|nodes=18|ui=18|diags=0|rects=d929c27c7f1be5a0|diag=cbf29ce484222325
-game_api/scenes/index.scene|1280x720|nodes=72|ui=72|diags=0|rects=299cec8d0f2e7f68|diag=cbf29ce484222325
-game_api/scenes/index.scene|1920x1080|nodes=72|ui=72|diags=0|rects=e7dded12b753b12d|diag=cbf29ce484222325
-game_api/scenes/index.scene|1080x1920|nodes=72|ui=72|diags=0|rects=59ffbc70cbfbcd48|diag=cbf29ce484222325
+game_api/scenes/index.scene|1280x720|nodes=76|ui=76|diags=0|rects=d588baa2cc1116bc|diag=cbf29ce484222325
+game_api/scenes/index.scene|1920x1080|nodes=76|ui=76|diags=0|rects=8b137bd2855f426b|diag=cbf29ce484222325
+game_api/scenes/index.scene|1080x1920|nodes=76|ui=76|diags=0|rects=2679fd940f6c7ada|diag=cbf29ce484222325
 game_api/scenes/main.scene|1280x720|nodes=22|ui=1|diags=0|rects=bf46c2c6a3478bf6|diag=cbf29ce484222325
 game_api/scenes/main.scene|1920x1080|nodes=22|ui=1|diags=0|rects=bf46c2c6a3478bf6|diag=cbf29ce484222325
 game_api/scenes/main.scene|1080x1920|nodes=22|ui=1|diags=0|rects=bf46c2c6a3478bf6|diag=cbf29ce484222325
@@ -40,3 +40,6 @@ game_api/scenes/ui_test.scene|1080x1920|nodes=52|ui=51|diags=0|rects=61fb3811d3f
 game_api/scenes/unified.scene|1280x720|nodes=13|ui=2|diags=0|rects=9467542e81bb955c|diag=cbf29ce484222325
 game_api/scenes/unified.scene|1920x1080|nodes=13|ui=2|diags=0|rects=2370f62683206acf|diag=cbf29ce484222325
 game_api/scenes/unified.scene|1080x1920|nodes=13|ui=2|diags=0|rects=7ba30c2a8dd9a986|diag=cbf29ce484222325
+game_slice/scenes/title.scene|1280x720|nodes=16|ui=11|diags=0|rects=89b62f21de2a58fa|diag=cbf29ce484222325
+game_slice/scenes/title.scene|1920x1080|nodes=16|ui=11|diags=0|rects=68438d021e7d1b66|diag=cbf29ce484222325
+game_slice/scenes/title.scene|1080x1920|nodes=16|ui=11|diags=0|rects=332cde58df6f40c3|diag=cbf29ce484222325

@@ -186,9 +186,23 @@ impl RuntimeScene {
             },
         ));
         self.add_builtin_step_system(System::new(
+            "character_step",
+            ScheduleStage::Physics,
+            ["physics_sync"],
+            |scene: &mut RuntimeScene, delta_seconds: f32| {
+                // M92-05：角色 sweep 必须在动力学步之前。控制器自己写
+                // Transform，动力学刚体仍由 physics3d_step 推进。
+                scene.step_characters(delta_seconds);
+                scene
+                    .dispatch_character_contacts()
+                    .map_err(|error| SystemError::new(error.to_string()))?;
+                Ok(())
+            },
+        ));
+        self.add_builtin_step_system(System::new(
             "physics2d_step",
             ScheduleStage::Physics,
-            [] as [&str; 0],
+            ["character_step"],
             |scene: &mut RuntimeScene, delta_seconds: f32| {
                 scene.step_physics(delta_seconds);
                 // 回滚档：收敛前 2D 是"步进即回写"，且它的回写夹在 3D 推进之前。
@@ -201,7 +215,7 @@ impl RuntimeScene {
         self.add_builtin_step_system(System::new(
             "physics3d_step",
             ScheduleStage::Physics,
-            [] as [&str; 0],
+            ["character_step"],
             |scene: &mut RuntimeScene, delta_seconds: f32| {
                 scene.step_physics3d(delta_seconds);
                 Ok(())
@@ -409,11 +423,33 @@ impl RuntimeScene {
             ScheduleStage::Animation,
             [] as [&str; 0],
             |scene: &mut RuntimeScene, delta_seconds: f32| {
-                scene.script.with_world_mut(|world| {
-                    world.for_each_mut::<Animation3D>(|_, animation| {
-                        animation.advance(delta_seconds)
-                    })
+                let (fired, root_motion) = scene.script.with_world_mut(|world| {
+                    let mut fired = Vec::new();
+                    let mut root_motion = Vec::new();
+                    world.for_each_mut::<Animation3D>(|id, animation| {
+                        animation.advance(delta_seconds);
+                        for event in animation.take_events() {
+                            fired.push((id, event));
+                        }
+                        let delta = animation.take_root_motion();
+                        if delta.x != 0.0 || delta.y != 0.0 || delta.z != 0.0 {
+                            root_motion.push((id, delta));
+                        }
+                    });
+                    (fired, root_motion)
                 });
+                if !root_motion.is_empty() {
+                    scene.script.with_world_mut(|world| {
+                        for (id, delta) in root_motion {
+                            if let Ok(Some(transform)) = world.get_mut::<Transform3D>(id) {
+                                transform.position = transform.position + delta;
+                            }
+                        }
+                    });
+                }
+                scene
+                    .animation_state
+                    .with_mut(|state| state.push_3d_events(fired));
                 // docs/54 §4.4：3D 骨骼动画的片段身份 = `mesh + clip`（路径在实体的 `MeshRenderer`
                 // 上，`Animation3D` 自己不存）。这里**每帧**组合一次键：骨骼实体数量少（一帧几个到
                 // 几十个），而 `Animation3D` 不知道网格路径、没有可缓存的完整键——这条与 2D 热路径

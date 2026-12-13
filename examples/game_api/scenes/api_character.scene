@@ -1,0 +1,21 @@
+scene_version=2
+name=api_character
+entity	1	Camera3d
+component	1	Camera	projection=perspective;position=6,5,9;target=0,1,0;fov=60;near=0.1;far=100
+entity	2	Sun
+component	2	Light	direction=0.4,-0.8,0.5;color=1,1,1;intensity=1
+entity	3	Ground
+component	3	Transform	position=0.000000000,0.000000000,0.000000000;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1.000000000,1.000000000,1.000000000
+component	3	MeshRenderer	mesh=__ground_plane__
+component	3	Collider3d	shape=cuboid;half_width=8;half_height=0.1;half_z=8;dynamic=false
+entity	4	Step
+component	4	Transform	position=2.000000000,0.150000000,0.000000000;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1.000000000,1.000000000,1.000000000
+component	4	Collider3d	shape=cuboid;half_width=0.8;half_height=0.15;half_z=0.8;dynamic=false
+entity	5	Player
+component	5	Transform	position=0.000000000,0.100000000,0.000000000;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1.000000000,1.000000000,1.000000000
+component	5	MeshRenderer	mesh=assets/models/kaykit-warrior.glb
+component	5	Animation3D	mesh=assets/models/kaykit-warrior.glb;clip=Idle;looped=true;speed=1;root_motion=false
+component	5	CharacterController3d	radius=0.35;half_height=0.55;speed=5;sprint=1.6;jump=5;gravity=18;turn_speed=12;max_slope=45;step_height=0.3;snap=0.25;air_control=0.35;enabled=true
+component	5	Script	file=scripts/entity/character.lua
+entity	6	StudioEnvironment
+component	6	Environment	map=assets/env/studio.hdr;intensity=1.000000000;rotation=0.000000000

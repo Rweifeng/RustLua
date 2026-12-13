@@ -386,11 +386,11 @@ impl EditorApp {
 
     /// Game 视图左上角徽标：设计分辨率 + 显示缩放（Unity Game 视图风格）。
     /// 面板小于原生分辨率时按比例等比缩小适配，徽标实时反映该缩放比；
-    /// 绘制虚拟摇杆（仅摇杆开关开启时）：半透明底座 + 跟随杆头。
+    /// 绘制虚拟摇杆（仅设备模拟选中机型且摇杆开关开启时）：半透明底座 + 跟随杆头。
     /// 底座固定预览区左下角（真机拇指位）；杆头位移来自本帧轮询写入的
     /// `stick_visual_offset`（全行程 = `VIRTUAL_STICK_RADIUS`）。
     fn paint_virtual_joystick(&self, painter: &egui::Painter, preview_rect: egui::Rect) {
-        if !self.device_sim.joystick || self.preview.is_none() {
+        if !self.device_sim.virtual_stick_visible() || self.preview.is_none() {
             return;
         }
         let base = virtual_stick_base(preview_rect);
@@ -654,7 +654,7 @@ impl EditorApp {
 
     /// 轮询编辑器侧虚拟摇杆并把它这帧的写入注入输入快照（镜像真机 `virtual_pad.lua`）：
     ///
-    /// * 摇杆开关关闭 → 无操作；
+    /// * 未模拟机型或摇杆开关关闭 → 不接管指针，并释放可能按住的方向；
     /// * 指针在底座内按下 → 抓取（`stick_grab_pos` 记录按下点，真机"抓取用按下位置"）；
     /// * 抓取中 → 杆头位移 = (实时光标 − 按下点) / 全行程，逐轴钳制到 [-1,1]，
     ///   交给 [`crate::device_sim::StickState::update`] 只在方向变化时产出
@@ -669,8 +669,8 @@ impl EditorApp {
         preview_rect: egui::Rect,
         pointer_over: bool,
     ) -> bool {
-        let steps = if !self.device_sim.joystick {
-            // 开关关闭：脱手 + 释放全部（若之前正抓着）。
+        let steps = if !self.device_sim.virtual_stick_visible() {
+            // 未模拟机型 / 开关关闭：脱手 + 释放全部（若之前正抓着）。
             self.stick_active = false;
             self.stick_visual_offset = egui::Vec2::ZERO;
             self.stick.release_all()

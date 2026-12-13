@@ -23,6 +23,10 @@ use rustlua_ecs::transform::Transform3D;
 use rustlua_ecs::world::World;
 use rustlua_math::math3d::{Quat, Vec3};
 
+mod character3d;
+use character3d::CharacterRuntime3d;
+pub use character3d::{CharacterContact3d, CharacterMove3d, CharacterSettings3d};
+
 /// A 3D collider shape. `Capsule` is aligned with the local Y axis.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ColliderShape3d {
@@ -173,6 +177,20 @@ pub struct ColliderDesc3d {
     pub layer: u8,
     pub mask: u8,
     pub ccd: bool,
+}
+
+impl Default for ColliderDesc3d {
+    fn default() -> Self {
+        Self {
+            shape: ColliderShape3d::Ball(0.5),
+            offset: Vec3::ZERO,
+            sensor: false,
+            dynamic: true,
+            layer: 0xFF,
+            mask: 0xFF,
+            ccd: false,
+        }
+    }
 }
 
 impl ColliderDesc3d {
@@ -460,6 +478,12 @@ pub struct PhysicsWorld3d {
     /// 不抢 Lua `physics.events()` 的那一份。
     event_contacts: Vec<PhysicsContact>,
     moved: Vec<(EntityId, Vec3)>,
+    /// M92-05：kinematic capsule characters, keyed by entity.
+    characters: HashMap<EntityId, CharacterRuntime3d>,
+    /// Per-step character contacts for `character.events()`.
+    character_events: Vec<CharacterContact3d>,
+    /// Per-step character contacts for entity `on_collision`.
+    character_event_contacts: Vec<CharacterContact3d>,
 }
 
 impl Default for PhysicsWorld3d {
@@ -498,6 +522,9 @@ impl PhysicsWorld3d {
             contacts: Vec::new(),
             event_contacts: Vec::new(),
             moved: Vec::new(),
+            characters: HashMap::new(),
+            character_events: Vec::new(),
+            character_event_contacts: Vec::new(),
         }
     }
 
@@ -716,6 +743,7 @@ impl PhysicsWorld3d {
             true,
         );
         self.collider_entities.retain(|_, owner| *owner != entity);
+        self.forget_character(entity);
         // P3-③：同上只置脏——删除也常成批发生（场景切换、实体销毁），不该每次重建。
         self.query_dirty = true;
         Ok(())

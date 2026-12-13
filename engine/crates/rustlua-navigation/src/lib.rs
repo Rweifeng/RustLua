@@ -48,6 +48,98 @@ pub enum NavError {
     NonFinitePoint(Vec2),
     #[error("agent speed and radius must be finite and non-negative")]
     InvalidAgent,
+    #[error("navigation bake bounds must be finite and non-empty")]
+    InvalidBounds,
+    #[error("navigation bake would exceed {0} cells per side (got {1})")]
+    BakeTooLarge(usize, usize),
+    #[error("navigation obstacle {0} is not a finite min/max box")]
+    InvalidObstacle(usize),
+}
+
+/// One axis-aligned static obstacle in the navigation plane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NavObstacle {
+    pub min: Vec2,
+    pub max: Vec2,
+}
+
+impl NavObstacle {
+    /// Creates a normalized box. Rejects NaN/infinite and inverted extents.
+    pub fn new(min: Vec2, max: Vec2) -> Result<Self, NavError> {
+        if !min.is_finite()
+            || !max.is_finite()
+            || min.x > max.x
+            || min.y > max.y
+            || min.x == max.x
+            || min.y == max.y
+        {
+            return Err(NavError::InvalidBounds);
+        }
+        Ok(Self { min, max })
+    }
+
+    fn expanded_contains(&self, point: Vec2, padding: f32) -> bool {
+        point.x >= self.min.x - padding
+            && point.x <= self.max.x + padding
+            && point.y >= self.min.y - padding
+            && point.y <= self.max.y + padding
+    }
+}
+
+/// Bake request for the lightweight navigation volume.
+///
+/// This is deliberately **not** a polygon NavMesh: it rasterizes static
+/// obstacle boxes into a walkable grid inflated by the agent radius. That is
+/// explainable, deterministic, and testable without a terrain pipeline; the
+/// cost is axis-aligned approximation of diagonal geometry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NavBakeConfig {
+    pub min: Vec2,
+    pub max: Vec2,
+    pub cell_size: f32,
+    pub agent_radius: f32,
+}
+
+impl NavBakeConfig {
+    pub fn validate(self) -> Result<(), NavError> {
+        if !self.min.is_finite()
+            || !self.max.is_finite()
+            || self.max.x <= self.min.x
+            || self.max.y <= self.min.y
+        {
+            return Err(NavError::InvalidBounds);
+        }
+        if !self.cell_size.is_finite() || self.cell_size <= 0.0 {
+            return Err(NavError::InvalidCellSize(self.cell_size));
+        }
+        if !self.agent_radius.is_finite() || self.agent_radius < 0.0 {
+            return Err(NavError::InvalidAgent);
+        }
+        Ok(())
+    }
+
+    /// Bakes `obstacles` into a fresh [`NavGrid`]. A cell is blocked when its
+    /// centre lies in an obstacle expanded by `agent_radius`.
+    pub fn bake(self, obstacles: &[NavObstacle]) -> Result<NavGrid, NavError> {
+        self.validate()?;
+        let width = ((self.max.x - self.min.x) / self.cell_size).ceil() as usize;
+        let height = ((self.max.y - self.min.y) / self.cell_size).ceil() as usize;
+        if width > 2048 || height > 2048 {
+            return Err(NavError::BakeTooLarge(2048, width.max(height)));
+        }
+        let mut grid = NavGrid::with_origin(width.max(1), height.max(1), self.cell_size, self.min)?;
+        let (grid_width, grid_height) = (grid.width, grid.height);
+        for (x, y) in (0..grid_width).flat_map(|x| (0..grid_height).map(move |y| (x, y))) {
+            let center = grid.cell_center((x, y));
+            if obstacles
+                .iter()
+                .any(|obstacle| obstacle.expanded_contains(center, self.agent_radius))
+            {
+                grid.set_blocked(x, y, true)?;
+            }
+        }
+        Ok(grid)
+    }
 }
 
 /// A rectangular walkable/blocked grid.
@@ -505,6 +597,94 @@ impl NavGrid {
             points,
         })
     }
+
+    /// World-space bounds covered by the grid.
+    #[must_use]
+    pub fn world_bounds(&self) -> (Vec2, Vec2) {
+        (
+            self.origin,
+            Vec2::new(
+                self.origin.x + self.width as f32 * self.cell_size,
+                self.origin.y + self.height as f32 * self.cell_size,
+            ),
+        )
+    }
+
+    /// Whether a world point lies inside the baked volume.
+    #[must_use]
+    pub fn contains_point(&self, point: Vec2) -> bool {
+        if !point.is_finite() {
+            return false;
+        }
+        let (min, max) = self.world_bounds();
+        point.x >= min.x && point.x < max.x && point.y >= min.y && point.y < max.y
+    }
+
+    /// Whether a world point is inside the volume **and** walkable.
+    #[must_use]
+    pub fn is_walkable_world(&self, point: Vec2) -> bool {
+        self.world_to_cell(point)
+            .is_ok_and(|(x, y)| self.is_walkable(x, y))
+    }
+
+    /// Nearest walkable cell to a world point, searched in expanding square
+    /// rings up to `max_ring` cells. Deterministic tie-break: the first cell in
+    /// row-major order at the smallest ring.
+    #[must_use]
+    pub fn nearest_walkable_world(&self, point: Vec2, max_ring: usize) -> Option<(usize, usize)> {
+        if !point.is_finite() {
+            return None;
+        }
+        let center_x = ((point.x - self.origin.x) / self.cell_size).floor() as i64;
+        let center_y = ((point.y - self.origin.y) / self.cell_size).floor() as i64;
+        for ring in 0..=max_ring as i64 {
+            let mut best: Option<(usize, usize)> = None;
+            for y in (center_y - ring)..=(center_y + ring) {
+                for x in (center_x - ring)..=(center_x + ring) {
+                    let on_ring = (x - center_x).abs() == ring || (y - center_y).abs() == ring;
+                    if !on_ring || x < 0 || y < 0 {
+                        continue;
+                    }
+                    let (x, y) = (x as usize, y as usize);
+                    if x >= self.width || y >= self.height || !self.is_walkable(x, y) {
+                        continue;
+                    }
+                    let candidate = (x, y);
+                    let candidate_distance = distance(self.cell_center(candidate), point);
+                    let replace = best.is_none_or(|current| {
+                        let current_distance = distance(self.cell_center(current), point);
+                        candidate_distance < current_distance
+                            || (candidate_distance == current_distance && candidate < current)
+                    });
+                    if replace {
+                        best = Some(candidate);
+                    }
+                }
+            }
+            if best.is_some() {
+                return best;
+            }
+        }
+        None
+    }
+
+    /// Number of cells that are currently walkable (static + dynamic layers).
+    #[must_use]
+    pub fn walkable_count(&self) -> usize {
+        (0..self.height)
+            .flat_map(|y| (0..self.width).map(move |x| (x, y)))
+            .filter(|(x, y)| self.is_walkable(*x, *y))
+            .count()
+    }
+
+    /// Debug view: one byte per cell (`1` = blocked) for host visualisation.
+    #[must_use]
+    pub fn blocked_cells(&self) -> Vec<(usize, usize)> {
+        (0..self.height)
+            .flat_map(|y| (0..self.width).map(move |x| (x, y)))
+            .filter(|(x, y)| !self.is_walkable(*x, *y))
+            .collect()
+    }
 }
 
 /// A path of cell centers produced by [`NavGrid::find_world_path`].
@@ -772,6 +952,7 @@ pub struct NavAgent {
     waypoint_tolerance: f32,
     path: Vec<Vec2>,
     cursor: usize,
+    velocity: Vec2,
 }
 
 impl NavAgent {
@@ -791,6 +972,7 @@ impl NavAgent {
             waypoint_tolerance: radius.max(0.05),
             path: Vec::new(),
             cursor: 0,
+            velocity: Vec2::zero(),
         })
     }
 
@@ -804,6 +986,12 @@ impl NavAgent {
 
     pub fn radius(&self) -> f32 {
         self.radius
+    }
+
+    /// Actual velocity applied by the last [`Self::update`] /
+    /// [`Self::update_with_neighbors`] call.
+    pub fn velocity(&self) -> Vec2 {
+        self.velocity
     }
 
     pub fn path(&self) -> &[Vec2] {
@@ -847,8 +1035,21 @@ impl NavAgent {
     /// The combination is normalized back to `speed`, so avoidance can change
     /// direction but never makes an agent faster than its own speed.
     pub fn update(&mut self, dt: f32, obstacles: &[Obstacle]) -> AgentStep {
+        self.update_with_neighbors(dt, obstacles, &[])
+    }
+
+    /// Like [`Self::update`] but also steers away from `neighbors` (other
+    /// agents). Deterministic: the sum is taken in slice order and the
+    /// normalization uses the agent's own speed cap.
+    pub fn update_with_neighbors(
+        &mut self,
+        dt: f32,
+        obstacles: &[Obstacle],
+        neighbors: &[Vec2],
+    ) -> AgentStep {
         if !dt.is_finite() || dt <= 0.0 {
             self.skip_reached_waypoints();
+            self.velocity = Vec2::zero();
             return AgentStep {
                 position: self.position,
                 arrived: self.arrived(),
@@ -863,7 +1064,31 @@ impl NavAgent {
             let target = self.path[self.cursor];
             normalize(sub(target, self.position)).unwrap_or(Vec2::zero())
         };
-        let separation = self.separation(obstacles);
+        // Steer around agents ahead of us by adding a lateral component chosen
+        // away from the neighbor. A pure radial push cancels head-on pairs;
+        // the side bias makes both agents pass on opposite sides.
+        if !was_arrived && desired.length() > 0.0 {
+            let side = Vec2::new(-desired.y, desired.x);
+            for neighbor in neighbors {
+                let offset = sub(*neighbor, self.position);
+                let distance = offset.length();
+                if distance <= 1e-4 || distance >= self.radius * 4.0 {
+                    continue;
+                }
+                if offset.dot(desired) <= 0.0 {
+                    continue;
+                }
+                let steer = if offset.dot(side) >= 0.0 {
+                    mul(side, -1.0)
+                } else {
+                    side
+                };
+                let weight = 1.0 - distance / (self.radius * 4.0);
+                desired = add(desired, mul(steer, weight * 1.5));
+            }
+            desired = normalize(desired).unwrap_or(Vec2::zero());
+        }
+        let separation = self.separation_with(obstacles, neighbors);
         if separation.length() > 0.0 {
             // Weight avoidance below pure pursuit so a crowd still makes
             // progress toward the objective.
@@ -873,6 +1098,7 @@ impl NavAgent {
         if desired.length() > 0.0 {
             let step = mul(desired, self.speed * dt);
             self.position = add(self.position, step);
+            self.velocity = mul(desired, self.speed);
             self.skip_reached_waypoints();
             // Snap to the final waypoint so a completed path lands on the exact
             // goal instead of stopping one tolerance short. Only do this on the
@@ -884,6 +1110,8 @@ impl NavAgent {
             {
                 self.position = last;
             }
+        } else {
+            self.velocity = Vec2::zero();
         }
 
         AgentStep {
@@ -893,7 +1121,7 @@ impl NavAgent {
         }
     }
 
-    fn separation(&self, obstacles: &[Obstacle]) -> Vec2 {
+    fn separation_with(&self, obstacles: &[Obstacle], neighbors: &[Vec2]) -> Vec2 {
         let mut push = Vec2::zero();
         for obstacle in obstacles {
             let delta = sub(self.position, obstacle.position);
@@ -910,6 +1138,23 @@ impl NavAgent {
             };
             let overlap = (combined - distance) / combined;
             push = add(push, mul(direction, overlap));
+        }
+        for neighbor in neighbors {
+            let delta = sub(self.position, *neighbor);
+            let distance = delta.length();
+            let combined = self.radius * 2.0;
+            if distance >= combined || combined <= 0.0 {
+                continue;
+            }
+            let direction = if distance > 1e-4 {
+                mul(delta, 1.0 / distance)
+            } else {
+                Vec2::new(1.0, 0.0)
+            };
+            let overlap = (combined - distance) / combined;
+            // Radial push is a last-resort de-penetration; the lateral steer
+            // above is what actually resolves a head-on encounter.
+            push = add(push, mul(direction, overlap * 0.5));
         }
         push
     }
@@ -962,6 +1207,106 @@ mod tests {
             NavGrid::from_blocked(2, 2, 1.0, Vec2::zero(), vec![false; 3]),
             Err(NavError::MaskLength { .. })
         ));
+    }
+
+    #[test]
+    fn bake_rasterizes_inflated_obstacles_and_answers_queries() {
+        let config = NavBakeConfig {
+            min: Vec2::new(-5.0, -5.0),
+            max: Vec2::new(5.0, 5.0),
+            cell_size: 1.0,
+            agent_radius: 0.4,
+        };
+        let wall = NavObstacle::new(Vec2::new(-0.5, -5.0), Vec2::new(0.5, 0.0)).unwrap();
+        let grid = config.bake(&[wall]).unwrap();
+        assert_eq!((grid.width(), grid.height()), (10, 10));
+        assert_eq!(
+            grid.world_bounds(),
+            (Vec2::new(-5.0, -5.0), Vec2::new(5.0, 5.0))
+        );
+        assert!(grid.contains_point(Vec2::new(0.0, 0.0)));
+        assert!(
+            !grid.contains_point(Vec2::new(5.0, 0.0)),
+            "max edge is exclusive"
+        );
+        assert!(!grid.is_walkable_world(Vec2::new(0.0, -2.5)));
+        assert!(grid.is_walkable_world(Vec2::new(3.0, 3.0)));
+        assert!(grid.walkable_count() < 100);
+        assert!(!grid.blocked_cells().is_empty());
+        let nearest = grid
+            .nearest_walkable_world(Vec2::new(0.0, -2.5), 4)
+            .expect("a neighbouring cell is walkable");
+        assert!(grid.is_walkable(nearest.0, nearest.1));
+        assert!(
+            grid.nearest_walkable_world(Vec2::new(100.0, 100.0), 1)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn bake_rejects_bad_configuration_and_boxes() {
+        let config = NavBakeConfig {
+            min: Vec2::new(2.0, 0.0),
+            max: Vec2::new(1.0, 1.0),
+            cell_size: 1.0,
+            agent_radius: 0.0,
+        };
+        assert!(matches!(config.bake(&[]), Err(NavError::InvalidBounds)));
+        assert!(matches!(
+            NavObstacle::new(Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0)),
+            Err(NavError::InvalidBounds)
+        ));
+        let too_large = NavBakeConfig {
+            min: Vec2::new(0.0, 0.0),
+            max: Vec2::new(5000.0, 2.0),
+            cell_size: 1.0,
+            agent_radius: 0.0,
+        };
+        assert!(matches!(
+            too_large.bake(&[]),
+            Err(NavError::BakeTooLarge(..))
+        ));
+    }
+
+    #[test]
+    fn neighbours_are_avoided_deterministically() {
+        let mut left = NavAgent::new(Vec2::new(0.0, 0.0), 2.0, 0.5).unwrap();
+        let mut right = NavAgent::new(Vec2::new(0.8, 0.0), 2.0, 0.5).unwrap();
+        left.set_path(vec![Vec2::new(3.0, 0.0)]);
+        right.set_path(vec![Vec2::new(-3.0, 0.0)]);
+        let mut trace = Vec::new();
+        for _ in 0..30 {
+            let l = left.update_with_neighbors(0.1, &[], &[right.position()]);
+            let r = right.update_with_neighbors(0.1, &[], &[left.position()]);
+            trace.push((l.position.x, l.position.y, r.position.x, r.position.y));
+        }
+        assert!(left.position().x > 0.0, "left still makes progress");
+        assert!(right.position().x < 0.0, "right still makes progress");
+        assert!(
+            trace
+                .iter()
+                .any(|(_, left_y, _, right_y)| (left_y - right_y).abs() > 0.1),
+            "head-on agents should pick opposite sides at some point: {trace:?}"
+        );
+        // Same inputs produce the same trace.
+        let mut a = NavAgent::new(Vec2::new(0.0, 0.0), 2.0, 0.5).unwrap();
+        let mut b = NavAgent::new(Vec2::new(0.8, 0.0), 2.0, 0.5).unwrap();
+        a.set_path(vec![Vec2::new(3.0, 0.0)]);
+        b.set_path(vec![Vec2::new(-3.0, 0.0)]);
+        for (index, _) in trace.iter().enumerate() {
+            let step_a = a.update_with_neighbors(0.1, &[], &[b.position()]);
+            let step_b = b.update_with_neighbors(0.1, &[], &[a.position()]);
+            let expected = trace[index];
+            assert_eq!(
+                (
+                    step_a.position.x,
+                    step_a.position.y,
+                    step_b.position.x,
+                    step_b.position.y
+                ),
+                expected
+            );
+        }
     }
 
     #[test]

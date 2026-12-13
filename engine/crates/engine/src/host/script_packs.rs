@@ -54,6 +54,20 @@ fn opaque_payload<T: Clone + std::any::Any>(component: &TypedComponent) -> Resul
         .ok_or_else(|| "typed payload has an unexpected component type".to_owned())
 }
 
+/// Maps the authoring component onto the physics sweep settings (M92-05).
+fn character_settings(
+    controller: &rustlua_ecs::character_controller::CharacterController3d,
+) -> rustlua_physics::physics3d::CharacterSettings3d {
+    rustlua_physics::physics3d::CharacterSettings3d {
+        radius: controller.radius,
+        half_height: controller.half_height,
+        max_slope_degrees: controller.max_slope_degrees,
+        step_height: controller.step_height,
+        snap_to_ground: controller.snap_to_ground,
+        ..rustlua_physics::physics3d::CharacterSettings3d::default()
+    }
+}
+
 /// 宿主需要留着自己驱动的那部分领域句柄。
 ///
 /// 相机每帧被推进/读取（`step_camera2d` / 帧末回填投影），动画每步要把帧事件推进一次性
@@ -285,7 +299,10 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
             )?;
             rustlua_physics::physics_lua::install(lua, &physics_installer, world)?;
             #[cfg(feature = "3d")]
-            rustlua_physics::physics_lua::install_3d(lua, &physics_installer, world)?;
+            {
+                rustlua_physics::physics_lua::install_3d(lua, &physics_installer, world)?;
+                rustlua_physics::character_lua::install(lua, &physics_installer, world)?;
+            }
             Ok(())
         }))
         .expect("物理表安装失败：VM 已建好却装不进绑定，脚本会拿不到 physics.*");
@@ -413,6 +430,53 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
             state
                 .world3d_mut()
                 .add_body(id, position, collider.dynamic, vec![collider.clone()])
+                .map_err(|error| error.to_string())
+        })
+    });
+    // M92-05：3D 角色控制器。它自己创建 kinematic capsule 刚体，因此与
+    // `Collider3d` 是二选一（同一实体再挂 Collider3d 会报 DuplicateBody）。
+    // 位置取实体 `Transform` 的**脚底**；控制器把胶囊中心抬高半个身高。
+    let applier = physics.clone();
+    script.add_component_applier("CharacterController3d", move |world, id, value, _| {
+        let controller =
+            rustlua_ecs::character_controller::CharacterController3d::from_component_str(value)
+                .map_err(|error| error.to_string())?;
+        let feet = world
+            .get::<rustlua_ecs::transform::Transform3D>(id)
+            .ok()
+            .flatten()
+            .map(|transform| transform.position)
+            .unwrap_or(rustlua_math::math3d::Vec3::ZERO);
+        let settings = character_settings(&controller);
+        world
+            .insert(id, controller)
+            .map_err(|error| error.to_string())?;
+        applier.with_mut(|state| {
+            state
+                .world3d_mut()
+                .add_character(id, feet, settings)
+                .map_err(|error| error.to_string())
+        })
+    });
+    let applier = physics.clone();
+    script.add_typed_component_applier("CharacterController3d", move |world, id, component, _| {
+        let TypedComponent::CharacterController3d(controller) = component else {
+            return Err("typed CharacterController3d payload is missing".to_owned());
+        };
+        let feet = world
+            .get::<rustlua_ecs::transform::Transform3D>(id)
+            .ok()
+            .flatten()
+            .map(|transform| transform.position)
+            .unwrap_or(rustlua_math::math3d::Vec3::ZERO);
+        let settings = character_settings(controller);
+        world
+            .insert(id, controller.clone())
+            .map_err(|error| error.to_string())?;
+        applier.with_mut(|state| {
+            state
+                .world3d_mut()
+                .add_character(id, feet, settings)
                 .map_err(|error| error.to_string())
         })
     });

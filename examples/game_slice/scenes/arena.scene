@@ -1,0 +1,96 @@
+scene_version=2
+name=arena
+meta	editor.root_order	1,2,3,4,5,6,7,8,9,10,11,12,13,16,19
+entity	1	Camera3d
+component	1	Camera	projection=perspective;position=-13,9,-13;target=-9,1,-9;fov=55;near=0.1;far=120
+entity	2	Sun
+component	2	Light	direction=0.35,-0.90,0.45;color=1.000,0.960,0.880;intensity=1.15
+entity	3	VaultEnvironment
+component	3	Environment	map=assets/env/studio.hdr;intensity=0.85;rotation=0.6
+entity	4	Ground
+component	4	Transform	position=0,0,0;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=3,3,1
+component	4	MeshRenderer	mesh=__ground_plane__
+component	4	Collider3d	shape=cuboid;half_width=12;half_height=0.1;half_z=12;dynamic=false
+entity	5	WallNorth
+component	5	Transform	position=0,2,-12.2;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1,1,1
+component	5	Collider3d	shape=cuboid;half_width=12;half_height=2;half_z=0.2;dynamic=false
+entity	6	WallSouth
+component	6	Transform	position=0,2,12.2;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1,1,1
+component	6	Collider3d	shape=cuboid;half_width=12;half_height=2;half_z=0.2;dynamic=false
+entity	7	WallWest
+component	7	Transform	position=-12.2,2,0;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1,1,1
+component	7	Collider3d	shape=cuboid;half_width=0.2;half_height=2;half_z=12;dynamic=false
+entity	8	WallEast
+component	8	Transform	position=12.2,2,0;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1,1,1
+component	8	Collider3d	shape=cuboid;half_width=0.2;half_height=2;half_z=12;dynamic=false
+entity	9	PillarA
+component	9	Transform	position=-3,1.2,1.5;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1,1,1
+component	9	MeshRenderer	mesh=__primitive__?kind=box&w=1.6&h=2.4&d=1.6;material=assets/materials/stone.material
+component	9	Collider3d	shape=cuboid;half_width=0.8;half_height=1.2;half_z=0.8;dynamic=false
+entity	10	PillarB
+component	10	Transform	position=3.5,1.2,-2;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1,1,1
+component	10	MeshRenderer	mesh=__primitive__?kind=box&w=1.6&h=2.4&d=1.6;material=assets/materials/stone.material
+component	10	Collider3d	shape=cuboid;half_width=0.8;half_height=1.2;half_z=0.8;dynamic=false
+entity	11	Player
+component	11	Transform	position=-9,0.2,-9;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1,1,1
+component	11	MeshRenderer	mesh=assets/models/kaykit-warrior.glb
+component	11	Animation3D	mesh=assets/models/kaykit-warrior.glb;clip=Idle;looped=true;speed=1;root_motion=false
+component	11	CharacterController3d	radius=0.35;half_height=0.55;speed=5;sprint=1.6;jump=5;gravity=18;turn_speed=12;max_slope=45;step_height=0.3;snap=0.25;air_control=0.35;enabled=true
+component	11	Script	file=scripts/entity/player.lua
+entity	12	ExitGate
+component	12	Transform	position=0,1.5,-10.8;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1,1,1
+component	12	MeshRenderer	mesh=__primitive__?kind=cylinder&r=0.7&h=3&seg=24;material=assets/materials/gate.material
+component	12	Collider3d	shape=ball;radius=1.4;sensor=true;dynamic=false
+entity	13	PostA
+component	13	Transform	position=0.000000000,0.000000000,0.000000000;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1.000000000,1.000000000,1.000000000
+entity_meta	13	prefab.root	true
+entity_meta	13	prefab.source	assets/prefabs/sentry_post.prefab
+entity_meta	13	prefab.source_id	1
+entity	14	SentryA	13
+component	14	Transform	position=-6.000000000,0.000000000,4.000000000;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1.000000000,1.000000000,1.000000000
+component	14	MeshRenderer	mesh=assets/models/kaykit-warrior.glb;material=assets/materials/sentry.material
+component	14	Animation3D	mesh=assets/models/kaykit-warrior.glb;clip=Idle;looped=true;speed=1;root_motion=false
+component	14	Collider3d	shape=capsule;half_height=0.55;radius=0.4;offset=0,0.95,0;dynamic=false
+component	14	Script	file=scripts/entity/sentry.lua
+entity_meta	14	prefab.outer_id	2
+entity_meta	14	prefab.root	true
+entity_meta	14	prefab.source	assets/prefabs/sentry.prefab
+entity_meta	14	prefab.source_id	1
+entity	15	ShardA	13
+component	15	Transform	position=-6.000000000,1.200000000,4.000000000;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1.000000000,1.000000000,1.000000000
+component	15	MeshRenderer	mesh=__primitive__?kind=cone&r=0.35&h=0.9&seg=6;material=assets/materials/shard.material
+component	15	Collider3d	shape=ball;radius=0.5;sensor=true;dynamic=false;layer=4;mask=1
+entity_meta	15	prefab.outer_id	3
+entity_meta	15	prefab.root	true
+entity_meta	15	prefab.source	assets/prefabs/shard.prefab
+entity_meta	15	prefab.source_id	1
+entity	16	PostB
+component	16	Transform	position=0.000000000,0.000000000,0.000000000;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1.000000000,1.000000000,1.000000000
+entity_meta	16	prefab.root	true
+entity_meta	16	prefab.source	assets/prefabs/sentry_post.prefab
+entity_meta	16	prefab.source_id	1
+entity	17	SentryB	16
+component	17	Transform	position=6.000000000,0.000000000,4.000000000;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1.000000000,1.000000000,1.000000000
+component	17	MeshRenderer	mesh=assets/models/kaykit-warrior.glb;material=assets/materials/sentry.material
+component	17	Animation3D	mesh=assets/models/kaykit-warrior.glb;clip=Idle;looped=true;speed=1;root_motion=false
+component	17	Collider3d	shape=capsule;half_height=0.55;radius=0.4;offset=0,0.95,0;dynamic=false
+component	17	Script	file=scripts/entity/sentry.lua
+entity_meta	17	prefab.outer_id	2
+entity_meta	17	prefab.root	true
+entity_meta	17	prefab.source	assets/prefabs/sentry.prefab
+entity_meta	17	prefab.source_id	1
+entity	18	ShardB	16
+component	18	Transform	position=6.000000000,1.200000000,4.000000000;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1.000000000,1.000000000,1.000000000
+component	18	MeshRenderer	mesh=__primitive__?kind=cone&r=0.35&h=0.9&seg=6;material=assets/materials/shard.material
+component	18	Collider3d	shape=ball;radius=0.5;sensor=true;dynamic=false;layer=4;mask=1
+entity_meta	18	prefab.outer_id	3
+entity_meta	18	prefab.root	true
+entity_meta	18	prefab.source	assets/prefabs/shard.prefab
+entity_meta	18	prefab.source_id	1
+entity	19	ShardC
+component	19	Transform	position=8,1.2,-4;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1,1,1
+component	19	MeshRenderer	mesh=__primitive__?kind=cone&r=0.35&h=0.9&seg=6;material=assets/materials/shard.material
+component	19	Collider3d	shape=ball;radius=0.5;sensor=true;dynamic=false;layer=4;mask=1
+entity_meta	19	prefab.root	true
+entity_meta	19	prefab.source	assets/prefabs/shard.prefab
+entity_meta	19	prefab.source_id	1

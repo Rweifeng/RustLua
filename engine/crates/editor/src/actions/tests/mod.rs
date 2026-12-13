@@ -188,4 +188,5 @@ mod prefab_structure_diff;
 mod prefab_variant;
 mod project_search;
 mod refresh;
+mod slice_project;
 mod transactions;

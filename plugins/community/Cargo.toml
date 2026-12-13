@@ -1,0 +1,15 @@
+[package]
+name = "rustlua-plugin-community"
+# 同仓库、但在 `engine/` 工作区根目录之外：显式指向工作区根，才能继承版本/edition。
+workspace = "../../engine"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+rustlua-editor-api = { path = "../../engine/crates/rustlua-editor-api" }
+
+[dev-dependencies]
+serde_json = "1"

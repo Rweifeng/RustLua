@@ -145,6 +145,11 @@ component  9  Script     file=scripts/ai/patrol.lua
 - 钩子与工程级脚本**不重名**：每实体用 `on_spawn(id)` / `on_update(id, dt)`（都可省略），工程级仍是
   `on_create()` / `update()` / `on_destroy()`。详见 [docs/18](18-lua-api.md) 与
   [docs/19](19-lua-hot-reload.md)（热重载入口 `RuntimeScene::reload_scripts()`）。
+- **钩子必须是全局函数**：引擎从实体脚本 VM 的 `_G` 取 `on_spawn/on_update/on_despawn`，
+  脚本 `return M` 出来的模块表**不会被消费**。写成 `function M.on_update(...)` 的脚本能加载、
+  不报错，但从不执行——M92-07 垂直切片验收时发现 `examples/game_api/scripts/entity/character.lua`
+  正因此从未运行（api_character 只是待机画面）。需要模块化时把状态放文件级局部表，
+  钩子仍然写成全局函数。
 - 加载时机：场景实例化末尾就会把脚本读进来并调用 `on_spawn(id)`，因此**文件不存在/编译失败在
   加载期报错**，而不是等到第一次 update 才发现脚本没跑。运行时新生成的实体下一帧自动补上
   `on_spawn`/`on_update`。调用顺序是确定的：每步在工程级 `update()` 之后按实体 id 升序各调用一次。

@@ -38,6 +38,8 @@ members = [
     "crates/rustlua-ui-host-harness",
     "crates/rustlua-ui-scene-export",
     "crates/rustlua-ui-spec",
+    # M92-08：仓库内的社区插件包（不带进编辑器默认构建；由插件门与示例验证）。
+    "../plugins/community",
 ]
 
 [workspace.package]

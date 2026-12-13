@@ -157,6 +157,8 @@ impl EditorApp {
                 egui::Color32::WHITE,
             );
         }
+        // M92-05：导航体积调试覆盖层（只读；烘焙自当前场景静态 Collider3d）。
+        self.draw_nav_overlay_3d(&painter, rect);
         // 导航提示贴左下、11px 灰字：左上角留给状态胶囊（世界/轴心 + IBL），
         // 原来的大号标题会压在上面叠字；视图模式由顶栏 3D 开关表达，不必再写标题。
         painter.text(

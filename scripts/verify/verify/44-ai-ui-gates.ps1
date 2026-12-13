@@ -42,3 +42,22 @@ Invoke-Checked cargo @(
     "run", "--quiet", "-p", "editor", "--example", "m76_ui_matrix", "--",
     "--document", "ui/matrix.ui.json", "--output", $pcUiEvidencePath
 )
+
+# M92-08：插件能力注册表快照。内置插件的能力/权限/范围/锁一改，快照就漂移；
+# 口径与 AI tool 面相同：先红，确认改动后 `PLUGIN_CAPABILITY_BLESS=1` 刷基线再提交。
+Write-Step "Plugin capability snapshot"
+Invoke-Checked cargo @(
+    "test", "-p", "editor",
+    "plugins::tests::capability_snapshot_matches_the_committed_baseline"
+)
+
+# M92-08：社区插件包 + 信任库。目录摘要、HMAC 签名与源码必须一致，信任允许列表必须
+# 覆盖目录项；改动插件后跑 `node scripts/verify/check-plugin-registry.mjs --bless`。
+Write-Step "Community plugin contract"
+Invoke-Checked cargo @("test", "-p", "rustlua-plugin-community", "--tests")
+if (Get-Command node -ErrorAction SilentlyContinue) {
+    Invoke-Checked node @((Join-Path $projectRoot "scripts/verify/check-plugin-registry.mjs"), "--self-test")
+    Invoke-Checked node @((Join-Path $projectRoot "scripts/verify/check-plugin-registry.mjs"))
+} else {
+    Write-Host "plugin_registry_skipped reason=node_missing (NOT verified)" -ForegroundColor Yellow
+}

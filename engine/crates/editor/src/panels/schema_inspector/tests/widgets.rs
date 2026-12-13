@@ -2,6 +2,7 @@ use super::{
     CommandResult, EditorCommand, FieldKind, FieldWidget, SceneEntityId, app_with_quad,
     field_widget,
 };
+use crate::panels::schema_inspector::panel::field_name_cell;
 
 // ---- 控件选择（纯函数，脱离 egui 单测） ----
 
@@ -285,4 +286,68 @@ fn component_header_click_toggles_its_collapsed_state() {
     assert!(!crate::EditorApp::toggled_collapse(true, true));
     assert!(!crate::EditorApp::toggled_collapse(false, false));
     assert!(crate::EditorApp::toggled_collapse(true, false));
+}
+
+/// 用户截图反馈：字段名原先在 84px 列内按自身宽度居中，长短不一的字段名左缘参差。
+/// 改为左对齐后，**值列起点必须保持不动**（否则数字仍会随字段名长度漂移）。
+#[test]
+fn field_names_are_left_aligned_without_moving_the_value_column() {
+    use eframe::egui;
+
+    let labels = ["texture", "color", "nine_slice"];
+    let context = egui::Context::default();
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(800.0, 600.0),
+        )),
+        ..Default::default()
+    };
+    let mut rows = Vec::new();
+    let output = context.run(raw, |context| {
+        egui::CentralPanel::default().show(context, |ui| {
+            for label in labels {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let label_rect = field_name_cell(ui, label).rect;
+                    let mut value = 0.0;
+                    let value_rect = ui.add(egui::DragValue::new(&mut value)).rect;
+                    rows.push((label, label_rect, value_rect));
+                });
+            }
+        });
+    });
+    let text_x: Vec<(&str, f32)> = output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::epaint::Shape::Text(text) if labels.contains(&text.galley.text()) => {
+                Some((text.galley.text(), text.pos.x))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text_x.len(), labels.len(), "每行应各有一段字段名文本");
+    for (label, label_rect, value_rect) in rows {
+        assert!(
+            (label_rect.width() - 84.0).abs() < 0.5,
+            "字段列宽必须保持不变：{}",
+            label_rect.width()
+        );
+        let x = text_x
+            .iter()
+            .find_map(|(text, x)| (*text == label).then_some(*x))
+            .unwrap_or_else(|| panic!("找不到字段名 {label} 的文本"));
+        assert!(
+            (x - label_rect.left()).abs() < 0.5,
+            "{label} 应从列首开始（文本 x={x}，列首 x={}）",
+            label_rect.left()
+        );
+        assert!(
+            (value_rect.left() - (label_rect.right() + 4.0)).abs() < 0.5,
+            "{label} 的值列起点移动了：{} != {}",
+            value_rect.left(),
+            label_rect.right() + 4.0
+        );
+    }
 }

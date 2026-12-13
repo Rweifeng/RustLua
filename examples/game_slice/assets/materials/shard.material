@@ -1,0 +1,7 @@
+version=1
+name=shard
+base_color=0.30,0.95,1.00,1
+metallic=0
+roughness=0.35
+emissive=0.15,0.80,0.95
+emissive_strength=1.6

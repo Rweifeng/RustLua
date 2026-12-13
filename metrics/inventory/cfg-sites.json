@@ -1,15 +1,15 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-11T06:35:20.654Z",
+  "generated_at": "2026-12-13T15:12:43.486Z",
   "counts": {
     "wasm_attrs": 72,
-    "wasm_macros": 7,
+    "wasm_macros": 8,
     "not_wasm_attrs": 95,
-    "platform": 73,
+    "platform": 74,
     "feature": 97,
-    "test": 446,
+    "test": 456,
     "other": 6,
-    "total": 796
+    "total": 808
   },
   "sites": [
     {
@@ -1393,6 +1393,16 @@
       "attr_or_macro": "attr"
     },
     {
+      "key": "editor|crates/editor/src/panels/scene_view/scene_geometry.rs|test||1",
+      "crate": "editor",
+      "file": "crates/editor/src/panels/scene_view/scene_geometry.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
       "key": "editor|crates/editor/src/panels/scene_view/view_state.rs|test||1",
       "crate": "editor",
       "file": "crates/editor/src/panels/scene_view/view_state.rs",
@@ -2166,6 +2176,16 @@
       "key": "engine|crates/engine/src/host/profile_trace.rs|test||1",
       "crate": "engine",
       "file": "crates/engine/src/host/profile_trace.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "engine|crates/engine/src/host/runtime_scene/character.rs|test||1",
+      "crate": "engine",
+      "file": "crates/engine/src/host/runtime_scene/character.rs",
       "predicate": "test",
       "item": "(none)",
       "occurrence": 1,
@@ -3573,6 +3593,16 @@
       "attr_or_macro": "attr"
     },
     {
+      "key": "rustlua-ecs|crates/rustlua-ecs/src/character_controller.rs|test||1",
+      "crate": "rustlua-ecs",
+      "file": "crates/rustlua-ecs/src/character_controller.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
       "key": "rustlua-ecs|crates/rustlua-ecs/src/commands.rs|test||1",
       "crate": "rustlua-ecs",
       "file": "crates/rustlua-ecs/src/commands.rs",
@@ -3943,9 +3973,69 @@
       "attr_or_macro": "attr"
     },
     {
+      "key": "rustlua-editor-api|crates/rustlua-editor-api/src/digest.rs|test||1",
+      "crate": "rustlua-editor-api",
+      "file": "crates/rustlua-editor-api/src/digest.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
       "key": "rustlua-editor-api|crates/rustlua-editor-api/src/lib.rs|test||1",
       "crate": "rustlua-editor-api",
       "file": "crates/rustlua-editor-api/src/lib.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "rustlua-editor-api|crates/rustlua-editor-api/src/proposal.rs|test||1",
+      "crate": "rustlua-editor-api",
+      "file": "crates/rustlua-editor-api/src/proposal.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "rustlua-editor-api|crates/rustlua-editor-api/src/proposal.rs|unix||1",
+      "crate": "rustlua-editor-api",
+      "file": "crates/rustlua-editor-api/src/proposal.rs",
+      "predicate": "unix",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "platform",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "rustlua-editor-api|crates/rustlua-editor-api/src/snapshot.rs|test||1",
+      "crate": "rustlua-editor-api",
+      "file": "crates/rustlua-editor-api/src/snapshot.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "rustlua-editor-api|crates/rustlua-editor-api/src/trust.rs|test||1",
+      "crate": "rustlua-editor-api",
+      "file": "crates/rustlua-editor-api/src/trust.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "rustlua-editor-api|crates/rustlua-editor-api/src/version.rs|test||1",
+      "crate": "rustlua-editor-api",
+      "file": "crates/rustlua-editor-api/src/version.rs",
       "predicate": "test",
       "item": "(none)",
       "occurrence": 1,
@@ -5141,6 +5231,16 @@
       "occurrence": 2,
       "kind": "wasm",
       "attr_or_macro": "attr"
+    },
+    {
+      "key": "rustlua-gpu|crates/rustlua-gpu/src/renderer/construct/device.rs|target_arch = \"wasm32\"||1",
+      "crate": "rustlua-gpu",
+      "file": "crates/rustlua-gpu/src/renderer/construct/device.rs",
+      "predicate": "target_arch = \"wasm32\"",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "wasm",
+      "attr_or_macro": "macro"
     },
     {
       "key": "rustlua-gpu|crates/rustlua-gpu/src/renderer/construct/esm.rs|target_arch = \"wasm32\"||1",
@@ -6373,6 +6473,16 @@
       "attr_or_macro": "attr"
     },
     {
+      "key": "rustlua-physics|crates/rustlua-physics/src/character_lua.rs|test||1",
+      "crate": "rustlua-physics",
+      "file": "crates/rustlua-physics/src/character_lua.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
       "key": "rustlua-physics|crates/rustlua-physics/src/lib.rs|test||1",
       "crate": "rustlua-physics",
       "file": "crates/rustlua-physics/src/lib.rs",
@@ -6416,6 +6526,16 @@
       "key": "rustlua-physics|crates/rustlua-physics/src/physics3d.rs|test||1",
       "crate": "rustlua-physics",
       "file": "crates/rustlua-physics/src/physics3d.rs",
+      "predicate": "test",
+      "item": "(none)",
+      "occurrence": 1,
+      "kind": "test",
+      "attr_or_macro": "attr"
+    },
+    {
+      "key": "rustlua-physics|crates/rustlua-physics/src/physics3d/character3d.rs|test||1",
+      "crate": "rustlua-physics",
+      "file": "crates/rustlua-physics/src/physics3d/character3d.rs",
       "predicate": "test",
       "item": "(none)",
       "occurrence": 1,

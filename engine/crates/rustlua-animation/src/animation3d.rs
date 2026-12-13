@@ -3,6 +3,7 @@
 //! asks for the joint palette produced by the active clip at the current time and
 //! uploads it for GPU skinning.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use rustlua_assets::gltf_asset::{GltfAsset, GltfChannelPath};
@@ -26,6 +27,52 @@ pub struct AnimClip3D {
     pub name: String,
     pub channels: Vec<Channel3D>,
     pub duration: f32,
+}
+
+/// One animator parameter (Unity-style bool/float; triggers are modelled as
+/// one-frame bools by the script layer).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AnimParam3d {
+    Bool(bool),
+    Float(f32),
+}
+
+impl AnimParam3d {
+    fn matches(self, expected: AnimParam3d) -> bool {
+        match (self, expected) {
+            (Self::Bool(a), Self::Bool(b)) => a == b,
+            (Self::Float(a), Self::Float(b)) => (a - b).abs() <= 1.0e-5,
+            _ => false,
+        }
+    }
+}
+
+/// One condition on a transition. All conditions must hold.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimCondition3d {
+    pub parameter: String,
+    pub value: AnimParam3d,
+}
+
+/// A directed transition between two clip states.
+///
+/// `from = None` means "from any state". `exit_time` optionally gates the
+/// transition to a normalized clip time; `None` evaluates continuously.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimTransition3d {
+    pub from: Option<String>,
+    pub to: String,
+    pub conditions: Vec<AnimCondition3d>,
+    pub crossfade: f32,
+    pub exit_time: Option<f32>,
+}
+
+/// A named event at an absolute clip time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimEvent3d {
+    pub clip: String,
+    pub name: String,
+    pub time: f32,
 }
 
 /// In-flight crossfade: the clip being faded out, its own time axis, and progress.
@@ -55,6 +102,20 @@ pub struct Animation3D {
     fade: Option<Fade3D>,
     paused: bool,
     looped: bool,
+    /// Playback rate multiplier (`1.0` = authored speed).
+    speed: f32,
+    /// When true, root translation is accumulated and exposed to the host.
+    root_motion: bool,
+    /// Node whose translation drives root motion (the skin's root joint).
+    root_node: Option<usize>,
+    /// Animator parameters used by transition conditions.
+    params: BTreeMap<String, AnimParam3d>,
+    transitions: Vec<AnimTransition3d>,
+    events: Vec<AnimEvent3d>,
+    fired_events: Vec<AnimEvent3d>,
+    root_previous: Option<Vec3>,
+    root_accumulated: Vec3,
+    last_root_motion: Vec3,
 }
 
 /// Errors while building or driving a 3D animation.
@@ -83,12 +144,16 @@ pub enum Animation3dError {
 }
 
 /// The `Animation3D` scene component value, parsed from the editor string:
-/// `mesh=<path>;clip=<name>;looped=true|false`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// `mesh=<path>;clip=<name>;looped=true|false;speed=1;root_motion=false`.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Animation3dDescriptor {
     pub mesh: String,
     pub clip: String,
     pub looped: bool,
+    /// Playback rate multiplier.
+    pub speed: f32,
+    /// Apply the clip's root-joint translation to `Transform`.
+    pub root_motion: bool,
 }
 
 impl Animation3dDescriptor {
@@ -96,6 +161,8 @@ impl Animation3dDescriptor {
         let mut mesh = None;
         let mut clip = None;
         let mut looped = true;
+        let mut speed = 1.0;
+        let mut root_motion = false;
         for field in value.split(';') {
             let (key, raw) = field
                 .split_once('=')
@@ -114,6 +181,27 @@ impl Animation3dDescriptor {
                         }
                     };
                 }
+                "speed" => {
+                    speed = raw.parse::<f32>().map_err(|_| {
+                        Animation3dError::Malformed(format!("speed is not a number: {raw}"))
+                    })?;
+                    if !speed.is_finite() || speed < 0.0 {
+                        return Err(Animation3dError::Malformed(
+                            "speed must be finite and >= 0".to_owned(),
+                        ));
+                    }
+                }
+                "root_motion" => {
+                    root_motion = match raw {
+                        "true" => true,
+                        "false" => false,
+                        _ => {
+                            return Err(Animation3dError::Malformed(
+                                "root_motion must be true/false".to_owned(),
+                            ));
+                        }
+                    };
+                }
                 _ => return Err(Animation3dError::Malformed(field.to_owned())),
             }
         }
@@ -121,14 +209,16 @@ impl Animation3dDescriptor {
             mesh: mesh.ok_or(Animation3dError::MissingMesh)?,
             clip: clip.ok_or_else(|| Animation3dError::Malformed("missing clip".to_owned()))?,
             looped,
+            speed,
+            root_motion,
         })
     }
 
     #[must_use]
     pub fn to_component_str(&self) -> String {
         format!(
-            "mesh={};clip={};looped={}",
-            self.mesh, self.clip, self.looped
+            "mesh={};clip={};looped={};speed={};root_motion={}",
+            self.mesh, self.clip, self.looped, self.speed, self.root_motion
         )
     }
 }
@@ -236,6 +326,13 @@ impl Animation3D {
             .iter()
             .position(|clip| clip.name == clip_name)
             .ok_or_else(|| Animation3dError::UnknownClip(clip_name.to_owned()))?;
+        let root_node = skin.joints.first().map(|joint| {
+            let mut node = *joint;
+            while let Some(parent) = parent[node] {
+                node = parent;
+            }
+            node
+        });
         Ok(Self {
             parent,
             bind_translation,
@@ -249,6 +346,16 @@ impl Animation3D {
             fade: None,
             paused: false,
             looped,
+            speed: 1.0,
+            root_motion: false,
+            root_node,
+            params: BTreeMap::new(),
+            transitions: Vec::new(),
+            events: Vec::new(),
+            fired_events: Vec::new(),
+            root_previous: None,
+            root_accumulated: Vec3::ZERO,
+            last_root_motion: Vec3::ZERO,
         })
     }
 
@@ -259,7 +366,10 @@ impl Animation3D {
     ) -> Result<Self, Animation3dError> {
         let asset = GltfAsset::load(root.join(&descriptor.mesh))
             .map_err(|error| Animation3dError::Import(error.to_string()))?;
-        Self::from_gltf(&asset, &descriptor.clip, descriptor.looped)
+        let mut animation = Self::from_gltf(&asset, &descriptor.clip, descriptor.looped)?;
+        animation.speed = descriptor.speed;
+        animation.root_motion = descriptor.root_motion;
+        Ok(animation)
     }
 
     /// Switches the active clip, restarting time and cancelling any crossfade.
@@ -276,6 +386,7 @@ impl Animation3D {
         self.current = index;
         self.time = 0.0;
         self.fade = None;
+        self.root_previous = None;
         Ok(true)
     }
 
@@ -305,6 +416,7 @@ impl Animation3D {
         };
         self.current = index;
         self.time = 0.0;
+        self.root_previous = None;
         Ok(true)
     }
 
@@ -327,6 +439,160 @@ impl Animation3D {
         self.looped = looped;
     }
 
+    /// Sets the playback rate multiplier. `0.0` freezes the clip without
+    /// entering the paused state (events and transitions still evaluate).
+    pub fn set_speed(&mut self, speed: f32) -> Result<(), Animation3dError> {
+        if !speed.is_finite() || speed < 0.0 {
+            return Err(Animation3dError::Malformed(
+                "speed must be finite and >= 0".to_owned(),
+            ));
+        }
+        self.speed = speed;
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn speed(&self) -> f32 {
+        self.speed
+    }
+
+    pub fn set_root_motion(&mut self, enabled: bool) {
+        self.root_motion = enabled;
+        if !enabled {
+            self.root_previous = None;
+            self.root_accumulated = Vec3::ZERO;
+            self.last_root_motion = Vec3::ZERO;
+        }
+    }
+
+    #[must_use]
+    pub fn root_motion(&self) -> bool {
+        self.root_motion
+    }
+
+    /// Sets an animator parameter used by transition conditions.
+    pub fn set_param(&mut self, name: &str, value: AnimParam3d) -> Result<(), Animation3dError> {
+        if name.trim().is_empty() {
+            return Err(Animation3dError::Malformed(
+                "parameter name must not be empty".to_owned(),
+            ));
+        }
+        if let AnimParam3d::Float(value) = value
+            && !value.is_finite()
+        {
+            return Err(Animation3dError::Malformed(
+                "float parameter must be finite".to_owned(),
+            ));
+        }
+        self.params.insert(name.to_owned(), value);
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn param(&self, name: &str) -> Option<AnimParam3d> {
+        self.params.get(name).copied()
+    }
+
+    pub fn clear_param(&mut self, name: &str) -> bool {
+        self.params.remove(name).is_some()
+    }
+
+    /// Adds a transition. Both endpoint clips must exist; a non-positive
+    /// crossfade degrades to an instant switch.
+    pub fn add_transition(&mut self, transition: AnimTransition3d) -> Result<(), Animation3dError> {
+        if !self.clips.iter().any(|clip| clip.name == transition.to) {
+            return Err(Animation3dError::UnknownClip(transition.to.clone()));
+        }
+        if let Some(from) = &transition.from
+            && !self.clips.iter().any(|clip| clip.name == *from)
+        {
+            return Err(Animation3dError::UnknownClip(from.clone()));
+        }
+        if !transition.crossfade.is_finite() || transition.crossfade < 0.0 {
+            return Err(Animation3dError::Malformed(
+                "transition crossfade must be finite and >= 0".to_owned(),
+            ));
+        }
+        if let Some(exit_time) = transition.exit_time
+            && (!exit_time.is_finite() || !(0.0..=1.0).contains(&exit_time))
+        {
+            return Err(Animation3dError::Malformed(
+                "transition exit_time must be in 0..=1".to_owned(),
+            ));
+        }
+        if transition
+            .conditions
+            .iter()
+            .any(|condition| condition.parameter.trim().is_empty())
+        {
+            return Err(Animation3dError::Malformed(
+                "transition condition parameter must not be empty".to_owned(),
+            ));
+        }
+        self.transitions.push(transition);
+        Ok(())
+    }
+
+    pub fn clear_transitions(&mut self) {
+        self.transitions.clear();
+    }
+
+    #[must_use]
+    pub fn transitions(&self) -> &[AnimTransition3d] {
+        &self.transitions
+    }
+
+    /// Adds a named event at an absolute clip time.
+    pub fn add_event(&mut self, clip: &str, name: &str, time: f32) -> Result<(), Animation3dError> {
+        let Some(clip_data) = self.clips.iter().find(|candidate| candidate.name == clip) else {
+            return Err(Animation3dError::UnknownClip(clip.to_owned()));
+        };
+        if name.trim().is_empty() {
+            return Err(Animation3dError::Malformed(
+                "event name must not be empty".to_owned(),
+            ));
+        }
+        if !time.is_finite() || time < 0.0 || time > clip_data.duration {
+            return Err(Animation3dError::Malformed(format!(
+                "event time {time} is outside 0..={}",
+                clip_data.duration
+            )));
+        }
+        self.events.push(AnimEvent3d {
+            clip: clip.to_owned(),
+            name: name.to_owned(),
+            time,
+        });
+        self.events.sort_by(|a, b| {
+            a.time
+                .partial_cmp(&b.time)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        Ok(())
+    }
+
+    pub fn clear_events(&mut self) {
+        self.events.clear();
+    }
+
+    /// Takes all events fired since the previous call (one-shot drain).
+    #[must_use]
+    pub fn take_events(&mut self) -> Vec<AnimEvent3d> {
+        std::mem::take(&mut self.fired_events)
+    }
+
+    /// Root translation accumulated since the previous call.
+    pub fn take_root_motion(&mut self) -> Vec3 {
+        std::mem::replace(&mut self.root_accumulated, Vec3::ZERO)
+    }
+
+    /// Root translation applied on the last [`Self::advance`] call.
+    #[must_use]
+    pub fn last_root_motion(&self) -> Vec3 {
+        self.last_root_motion
+    }
+
     #[must_use]
     pub fn current_clip(&self) -> &AnimClip3D {
         &self.clips[self.current]
@@ -345,7 +611,15 @@ impl Animation3D {
         if self.paused || !delta_seconds.is_finite() || delta_seconds < 0.0 {
             return;
         }
+        if let Some(transition) = self.matching_transition() {
+            let to = transition.to.clone();
+            let crossfade = transition.crossfade;
+            let _ = self.crossfade_to(&to, crossfade);
+            self.root_previous = None;
+        }
+        let delta_seconds = delta_seconds * self.speed;
         let duration = self.current_clip().duration;
+        let old_time = self.time;
         self.time = advance_time(self.time, delta_seconds, duration, self.looped);
         let mut fade_finished = false;
         if let Some(fade) = &mut self.fade {
@@ -358,6 +632,90 @@ impl Animation3D {
         if fade_finished {
             self.fade = None;
         }
+        self.fire_events(old_time);
+        self.accumulate_root_motion(old_time, duration);
+    }
+
+    fn matching_transition(&self) -> Option<&AnimTransition3d> {
+        let current = self.current_name();
+        let duration = self.current_clip().duration;
+        self.transitions.iter().find(|transition| {
+            if transition.to == current {
+                return false;
+            }
+            if let Some(from) = &transition.from
+                && from != current
+            {
+                return false;
+            }
+            if let Some(exit_time) = transition.exit_time
+                && (duration <= 0.0 || self.time / duration < exit_time)
+            {
+                return false;
+            }
+            transition.conditions.iter().all(|condition| {
+                self.params
+                    .get(&condition.parameter)
+                    .is_some_and(|value| value.matches(condition.value))
+            })
+        })
+    }
+
+    fn fire_events(&mut self, from_time: f32) {
+        let clip = self.current_name().to_owned();
+        let to_time = self.time;
+        let mut fired = Vec::new();
+        for event in &self.events {
+            if event.clip != clip {
+                continue;
+            }
+            let crossed = if to_time >= from_time {
+                event.time > from_time && event.time <= to_time
+            } else {
+                event.time > from_time || event.time <= to_time
+            };
+            let initial = from_time == 0.0 && event.time == 0.0 && to_time > 0.0;
+            if crossed || initial {
+                fired.push(event.clone());
+            }
+        }
+        self.fired_events.extend(fired);
+    }
+
+    fn accumulate_root_motion(&mut self, from_time: f32, duration: f32) {
+        self.last_root_motion = Vec3::ZERO;
+        if !self.root_motion || self.root_node.is_none() {
+            self.root_previous = None;
+            return;
+        }
+        let current = self.root_translation_at(self.current, self.time);
+        let previous = self.root_previous.unwrap_or(current);
+        let mut delta = current - previous;
+        if self.looped && self.time < from_time {
+            let end = self.root_translation_at(self.current, duration);
+            let start = self.root_translation_at(self.current, 0.0);
+            delta = (end - previous) + (current - start);
+        }
+        self.root_accumulated = self.root_accumulated + delta;
+        self.root_previous = Some(current);
+        self.last_root_motion = delta;
+    }
+
+    fn root_translation_at(&self, clip_index: usize, time: f32) -> Vec3 {
+        let Some(node) = self.root_node else {
+            return Vec3::ZERO;
+        };
+        let clip = &self.clips[clip_index];
+        for channel in &clip.channels {
+            if channel.node == node && channel.path == GltfChannelPath::Translation {
+                let value = sample_channel(&channel.times, &channel.values, time, channel.step);
+                return Vec3::new(value[0], value[1], value[2]);
+            }
+        }
+        self.bind_translation
+            .get(node)
+            .copied()
+            .unwrap_or(Vec3::ZERO)
     }
 
     /// docs/54 §4.4：这套骨骼动画在**运行时资源身份**里的键。
@@ -766,6 +1124,8 @@ mod tests {
             mesh: "assets/models/kaykit-warrior.glb".into(),
             clip: "Battle".into(),
             looped: false,
+            speed: 1.5,
+            root_motion: true,
         };
         assert_eq!(
             Animation3dDescriptor::from_component_str(&descriptor.to_component_str()).unwrap(),
@@ -775,5 +1135,102 @@ mod tests {
         assert!(
             Animation3dDescriptor::from_component_str("mesh=x;clip=Walk;looped=maybe").is_err()
         );
+        assert!(Animation3dDescriptor::from_component_str("mesh=x;clip=Walk;speed=-1").is_err());
+        assert_eq!(
+            Animation3dDescriptor::from_component_str("mesh=x;clip=Walk")
+                .unwrap()
+                .speed,
+            1.0
+        );
+    }
+
+    #[test]
+    fn speed_scales_time_and_rejects_bad_values() {
+        let Some(mut animation) = quad_animation() else {
+            return;
+        };
+        animation.set_speed(2.0).unwrap();
+        animation.advance(0.25);
+        assert!((animation.time() - 0.5).abs() < 1e-5);
+        assert!(animation.set_speed(-1.0).is_err());
+        assert!(animation.set_speed(f32::NAN).is_err());
+    }
+
+    #[test]
+    fn transitions_switch_on_parameter_and_crossfade() {
+        let Some(mut animation) = quad_animation() else {
+            return;
+        };
+        animation.clips.push(slide_clip());
+        animation
+            .add_transition(AnimTransition3d {
+                from: Some("Bend".to_owned()),
+                to: "Slide".to_owned(),
+                conditions: vec![AnimCondition3d {
+                    parameter: "moving".to_owned(),
+                    value: AnimParam3d::Bool(true),
+                }],
+                crossfade: 0.2,
+                exit_time: None,
+            })
+            .unwrap();
+        animation.advance(0.1);
+        assert_eq!(animation.current_name(), "Bend");
+        animation
+            .set_param("moving", AnimParam3d::Bool(true))
+            .unwrap();
+        animation.advance(0.1);
+        assert_eq!(animation.current_name(), "Slide");
+        assert!(animation.is_fading());
+        // The transition only fires from Bend; Slide is not re-selected.
+        animation
+            .set_param("moving", AnimParam3d::Bool(false))
+            .unwrap();
+        animation.advance(0.1);
+        assert_eq!(animation.current_name(), "Slide");
+    }
+
+    #[test]
+    fn events_fire_once_per_crossing_and_survive_loops() {
+        let Some(mut animation) = quad_animation() else {
+            return;
+        };
+        animation.add_event("Bend", "footstep", 0.5).unwrap();
+        assert!(animation.add_event("Bend", "bad", 9.0).is_err());
+        animation.advance(0.4);
+        assert!(animation.take_events().is_empty());
+        animation.advance(0.2);
+        let events = animation.take_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].name, "footstep");
+        assert!(animation.take_events().is_empty());
+        animation.advance(0.8);
+        assert_eq!(animation.take_events().len(), 1, "looped clip refires");
+    }
+
+    #[test]
+    fn root_motion_accumulates_the_root_translation_delta() {
+        let Some(mut animation) = quad_animation() else {
+            return;
+        };
+        let root = animation.root_node.expect("skinned quad has a root");
+        animation.clips[0].channels.push(Channel3D {
+            node: root,
+            path: GltfChannelPath::Translation,
+            times: vec![0.0, 1.0],
+            values: vec![[0.0, 0.0, 0.0, 0.0], [2.0, 0.0, 0.0, 0.0]],
+            step: false,
+        });
+        animation.set_root_motion(true);
+        animation.advance(0.5);
+        let half = animation.take_root_motion();
+        assert!((half.x - 1.0).abs() < 1e-5, "{half:?}");
+        animation.advance(0.5);
+        let rest = animation.take_root_motion();
+        assert!((rest.x - 1.0).abs() < 1e-5, "{rest:?}");
+        assert!(animation.take_root_motion().x.abs() < 1e-6);
+        animation.set_root_motion(false);
+        animation.advance(0.5);
+        assert!(animation.last_root_motion().x.abs() < 1e-6);
     }
 }

@@ -1198,6 +1198,29 @@ const COLLIDER_3D_FIELDS: &[FieldSchema] = &[
     FieldSchema::new("ccd", FieldKind::Bool, false),
 ];
 
+/// `CharacterController3d::from_component_str` / `to_component_str`（M92-05）：
+/// `radius=…;half_height=…;speed=…;sprint=…;jump=…;gravity=…;turn_speed=…;
+///  max_slope=…;step_height=…;snap=…;air_control=…;enabled=true|false`。
+///
+/// 组件串只承载**可保存的配置**。`move`/`look`/`jump` 命令与
+/// `grounded`/`velocity_y`/`yaw` 运行态不落盘（见
+/// `rustlua_ecs::character_controller` 的文件头），因此不在这里出现。
+/// 所有字段都有默认值；解析器只拒绝拼写未知的键、非有限值与越界值。
+const CHARACTER_CONTROLLER_FIELDS: &[FieldSchema] = &[
+    FieldSchema::new("radius", FieldKind::Number, false).with_rules(&[FieldRule::NonNegative]),
+    FieldSchema::new("half_height", FieldKind::Number, false).with_rules(&[FieldRule::NonNegative]),
+    FieldSchema::new("speed", FieldKind::Number, false).with_rules(&[FieldRule::NonNegative]),
+    FieldSchema::new("sprint", FieldKind::Number, false).with_rules(&[FieldRule::NonNegative]),
+    FieldSchema::new("jump", FieldKind::Number, false).with_rules(&[FieldRule::NonNegative]),
+    FieldSchema::new("gravity", FieldKind::Number, false).with_rules(&[FieldRule::NonNegative]),
+    FieldSchema::new("turn_speed", FieldKind::Number, false).with_rules(&[FieldRule::NonNegative]),
+    FieldSchema::new("max_slope", FieldKind::Number, false).with_rules(&[FieldRule::NonNegative]),
+    FieldSchema::new("step_height", FieldKind::Number, false).with_rules(&[FieldRule::NonNegative]),
+    FieldSchema::new("snap", FieldKind::Number, false).with_rules(&[FieldRule::NonNegative]),
+    FieldSchema::new("air_control", FieldKind::Number, false).with_rules(&[FieldRule::NonNegative]),
+    FieldSchema::new("enabled", FieldKind::Bool, false),
+];
+
 /// `Tilemap::to_component_str`：
 /// `tile_size=<宽x高>;width=..;height=..;texture=..;tiles_format=..;atlas_cols=..;
 ///  atlas_rows=..;tiles=..;solid=..`（用 autotile/变体/着色时再带
@@ -1506,7 +1529,7 @@ const COLLIDER_FIELDS: &[FieldSchema] = &[
 ];
 
 /// `Animation3dDescriptor::from_component_str` / `to_component_str`（组件名 `Animation3D`）：
-/// `mesh=<模型路径>;clip=<片段名>;looped=<true|false>`。
+/// `mesh=<模型路径>;clip=<片段名>;looped=<true|false>;speed=<数>;root_motion=<true|false>`。
 ///
 /// 这是**3D 蒙皮动画**组件，与 2D 的 `Animation`（状态机 + 位置式 `clip:` 段）是两个组件，
 /// 只是名字相近——合并它们会让"这个实体播的是精灵图还是骨骼动画"变成隐式推断。
@@ -1524,6 +1547,9 @@ const ANIMATION_3D_FIELDS: &[FieldSchema] = &[
     ]),
     FieldSchema::new("clip", FieldKind::Text, true).with_rules(&[FieldRule::NonEmpty]),
     FieldSchema::new("looped", FieldKind::Enum, false).with_choices(&["true", "false"]),
+    // M92-05：播放速率与根运动开关（缺省 1.0 / false，旧场景串仍可读）。
+    FieldSchema::new("speed", FieldKind::Number, false).with_rules(&[FieldRule::NonNegative]),
+    FieldSchema::new("root_motion", FieldKind::Enum, false).with_choices(&["true", "false"]),
 ];
 
 /// `AnimationPlayer::from_component_str` / `to_component_str`（P3-E01-2）：
@@ -1608,6 +1634,8 @@ pub fn builtin_registry() -> BTreeMap<&'static str, ComponentSchema> {
         ComponentSchema::new("Collider", 1, COLLIDER_FIELDS),
         ComponentSchema::new("Animation3D", 1, ANIMATION_3D_FIELDS),
         ComponentSchema::new("AnimationPlayer", 1, ANIMATION_PLAYER_FIELDS),
+        // M92-05：3D 角色控制器（速度/跳跃/斜坡/台阶/贴地参数，输入为瞬态）。
+        ComponentSchema::new("CharacterController3d", 1, CHARACTER_CONTROLLER_FIELDS),
         // 第 26 轮：补齐有手写面板、但此前没有 schema 的 4 个组件。
         ComponentSchema::new("Collider3d", 1, COLLIDER_3D_FIELDS),
         ComponentSchema::new("Tilemap", 1, TILEMAP_FIELDS),
@@ -1901,12 +1929,16 @@ mod tests {
                         mesh: "assets/models/kaykit-warrior.glb".to_owned(),
                         clip: "Idle".to_owned(),
                         looped: true,
+                        speed: 1.0,
+                        root_motion: false,
                     }
                     .to_component_str(),
                     rustlua_animation::animation3d::Animation3dDescriptor {
                         mesh: "assets/models/hero.glb".to_owned(),
                         clip: "Walk".to_owned(),
                         looped: false,
+                        speed: 1.0,
+                        root_motion: false,
                     }
                     .to_component_str(),
                     ANIMATION_3D_INSTANCES[1].to_owned(),

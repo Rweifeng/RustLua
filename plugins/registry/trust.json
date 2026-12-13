@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "keys": {
+    "rustlua-dev": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+  },
+  "trusted": [
+    {
+      "id": "community.readonly_tool",
+      "version": "0.1.1",
+      "digest": "a84803da6c06639fdbd9f9365a789cca8c79c29b5a5dd876cefb01beba69dd0c"
+    },
+    {
+      "id": "community.importer_demo",
+      "version": "0.1.1",
+      "digest": "a84803da6c06639fdbd9f9365a789cca8c79c29b5a5dd876cefb01beba69dd0c"
+    }
+  ],
+  "blacklist": []
+}

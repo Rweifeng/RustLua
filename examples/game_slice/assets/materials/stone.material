@@ -1,0 +1,5 @@
+version=1
+name=stone
+base_color=0.42,0.45,0.52,1
+metallic=0
+roughness=0.9

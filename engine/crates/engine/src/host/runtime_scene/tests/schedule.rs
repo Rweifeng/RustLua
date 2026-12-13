@@ -185,6 +185,8 @@ fn builtin_pipeline_preserves_legacy_stage_order() {
             "ui_bindings_resolve",
             "user_script_probe",
             "physics_sync",
+            // M92-05：角色 sweep 在动力学步之前，写自己的 Transform。
+            "character_step",
             "physics2d_step",
             "physics3d_step",
             "user_physics_probe",

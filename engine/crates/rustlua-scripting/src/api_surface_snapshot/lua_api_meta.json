@@ -29,6 +29,10 @@
     "camera3d": {
       "status": "stable"
     },
+    "character": {
+      "status": "stable",
+      "note": "M92-05 3D 角色控制器：输入/查询/相机姿态。命令输入为保持式，jump 为一次性。"
+    },
     "cells3d": {
       "status": "stable"
     },

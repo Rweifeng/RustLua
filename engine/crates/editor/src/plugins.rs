@@ -7,9 +7,10 @@ use crate::EditorApp;
 use crate::menu::{MenuGate, PaletteAction, PaletteItem};
 use eframe::egui;
 use rustlua_editor_api::{
-    Capability, CommandDescriptor, EditorPlugin, HostSnapshot, ImporterDescriptor,
-    InspectorSectionDescriptor, MenuItemDescriptor, PanelDescriptor, PluginAction, PluginContext,
-    PluginError, PluginHost, PluginManifest, VisualScriptNodeDescriptor,
+    Capability, CommandDescriptor, EditorPlugin, FileProposal, HostSnapshot, ImporterDescriptor,
+    InspectorSectionDescriptor, JOURNAL_FILE_NAME, MenuItemDescriptor, PanelDescriptor, Permission,
+    PluginAction, PluginContext, PluginError, PluginHost, PluginManifest, SNAPSHOT_FILE_NAME,
+    TrustPolicy, TrustStore, VisualScriptNodeDescriptor,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,6 +37,7 @@ const LOG_NODE: rustlua_visual_script::NodeSpec = rustlua_visual_script::NodeSpe
 /// 能力位的中文名（诊断页只展示这个，不上屏 `Panel/Command/...`）。
 fn capability_label(capability: Capability) -> &'static str {
     match capability {
+        Capability::Tool => "工具面",
         Capability::Panel => "面板",
         Capability::MenuItem => "菜单项",
         Capability::Command => "命令",
@@ -43,6 +45,10 @@ fn capability_label(capability: Capability) -> &'static str {
         Capability::AssetImporter => "资源导入器",
         Capability::VisualScriptNode => "可视化脚本节点",
         Capability::SettingsPage => "设置页",
+        Capability::Gizmo => "Gizmo",
+        Capability::PublishStep => "发布步骤",
+        Capability::LuaModule => "Lua 模块",
+        Capability::DiagnosticsWindow => "诊断窗口",
     }
 }
 
@@ -171,6 +177,44 @@ pub(crate) fn builtin_plugins() -> Vec<Box<dyn EditorPlugin>> {
     vec![Box::new(CoreEditorPlugin), Box::new(ProjectStatsPlugin)]
 }
 
+/// 仓库里的插件信任目录（`plugins/registry`）：`RUSTLUA_PLUGIN_REGISTRY` 可覆盖，
+/// 默认按源码树推断。安装后的二进制不带这个目录 → 空信任库（内置插件不受影响）。
+pub(crate) fn plugin_registry_dir() -> Option<std::path::PathBuf> {
+    if let Some(explicit) = std::env::var_os("RUSTLUA_PLUGIN_REGISTRY") {
+        let path = std::path::PathBuf::from(explicit);
+        return path.is_dir().then_some(path);
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("..")
+        .join("plugins")
+        .join("registry");
+    path.is_dir().then_some(path)
+}
+
+/// 读 `trust.json` + `blacklist.json` 并合并。坏文件只告警、不阻断启动：信任库坏了
+/// 应该表现为"外部插件加载失败"，而不是编辑器打不开。
+pub(crate) fn load_plugin_trust_store() -> TrustStore {
+    let Some(directory) = plugin_registry_dir() else {
+        return TrustStore::empty();
+    };
+    let mut store = TrustStore::empty();
+    for name in ["trust.json", "blacklist.json"] {
+        let path = directory.join(name);
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        match TrustStore::from_json(&text) {
+            Ok(parsed) => store.merge(parsed),
+            Err(error) => {
+                tracing::warn!(target: "editor", "[plugin] {}: {error}", path.display());
+            }
+        }
+    }
+    store
+}
+
 /// 插件命令声明里 `shortcut` 的绑定状态（分发只认 `Bound`）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PluginShortcutState {
@@ -186,6 +230,10 @@ pub(crate) enum PluginShortcutState {
 pub(crate) struct EditorPluginHost {
     snapshot: HostSnapshot,
     actions: Vec<PluginAction>,
+    /// 正在执行回调的插件 id：提案归属按它记，插件不能冒名顶替别人。
+    plugin_id: String,
+    project_root: std::path::PathBuf,
+    manifest: Option<PluginManifest>,
 }
 
 impl PluginHost for EditorPluginHost {
@@ -196,6 +244,26 @@ impl PluginHost for EditorPluginHost {
     fn submit(&mut self, action: PluginAction) {
         self.actions.push(action);
     }
+
+    /// 经插件通道的读：`ProjectRead` + manifest 声明的路径范围 + 项目根内。
+    fn read_project_file(&self, path: &str) -> Result<String, String> {
+        let manifest = self
+            .manifest
+            .as_ref()
+            .ok_or_else(|| format!("plugin {:?} is not registered", self.plugin_id))?;
+        rustlua_editor_api::read_scope_file(&self.project_root, manifest, path)
+            .map_err(|error| error.to_string())
+    }
+}
+
+fn permission_label(permission: Permission) -> &'static str {
+    match permission {
+        Permission::ProjectRead => "只读",
+        Permission::ProjectSuggest => "建议修改",
+        Permission::ProjectWrite => "需确认修改",
+        Permission::Network => "网络",
+        Permission::Publish => "发布",
+    }
 }
 
 impl EditorApp {
@@ -203,6 +271,12 @@ impl EditorApp {
         if !self.plugin_registry.names().is_empty() {
             return;
         }
+        // M92-08：外部插件的信任策略与仓库里的信任库。内置插件不受摘要要求约束，
+        // 但黑名单对它们同样生效（本机明确拉黑的插件不加载，哪怕编译进了二进制）。
+        self.plugin_registry
+            .set_trust_store(load_plugin_trust_store());
+        self.plugin_registry
+            .set_trust_policy(TrustPolicy::RequireTrusted);
         let stored = self.loaded_plugin_states();
         for plugin in builtin_plugins() {
             let id = match self.plugin_registry.register(plugin) {
@@ -267,14 +341,17 @@ impl EditorApp {
         }
     }
 
-    fn new_plugin_host(&self) -> EditorPluginHost {
+    fn new_plugin_host(&self, plugin_id: &str) -> EditorPluginHost {
         EditorPluginHost {
             snapshot: self.plugin_host_snapshot(),
             actions: Vec::new(),
+            plugin_id: plugin_id.to_owned(),
+            project_root: self.project.root.clone(),
+            manifest: self.plugin_registry.manifest_of(plugin_id).cloned(),
         }
     }
 
-    fn apply_plugin_actions(&mut self, actions: Vec<PluginAction>) {
+    fn apply_plugin_actions(&mut self, plugin_id: &str, actions: Vec<PluginAction>) {
         for action in actions {
             match action {
                 PluginAction::SetStatus(message) => self.status = message,
@@ -285,15 +362,67 @@ impl EditorApp {
                     let visible = self.plugin_panel_visible.entry(panel).or_insert(false);
                     *visible = !*visible;
                 }
+                PluginAction::ProposeFile(proposal) => {
+                    self.queue_plugin_proposal(plugin_id, proposal);
+                }
+            }
+        }
+    }
+
+    /// 插件提案入队（**不**落盘）：确认与提交在诊断页由用户逐条触发。
+    fn queue_plugin_proposal(&mut self, plugin_id: &str, proposal: FileProposal) {
+        let Some(manifest) = self.plugin_registry.manifest_of(plugin_id).cloned() else {
+            let message = format!("插件 {plugin_id} 未注册，提案被拒绝");
+            self.plugin_status.push(message.clone());
+            self.status = message;
+            return;
+        };
+        match self.plugin_proposals.submit(&manifest, proposal) {
+            Ok(id) => {
+                let entry = self
+                    .plugin_proposals
+                    .pending()
+                    .iter()
+                    .find(|entry| entry.id == id);
+                let message = entry.map_or_else(
+                    || format!("插件 {plugin_id} 提案 #{id} 已排队"),
+                    |entry| {
+                        format!(
+                            "插件 {plugin_id} 提案 #{id} 已排队：{} {}（等待确认）",
+                            entry.proposal.kind.label(),
+                            entry.proposal.path
+                        )
+                    },
+                );
+                self.plugin_status.push(message.clone());
+                self.status = message;
+            }
+            Err(error) => {
+                let message = format!("插件 {plugin_id} 提案被拒绝：{error}");
+                self.plugin_status.push(message.clone());
+                self.status = message.clone();
+                self.plugin_registry
+                    .record_error(plugin_id, error.to_string());
+                tracing::warn!(target: "editor", "[plugin] {message}");
             }
         }
     }
 
     pub(crate) fn run_plugin_command(&mut self, command_id: &str) {
-        let mut host = self.new_plugin_host();
+        let Some(plugin_id) = self
+            .plugin_registry
+            .owner_of_command(command_id)
+            .map(str::to_owned)
+        else {
+            let message = format!("插件命令 {command_id} 失败：命令不存在（插件可能已禁用）");
+            self.plugin_status.push(message.clone());
+            self.status = message;
+            return;
+        };
+        let mut host = self.new_plugin_host(&plugin_id);
         let result = self.plugin_registry.run_command(command_id, &mut host);
         let actions = std::mem::take(&mut host.actions);
-        self.apply_plugin_actions(actions);
+        self.apply_plugin_actions(&plugin_id, actions);
         if let Err(error) = result {
             let message = format!("插件命令 {command_id} 失败：{error}");
             self.plugin_status.push(message.clone());
@@ -439,19 +568,19 @@ impl EditorApp {
 
     /// 绘制所有可见插件面板；禁用/卸载的插件面板即使记录为可见也不会画。
     pub(crate) fn draw_plugin_panels(&mut self, context: &egui::Context) {
-        let panels: Vec<(String, String)> = self
+        let panels: Vec<(String, String, String)> = self
             .plugin_registry
             .panels()
             .into_iter()
-            .map(|(_, panel)| (panel.id.clone(), panel.title.clone()))
+            .map(|(plugin_id, panel)| (plugin_id.to_owned(), panel.id.clone(), panel.title.clone()))
             .collect();
-        for (id, title) in panels {
+        for (plugin_id, id, title) in panels {
             let mut open = self.plugin_panel_visible.get(&id).copied().unwrap_or(false);
             if !open {
                 continue;
             }
             let was_open = open;
-            let mut host = self.new_plugin_host();
+            let mut host = self.new_plugin_host(&plugin_id);
             let mut failure = None;
             egui::Window::new(title)
                 .id(egui::Id::new(("plugin_panel", id.clone())))
@@ -469,7 +598,7 @@ impl EditorApp {
                 self.persist_panel_states();
             }
             let actions = std::mem::take(&mut host.actions);
-            self.apply_plugin_actions(actions);
+            self.apply_plugin_actions(&plugin_id, actions);
             if let Some(failure) = failure {
                 let message = format!("插件面板 {id} 失败：{failure}");
                 self.plugin_status.push(message.clone());
@@ -574,13 +703,97 @@ impl EditorApp {
         }
     }
 
-    /// 插件诊断窗口：列表（id/version/status/error）+ 启用/禁用 + 重新加载。
+    /// 确认一条插件提案：校验 → 原子提交。失败时条目记成 `Failed` 并写进插件错误。
+    pub(crate) fn confirm_plugin_proposal(&mut self, id: u64) {
+        let entry = match self.plugin_proposals.confirm(id) {
+            Ok(entry) => entry,
+            Err(error) => {
+                let message = format!("插件提案 #{id} 无法确认：{error}");
+                self.plugin_status.push(message.clone());
+                self.status = message;
+                return;
+            }
+        };
+        let Some(manifest) = self.plugin_registry.manifest_of(&entry.plugin).cloned() else {
+            let message = format!("插件提案 #{id} 所属插件 {} 未注册", entry.plugin);
+            self.plugin_proposals.record_failure(id, message.clone());
+            self.plugin_status.push(message.clone());
+            self.status = message;
+            return;
+        };
+        match rustlua_editor_api::commit_proposal(&self.project.root, &manifest, &entry.proposal) {
+            Ok(report) => {
+                let message = format!(
+                    "插件提案 #{id} 已写入 {}（{} 字节）",
+                    report.path.display(),
+                    report.bytes
+                );
+                self.plugin_status.push(message.clone());
+                self.status = message.clone();
+                tracing::info!(target: "editor", "[plugin] {message}");
+            }
+            Err(error) => {
+                self.plugin_proposals.record_failure(id, error.to_string());
+                self.plugin_registry
+                    .record_error(&entry.plugin, format!("提案 #{id} 提交失败：{error}"));
+                let message = format!("插件提案 #{id} 写入失败：{error}");
+                self.plugin_status.push(message.clone());
+                self.status = message.clone();
+                tracing::error!(target: "editor", "[plugin] {message}");
+            }
+        }
+    }
+
+    /// 拒绝一条插件提案（不落盘，记进历史）。
+    pub(crate) fn reject_plugin_proposal(&mut self, id: u64, reason: &str) {
+        match self.plugin_proposals.reject(id, reason) {
+            Ok(()) => {
+                let message = format!("插件提案 #{id} 已拒绝：{reason}");
+                self.plugin_status.push(message.clone());
+                self.status = message;
+            }
+            Err(error) => {
+                let message = format!("插件提案 #{id} 无法拒绝：{error}");
+                self.plugin_status.push(message.clone());
+                self.status = message;
+            }
+        }
+    }
+
+    /// 把能力快照与事件日志导出到 `<project>/.rustlua/plugins/`，返回目录。
+    ///
+    /// 这是「可审计、可回放」的落盘入口：快照自带摘要，事件日志是 JSONL。
+    pub(crate) fn export_plugin_capabilities(&self) -> std::io::Result<std::path::PathBuf> {
+        let directory = self.project.root.join(".rustlua").join("plugins");
+        std::fs::create_dir_all(&directory)?;
+        let snapshot = self.plugin_registry.capability_snapshot();
+        std::fs::write(
+            directory.join(SNAPSHOT_FILE_NAME),
+            snapshot.to_pretty_json(),
+        )?;
+        std::fs::write(
+            directory.join(JOURNAL_FILE_NAME),
+            self.plugin_registry.events_jsonl(),
+        )?;
+        Ok(directory)
+    }
+
+    /// 插件诊断窗口：能力/权限/信任/锁 + 启停/重载/命令 + 提案确认 + 快照导出。
     pub(crate) fn draw_plugin_diagnostics(&mut self, context: &egui::Context) {
         let mut open = self.show_plugin_diagnostics;
         if !open {
             return;
         }
         let statuses = self.plugin_registry.statuses();
+        let pending = self.plugin_proposals.pending().to_vec();
+        let history: Vec<_> = self
+            .plugin_proposals
+            .history()
+            .iter()
+            .rev()
+            .take(5)
+            .cloned()
+            .collect();
         let messages: Vec<String> = self
             .plugin_status
             .iter()
@@ -595,21 +808,36 @@ impl EditorApp {
             .id(egui::Id::new("plugin_diagnostics"))
             .open(&mut open)
             .resizable(true)
-            .default_width(460.0)
+            .default_width(520.0)
             .show(context, |ui| {
-                ui.label(format!("已注册插件：{}", statuses.len()));
+                ui.horizontal(|ui| {
+                    ui.label(format!("已注册插件：{}", statuses.len()));
+                    if ui.button("导出能力快照").clicked() {
+                        let message = match self.export_plugin_capabilities() {
+                            Ok(directory) => {
+                                format!("插件能力快照已导出：{}", directory.display())
+                            }
+                            Err(error) => format!("插件能力快照导出失败：{error}"),
+                        };
+                        self.plugin_status.push(message.clone());
+                        self.status = message;
+                    }
+                });
                 ui.separator();
                 for status in &statuses {
                     ui.horizontal(|ui| {
                         ui.strong(format!("{}（{}）", status.name, status.id));
-                        ui.weak(format!("v{} · API v{}", status.version, status.api_version));
+                        ui.weak(format!(
+                            "v{} · 修订 {} · API v{}",
+                            status.version, status.revision, status.api_version
+                        ));
                     });
                     let state = match (status.enabled, status.loaded) {
                         (true, true) => "已加载",
                         (true, false) => "启用但未加载",
                         (false, _) => "已禁用",
                     };
-                    ui.label(format!("状态：{state}"));
+                    ui.label(format!("状态：{state} · 来源：{}", status.trust_label()));
                     if !status.capabilities.is_empty() {
                         let capabilities = status
                             .capabilities
@@ -618,6 +846,30 @@ impl EditorApp {
                             .collect::<Vec<_>>()
                             .join(", ");
                         ui.label(format!("能力：{capabilities}"));
+                    }
+                    if !status.permissions.is_empty() {
+                        let permissions = status
+                            .permissions
+                            .iter()
+                            .map(|permission| permission_label(*permission))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        ui.label(format!("权限：{permissions}"));
+                    }
+                    if !status.file_scopes.is_empty() {
+                        ui.label(format!("写入/读取范围：{}", status.file_scopes.join(", ")));
+                    }
+                    if !status.resource_locks.is_empty() {
+                        let locks = status
+                            .resource_locks
+                            .iter()
+                            .map(rustlua_editor_api::ResourceLock::label)
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        ui.label(format!("资源锁：{locks}"));
+                    }
+                    if let Some(deprecation) = &status.deprecation {
+                        ui.colored_label(egui::Color32::YELLOW, format!("已废弃：{deprecation}"));
                     }
                     if let Some(error) = &status.error {
                         ui.colored_label(egui::Color32::LIGHT_RED, format!("错误：{error}"));
@@ -673,8 +925,91 @@ impl EditorApp {
                             });
                         }
                     }
+                    // 诊断窗口：插件声明的回调在这里画（与面板同一套 panic 隔离与动作通道）。
+                    let windows: Vec<(String, String)> = self
+                        .plugin_registry
+                        .diagnostics_windows()
+                        .into_iter()
+                        .filter(|(plugin_id, _)| *plugin_id == status.id)
+                        .map(|(_, window)| (window.id.clone(), window.title.clone()))
+                        .collect();
+                    for (window_id, title) in windows {
+                        ui.weak(format!("诊断窗口：{title}"));
+                        let mut host = self.new_plugin_host(&status.id);
+                        let mut failure = None;
+                        if let Err(error) = self
+                            .plugin_registry
+                            .draw_diagnostics_window(&window_id, ui, &mut host)
+                        {
+                            failure = Some(error.to_string());
+                        }
+                        let actions = std::mem::take(&mut host.actions);
+                        self.apply_plugin_actions(&status.id, actions);
+                        if let Some(failure) = failure {
+                            ui.colored_label(
+                                egui::Color32::LIGHT_RED,
+                                format!("诊断窗口 {window_id} 失败：{failure}"),
+                            );
+                        }
+                    }
                     ui.separator();
                 }
+
+                ui.strong(format!("待确认提案：{}", pending.len()));
+                let mut confirm = None;
+                let mut reject = None;
+                for entry in &pending {
+                    ui.horizontal(|ui| {
+                        ui.label(format!(
+                            "#{} {} · {} {}",
+                            entry.id,
+                            entry.plugin,
+                            entry.proposal.kind.label(),
+                            entry.proposal.path
+                        ));
+                        if ui.button("确认").clicked() {
+                            confirm = Some(entry.id);
+                        }
+                        if ui.button("拒绝").clicked() {
+                            reject = Some(entry.id);
+                        }
+                    });
+                    ui.weak(format!(
+                        "范围 {} · {} · {} 字节",
+                        entry.matched_scope,
+                        entry.proposal.reason,
+                        entry.proposal.contents.len()
+                    ));
+                }
+                if pending.is_empty() {
+                    ui.weak("（无）");
+                }
+                if let Some(id) = confirm {
+                    self.confirm_plugin_proposal(id);
+                }
+                if let Some(id) = reject {
+                    self.reject_plugin_proposal(id, "用户拒绝");
+                }
+                if !history.is_empty() {
+                    ui.weak("最近提案");
+                    for entry in &history {
+                        let state = match entry.state {
+                            rustlua_editor_api::ProposalState::Pending => "待确认",
+                            rustlua_editor_api::ProposalState::Confirmed => "已确认",
+                            rustlua_editor_api::ProposalState::Rejected => "已拒绝",
+                            rustlua_editor_api::ProposalState::Failed => "失败",
+                        };
+                        let note = entry
+                            .note
+                            .as_deref()
+                            .map_or_else(String::new, |note| format!(" · {note}"));
+                        ui.label(format!(
+                            "#{} {} {} · {state}{note}",
+                            entry.id, entry.plugin, entry.proposal.path
+                        ));
+                    }
+                }
+                ui.separator();
                 ui.strong("最近插件日志");
                 egui::ScrollArea::vertical()
                     .max_height(160.0)
@@ -695,16 +1030,22 @@ impl EditorApp {
         if self.selection.primary().is_none() {
             return;
         }
-        let sections: Vec<(String, String)> = self
+        let sections: Vec<(String, String, String)> = self
             .plugin_registry
             .inspector_sections()
             .into_iter()
-            .map(|(_, section)| (section.id.clone(), section.title.clone()))
+            .map(|(plugin_id, section)| {
+                (
+                    plugin_id.to_owned(),
+                    section.id.clone(),
+                    section.title.clone(),
+                )
+            })
             .collect();
-        for (id, title) in sections {
+        for (plugin_id, id, title) in sections {
             ui.separator();
             ui.strong(title);
-            let mut host = self.new_plugin_host();
+            let mut host = self.new_plugin_host(&plugin_id);
             let mut failure = None;
             if let Err(error) = self
                 .plugin_registry
@@ -713,7 +1054,7 @@ impl EditorApp {
                 failure = Some(error.to_string());
             }
             let actions = std::mem::take(&mut host.actions);
-            self.apply_plugin_actions(actions);
+            self.apply_plugin_actions(&plugin_id, actions);
             if let Some(failure) = failure {
                 let message = format!("插件检查器段 {id} 失败：{failure}");
                 self.plugin_status.push(message.clone());
@@ -1555,5 +1896,157 @@ mod tests {
             fourth.plugin_panel_visible
         );
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    // ── M92-08：能力快照 / 提案 / 读范围 ─────────────────────────────────────
+
+    /// 提案示例插件：一条范围内的写、一条越权写、一次范围内的读。
+    struct ProposalPlugin;
+
+    impl EditorPlugin for ProposalPlugin {
+        fn manifest(&self) -> PluginManifest {
+            PluginManifest::new("proposal", "提案插件", "1.2.0")
+                .with_revision(3)
+                .with_capability(Capability::Command)
+                .with_permission(Permission::ProjectRead)
+                .with_permission(Permission::ProjectWrite)
+                .with_path_scope(rustlua_editor_api::PathScope::new("scripts/**"))
+        }
+
+        fn register(&mut self, context: &mut PluginContext) {
+            context.command(CommandDescriptor::new("proposal.write", "生成脚本"));
+            context.command_handler("proposal.write", |host| {
+                host.submit(PluginAction::ProposeFile(FileProposal::new(
+                    rustlua_editor_api::ProposalKind::Create,
+                    "scripts/generated.lua",
+                    "return 1\n",
+                    "示例生成脚本",
+                )));
+            });
+            context.command(CommandDescriptor::new("proposal.escape", "越权写"));
+            context.command_handler("proposal.escape", |host| {
+                host.submit(PluginAction::ProposeFile(FileProposal::new(
+                    rustlua_editor_api::ProposalKind::Create,
+                    "../outside.lua",
+                    "x",
+                    "越权",
+                )));
+            });
+        }
+    }
+
+    fn proposal_app(tag: &str) -> EditorApp {
+        let mut app = test_app();
+        app.project.root = temp_user_home(tag);
+        std::fs::create_dir_all(app.project.root.join("scripts")).unwrap();
+        app.plugin_registry
+            .register(Box::new(ProposalPlugin))
+            .unwrap();
+        app.plugin_registry.load("proposal").unwrap();
+        app
+    }
+
+    #[test]
+    fn plugin_proposals_are_queued_confirmed_and_written_atomically() {
+        let mut app = proposal_app("plugin-proposal");
+        let target = app.project.root.join("scripts/generated.lua");
+
+        app.run_plugin_command("proposal.write");
+        assert_eq!(app.plugin_proposals.pending().len(), 1);
+        assert!(!target.exists(), "确认之前不能落盘");
+        assert!(app.status.contains("等待确认"), "{}", app.status);
+
+        // 越权路径在入队时就被拒绝，不占队列位置。
+        app.run_plugin_command("proposal.escape");
+        assert_eq!(app.plugin_proposals.pending().len(), 1);
+        assert!(
+            app.plugin_status
+                .iter()
+                .any(|line| line.contains("提案被拒绝")),
+            "越权提案应被拒绝：{:?}",
+            app.plugin_status
+        );
+        assert!(!app.project.root.join("../outside.lua").exists());
+
+        let id = app.plugin_proposals.pending()[0].id;
+        app.confirm_plugin_proposal(id);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "return 1\n");
+        assert!(app.plugin_status.iter().any(|line| line.contains("已写入")));
+
+        // 再确认一次：条目已不在待确认集合里。
+        app.confirm_plugin_proposal(id);
+        assert!(
+            app.plugin_status
+                .iter()
+                .any(|line| line.contains("无法确认")),
+            "{:?}",
+            app.plugin_status
+        );
+        let _ = std::fs::remove_dir_all(&app.project.root);
+    }
+
+    #[test]
+    fn plugin_host_reads_only_declared_project_scopes() {
+        let app = proposal_app("plugin-read");
+        std::fs::write(app.project.root.join("scripts/visible.lua"), "return 2").unwrap();
+        std::fs::write(app.project.root.join("secret.txt"), "top secret").unwrap();
+
+        let host = app.new_plugin_host("proposal");
+        assert_eq!(
+            host.read_project_file("scripts/visible.lua").unwrap(),
+            "return 2"
+        );
+        assert!(
+            host.read_project_file("secret.txt").is_err(),
+            "范围外的读必须拒绝"
+        );
+        assert!(host.read_project_file("../outside.lua").is_err());
+
+        let _ = std::fs::remove_dir_all(&app.project.root);
+    }
+
+    #[test]
+    fn capability_snapshot_matches_the_committed_baseline() {
+        let app = test_app();
+        let snapshot = app.plugin_registry.capability_snapshot();
+        // 引擎版本会随 workspace 版本变；基线把这一项钉成 0.0.0，其余全部逐字节比对。
+        let normalized = rustlua_editor_api::CapabilitySnapshot::new(
+            snapshot.abi_version,
+            rustlua_editor_api::Version::new(0, 0, 0),
+            snapshot.plugins.clone(),
+        );
+        let text = normalized.to_pretty_json();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("plugin_capabilities.golden.json");
+        if std::env::var_os("PLUGIN_CAPABILITY_BLESS").is_some() {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, format!("{text}\n")).unwrap();
+            return;
+        }
+        let baseline = std::fs::read_to_string(&path).expect("plugin capability baseline 缺失");
+        // 按行比（CRLF 检出不受影响），整份快照仍是逐字节等价。
+        let expected: Vec<&str> = baseline.lines().collect();
+        let actual: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            expected, actual,
+            "插件能力快照漂移：先确认改动，再用 PLUGIN_CAPABILITY_BLESS=1 刷基线"
+        );
+    }
+
+    #[test]
+    fn capability_snapshot_and_event_journal_export_round_trip() {
+        let mut app = test_app();
+        app.project.root = temp_user_home("plugin-export");
+        let directory = app.export_plugin_capabilities().unwrap();
+        let snapshot_text = std::fs::read_to_string(directory.join(SNAPSHOT_FILE_NAME)).unwrap();
+        let snapshot = rustlua_editor_api::CapabilitySnapshot::from_json(&snapshot_text).unwrap();
+        assert!(snapshot.verify());
+        assert!(snapshot.plugin("project_stats").is_some());
+        let journal = std::fs::read_to_string(directory.join(JOURNAL_FILE_NAME)).unwrap();
+        let events = rustlua_editor_api::PluginEvent::parse_jsonl(&journal).unwrap();
+        assert!(events.iter().any(|event| event.id() == "project_stats"));
+        let _ = std::fs::remove_dir_all(&app.project.root);
     }
 }

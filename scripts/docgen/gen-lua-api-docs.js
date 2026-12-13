@@ -412,6 +412,7 @@ const OWNING_BINDING_FILES = [
   'engine/crates/rustlua-gameplay/src/world_data_lua.rs',
   'engine/crates/rustlua-input/src/lua.rs',
   'engine/crates/rustlua-physics/src/physics_lua.rs',
+  'engine/crates/rustlua-physics/src/character_lua.rs',
   'engine/crates/rustlua-physics/src/tilemap_lua.rs',
   'engine/crates/rustlua-render/src/renderable_lua.rs',
   'engine/crates/rustlua-render/src/texture_lua.rs',

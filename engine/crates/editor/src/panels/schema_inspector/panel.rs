@@ -1,5 +1,22 @@
 use super::*;
 
+/// 字段名列：固定 84px，字段名从列首开始左对齐；列宽不变，值列起点也就不会移动。
+///
+/// `add_sized` 的 `centered_and_justified` 布局会把文本按自身宽度居中，字段名越长越靠左；
+/// 这里改成“填满 84px + 左对齐”，与手写面板的字段列观感一致。
+pub(super) fn field_name_cell(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.allocate_ui_with_layout(
+        egui::vec2(84.0, 18.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            // 固定列宽：文本本身只有字宽，不撑满会让值列随字段名长短漂移。
+            ui.set_min_size(egui::vec2(84.0, 18.0));
+            ui.add(egui::Label::new(text).truncate().halign(egui::Align::LEFT));
+        },
+    )
+    .response
+}
+
 impl EditorApp {
     /// 选中实体的通用字段行；没有选中/没有接管组件时为空。
     ///
@@ -208,7 +225,7 @@ impl EditorApp {
                         .map_or_else(|| "自定义".to_owned(), |action| action.label.clone());
                     let mut choice = selected_label;
                     ui.horizontal(|ui| {
-                        ui.add_sized([84.0, 18.0], egui::Label::new("预设").truncate());
+                        field_name_cell(ui, "预设");
                         ui.scope(|ui| {
                             egui::ComboBox::from_id_salt(egui::Id::new((
                                 "schema_component_action",
@@ -261,7 +278,7 @@ impl EditorApp {
             let widget = field_widget(row.kind, row.field);
             let row_inner = ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                ui.add_sized([84.0, 18.0], egui::Label::new(row.field).truncate());
+                field_name_cell(ui, row.field);
                 if row.is_unset() {
                     ui.weak("未设置");
                 }

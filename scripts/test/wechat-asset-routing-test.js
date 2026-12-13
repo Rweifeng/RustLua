@@ -81,6 +81,7 @@ function loadAdapter(options) {
   const storage = new Map();
   const rmdirCalls = vfs.removed;
   const mountCalls = [];
+  const warns = [];
 
   const canvas = {
     width: 1280,
@@ -114,7 +115,11 @@ function loadAdapter(options) {
 
   const sandbox = {
     wx,
-    console: { log() {}, warn() {}, error() {} },
+    console: {
+      log() {},
+      warn() { warns.push(Array.prototype.map.call(arguments, String).join(' ')); },
+      error() {}
+    },
     setTimeout, clearTimeout, setInterval, clearInterval,
     Promise, Date, Math, JSON, Object, Array, String, Number, Boolean, Error, Map, Set,
     Uint8Array, Uint8ClampedArray, ArrayBuffer, DataView, RegExp, Symbol, Proxy, Reflect,
@@ -131,7 +136,7 @@ function loadAdapter(options) {
 
   const api = context.__RustLuaWechat;
   if (!api) throw new Error('适配层没有导出 __RustLuaWechat');
-  return { api, vfs, storage, canvas, rmdirCalls, mountCalls, context };
+  return { api, vfs, storage, canvas, rmdirCalls, mountCalls, context, warns };
 }
 
 function makeContext(canvas) {
@@ -473,6 +478,21 @@ function caseBundleRoots() {
   });
 }
 
+// ⑧ 可选发布元数据缺失是常态：`resources.meta` / `atlas_redirect.json` 不在包里时
+//    不得刷“读取失败”warning；真实素材缺件仍然要报，避免把 loud 路径一起关掉。
+function caseOptionalMetadataIsQuiet() {
+  console.log('\n[8] 可选元数据缺失不刷 warning');
+  const host = loadAdapter({});
+  host.warns.length = 0;
+  check('resources.meta 缺失返回 null', host.api.readText('resources.meta') === null);
+  check('atlas_redirect.json 缺失返回 null', host.api.readText('atlas_redirect.json') === null);
+  check('可选元数据缺失不产生 warning', host.warns.length === 0, host.warns.join(' | '));
+  host.api.readText('assets/missing.png');
+  check('真实素材缺件仍报 warning',
+    host.warns.some((line) => /读取失败 assets\/missing\.png/.test(line)),
+    host.warns.join(' | '));
+}
+
 const cases = [
   ['mainpack 主体路由', caseMainpackRouting],
   ['远端 URL', caseRemoteUrl],
@@ -480,7 +500,8 @@ const cases = [
   ['清理旧缓存目录', casePruneStaleCache],
   ['清单缺失回落', caseNoManifestFallback],
   ['读清单不递归', caseNoRecursion],
-  ['多根布局', caseBundleRoots]
+  ['多根布局', caseBundleRoots],
+  ['可选元数据缺失不刷 warning', caseOptionalMetadataIsQuiet]
 ];
 
 (async () => {

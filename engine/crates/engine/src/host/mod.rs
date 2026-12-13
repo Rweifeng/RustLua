@@ -30,6 +30,8 @@ pub mod scene_extract;
 /// 领域 Lua 绑定/组件/切场景清理的组合根（`docs/62` P1）：把 `rustlua-scripting` 对领域
 /// crate 的依赖边收掉的那一层（见模块文档）。
 pub mod script_packs;
+#[cfg(test)]
+mod slice_project;
 /// TankBattle 外部工程的活体验证（仅 `RUSTLUA_TANK_PROJECT` 指向工程根时运行）。
 #[cfg(test)]
 mod tank_project;

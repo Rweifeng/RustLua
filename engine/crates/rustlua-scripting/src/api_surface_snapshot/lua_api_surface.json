@@ -20,12 +20,23 @@
     },
     {
       "funcs": [
+        "add_event",
+        "add_transition",
+        "clear_param",
+        "clear_transitions",
         "crossfade",
+        "events",
         "get",
         "list",
+        "param",
         "paused",
+        "root_motion",
         "set",
+        "set_param",
         "set_paused",
+        "set_root_motion",
+        "set_speed",
+        "speed",
         "time"
       ],
       "name": "animation3d"
@@ -124,6 +135,21 @@
         "solid_at"
       ],
       "name": "cells3d"
+    },
+    {
+      "funcs": [
+        "camera_pose",
+        "events",
+        "get_enabled",
+        "jump",
+        "look",
+        "set_enabled",
+        "set_move",
+        "state",
+        "stop",
+        "teleport"
+      ],
+      "name": "character"
     },
     {
       "funcs": [
@@ -333,6 +359,14 @@
     },
     {
       "funcs": [
+        "agent_clear_path",
+        "agent_create",
+        "agent_destroy",
+        "agent_set_path",
+        "agent_state",
+        "agent_update",
+        "bake_grid",
+        "blocked_cells",
         "clear_dynamic",
         "create_grid",
         "destroy_grid",
@@ -340,10 +374,13 @@
         "find_world_path",
         "flow_vector",
         "grid_info",
+        "grid_stats",
+        "nearest_walkable",
         "set_blocked",
         "set_dynamic_blocked",
         "set_flow_goal",
-        "update_flow"
+        "update_flow",
+        "world_walkable"
       ],
       "name": "nav"
     },

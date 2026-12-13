@@ -1092,6 +1092,8 @@ mod tests {
                 "Camera",
                 // M80-02：Mask / CanvasGroup 注册 schema 后自动进入通用编辑器。
                 "CanvasGroup",
+                // M92-05：角色控制器只注册 schema，字段自动进通用编辑器。
+                "CharacterController3d",
                 "Collider",
                 // P3-R03-4：`Environment` 注册 schema 后自动进入通用编辑器。
                 "Environment",

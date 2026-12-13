@@ -7,6 +7,7 @@
 //! | [`physics_state`] | 会话态：两个世界 + 分阶段回写队列 + 每帧调试请求 |
 //! | [`physics_lua`] | `physics` / `physics3d` 两张表的绑定（21 个函数） |
 
+pub mod character_lua;
 pub mod physics;
 pub mod physics3d;
 pub mod physics_lua;

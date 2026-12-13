@@ -9,7 +9,7 @@
 //!
 //! 事实源是运行期 `_G`，不是任何手抄清单：见 `rustlua_scripting::script::LUA_API_PROBE`。
 
-use rustlua_scripting::script::{LUA_API_PROBE, LuaRuntime};
+use rustlua_scripting::script::LUA_API_PROBE;
 
 /// 基线相对 `crates/engine` 清单文件的路径。
 ///
@@ -26,8 +26,12 @@ const BASELINE_REL: &str = "../rustlua-scripting/src/api_surface_snapshot/lua_ap
 
 fn main() {
     let write = std::env::args().skip(1).any(|arg| arg == "--write");
-    let runtime =
-        LuaRuntime::with_installers(rustlua_gameplay::input_lua::registry()).expect("lua vm");
+    // 必须走**组合根**：`input_lua::registry()` 只有 gameplay 包，缺
+    // camera/animation/physics/UI/Spine 等由 `engine::host::script_packs` 延迟安装的表。
+    // 直接拿 registry 建 VM 会把 52 表的面导出成 32 表，且写回基线时没有任何报错。
+    let (runtime, _handles) =
+        engine::host::script_packs::runtime(rustlua_gameplay::input_lua::registry())
+            .expect("lua vm");
     let surface = runtime
         .eval_json(LUA_API_PROBE)
         .expect("导出运行时 API 面失败");

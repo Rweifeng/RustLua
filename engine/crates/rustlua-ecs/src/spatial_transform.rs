@@ -886,7 +886,13 @@ pub fn scene_entity_local(components: &BTreeMap<String, String>) -> Option<Local
 /// 判据必须**数据可验证**，不能是"看起来对"的猜测：仓库内两个示例工程在去掉旧名之前，
 /// 每个带 `Transform3D` 的实体都恰好带这里列出的某一个（一次性迁移工具在改名之前逐实体断言过，
 /// 见 docs/56 §3.52），所以"旧 3D 名"与"带 3D 专属组件"在真实数据上是同一个划分。
-pub const THREE_D_MARKERS: &[&str] = &["MeshRenderer", "Animation3D", "Collider3d", "Light"];
+pub const THREE_D_MARKERS: &[&str] = &[
+    "MeshRenderer",
+    "Animation3D",
+    "Collider3d",
+    "CharacterController3d",
+    "Light",
+];
 
 /// 实体的**空间种类**：统一 `Transform` 之后磁盘上不再有"2D 名 / 3D 名"可依据，
 /// 所以由实体携带的**其它组件**推断。
@@ -962,7 +968,13 @@ mod tests {
         // 否则"规则表"就只是测试自己引用的一个常量，改它不会有人发现。
         assert_eq!(
             THREE_D_MARKERS,
-            &["MeshRenderer", "Animation3D", "Collider3d", "Light"]
+            &[
+                "MeshRenderer",
+                "Animation3D",
+                "Collider3d",
+                "CharacterController3d",
+                "Light",
+            ]
         );
         // 只有变换 ⇒ 2D（历史默认）。
         assert_eq!(

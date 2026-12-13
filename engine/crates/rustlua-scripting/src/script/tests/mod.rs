@@ -139,7 +139,10 @@ pub(crate) fn runtime_with_domains() -> (
             )?;
             rustlua_physics::physics_lua::install(lua, &physics_installer, world)?;
             #[cfg(feature = "3d")]
-            rustlua_physics::physics_lua::install_3d(lua, &physics_installer, world)?;
+            {
+                rustlua_physics::physics_lua::install_3d(lua, &physics_installer, world)?;
+                rustlua_physics::character_lua::install(lua, &physics_installer, world)?;
+            }
             Ok(())
         }))
         .expect("物理表安装");

@@ -110,6 +110,11 @@ const COMPONENT_REGISTRY: &[ComponentDescriptor] = &[
         name: "Collider3d",
         category: ComponentCategory::ThreeD,
     },
+    // M92-05：3D 角色控制器（kinematic capsule）。默认配置即"能走能跳"。
+    ComponentDescriptor {
+        name: "CharacterController3d",
+        category: ComponentCategory::Gameplay,
+    },
     ComponentDescriptor {
         name: "Text",
         category: ComponentCategory::Ui,

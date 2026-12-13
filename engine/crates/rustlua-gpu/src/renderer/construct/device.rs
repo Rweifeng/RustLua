@@ -206,14 +206,22 @@ pub(crate) async fn boot_device(
     // 这是"同一件事的两条实现里选不需要存储缓冲的那条"，不是少画。
     let instancing_enabled = instancing_enabled && storage_capable;
     if !storage_capable {
-        // 一次告警，而不是每帧：矢量文字的两个绑定是存储缓冲，这条设备上只剩 SDF 文字
+        // 一次记录，而不是每帧：矢量文字的两个绑定是存储缓冲，这条设备上只剩 SDF 文字
         // 与 2D 通路；3D 网格/阴影改走 64 字节 uniform 的模型矩阵（**照样画**，只是
         // 逐 draw 一次绑定、不做实例化合批）。漏画而日志里一个字都没有，是本仓最不能
         // 接受的失败类型，所以这里明确说清"哪条路换了实现、哪条路真的没有"。
-        tracing::warn!(target: "game",
-            "设备没有存储缓冲（max_storage_buffers_per_shader_stage=0，WebGL2 即如此）：\
+        //
+        // wasm/WebGL2 上这是**预期平台能力**（规范就是 0），用 info 记录即可；把它记成
+        // warning 会让每次启动都多一条无法修复的告警，也把真正的缺陷淹没。原生设备若
+        // 缺存储缓冲仍是 warning。
+        let storage_message = "设备没有存储缓冲（max_storage_buffers_per_shader_stage=0，WebGL2 即如此）：\
              3D 网格/阴影改走 per-draw uniform 模型矩阵（实例化合批关闭），\
-             矢量文字不构造（宿主应改用 SDF 文字，未改的 draw 会计入 dropped_draws）");
+             矢量文字不构造（宿主应改用 SDF 文字，未改的 draw 会计入 dropped_draws）";
+        if cfg!(target_arch = "wasm32") {
+            tracing::info!(target: "game", "{storage_message}");
+        } else {
+            tracing::warn!(target: "game", "{storage_message}");
+        }
     }
 
     Ok(BootDevice {

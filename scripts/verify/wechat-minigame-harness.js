@@ -2282,7 +2282,9 @@ const stats = { packReads: 0, subpackageLoads: 0, subpackageNames: [], imagesLoa
     //   frozen  → 补不齐必须**响亮**：console.error 给出明确诊断（同时禁止在加载期抛错）。
     if (hostDocument || hostWindowMode) {
       const hostFailures = [];
-      const patchLog = consoleWarns.find((line) => /宿主已占用全局/.test(String(line)));
+      // 可补齐的宿主全局现在走 info（log）而不是 warn；仍要能证明"就地补齐"发生过。
+      const patchLog = consoleWarns.find((line) => /宿主已占用全局/.test(String(line)))
+        || consoleLogs.find((line) => /宿主已占用全局/.test(String(line)));
       const expectLoudFailure = hostDocument === 'frozen';
       if (expectLoudFailure) {
         // 冻结的宿主对象补不齐 getElementById → 运行时的 DOM 调用必然 TypeError。

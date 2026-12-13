@@ -14,7 +14,9 @@
 use mlua::{Lua, Result as LuaResult, Table};
 use rustlua_ecs::transform::Vec2;
 use rustlua_lua_api::{Handle, api_error};
-use rustlua_navigation::{FlowFieldCache, FlowStatus, NavError, NavGrid};
+use rustlua_navigation::{
+    FlowFieldCache, FlowStatus, NavAgent, NavBakeConfig, NavError, NavGrid, NavObstacle,
+};
 use std::collections::BTreeMap;
 
 /// 一张具名网格与它的流场缓存。
@@ -28,6 +30,7 @@ struct NavSlot {
 pub struct NavState {
     slots: Vec<Option<NavSlot>>,
     names: BTreeMap<String, usize>,
+    agents: Vec<Option<NavAgent>>,
 }
 
 impl NavState {
@@ -85,6 +88,40 @@ impl NavState {
         }
         self.names.retain(|_, named| *named != index);
         Ok(true)
+    }
+
+    fn add_agent(&mut self, agent: NavAgent) -> i64 {
+        let index = match self.agents.iter().position(Option::is_none) {
+            Some(index) => index,
+            None => {
+                self.agents.push(None);
+                self.agents.len() - 1
+            }
+        };
+        self.agents[index] = Some(agent);
+        index as i64 + 1
+    }
+
+    fn agent(&self, id: i64) -> Result<&NavAgent, String> {
+        self.agents
+            .get(id_index(id)?)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| format!("unknown navigation agent id: {id}"))
+    }
+
+    fn agent_mut(&mut self, id: i64) -> Result<&mut NavAgent, String> {
+        self.agents
+            .get_mut(id_index(id)?)
+            .and_then(Option::as_mut)
+            .ok_or_else(|| format!("unknown navigation agent id: {id}"))
+    }
+
+    fn remove_agent(&mut self, id: i64) -> Result<bool, String> {
+        let index = id_index(id)?;
+        let Some(slot) = self.agents.get_mut(index) else {
+            return Ok(false);
+        };
+        Ok(slot.take().is_some())
     }
 }
 
@@ -153,6 +190,51 @@ fn points_to_table(lua: &Lua, points: &[Vec2]) -> LuaResult<Table> {
     Ok(out)
 }
 
+fn obstacles_from_lua(obstacles: Option<Table>) -> LuaResult<Vec<NavObstacle>> {
+    let Some(obstacles) = obstacles else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for (index, entry) in obstacles.sequence_values::<Table>().enumerate() {
+        let entry = entry?;
+        let min_x: f64 = entry.get("min_x")?;
+        let min_z: f64 = entry.get("min_z")?;
+        let max_x: f64 = entry.get("max_x")?;
+        let max_z: f64 = entry.get("max_z")?;
+        let obstacle = NavObstacle::new(
+            Vec2::new(min_x as f32, min_z as f32),
+            Vec2::new(max_x as f32, max_z as f32),
+        )
+        .map_err(|error| api_error(format!("navigation obstacle {}: {error}", index + 1)))?;
+        out.push(obstacle);
+    }
+    Ok(out)
+}
+
+fn cell_table(lua: &Lua, grid: &NavGrid, (x, y): (usize, usize)) -> LuaResult<Table> {
+    let center = grid.cell_center((x, y));
+    let out = lua.create_table_with_capacity(0, 4)?;
+    out.set("x", x)?;
+    out.set("y", y)?;
+    out.set("wx", center.x)?;
+    out.set("wz", center.y)?;
+    Ok(out)
+}
+
+fn points_from_lua(points: Table) -> LuaResult<Vec<Vec2>> {
+    let mut out = Vec::new();
+    for entry in points.sequence_values::<Table>() {
+        let entry = entry?;
+        let x: f64 = entry.get("x")?;
+        let z: f64 = entry.get("z")?;
+        if !x.is_finite() || !z.is_finite() {
+            return Err(api_error("navigation path points must be finite"));
+        }
+        out.push(Vec2::new(x as f32, z as f32));
+    }
+    Ok(out)
+}
+
 /// 装 `nav` 全局表。
 pub fn install(lua: &Lua, state: &Handle<NavState>) -> LuaResult<()> {
     let nav = lua.create_table()?;
@@ -192,6 +274,38 @@ pub fn install(lua: &Lua, state: &Handle<NavState>) -> LuaResult<()> {
         lua.create_function(move |_, id: i64| s.borrow_mut()?.remove(id).map_err(string_error))?,
     )?;
 
+    // M92-05：轻量导航体积烘焙。`config` 是
+    // `{min_x,min_z,max_x,max_z,cell_size,agent_radius}`，`obstacles` 是
+    // `{min_x,min_z,max_x,max_z}` 数组。障碍按 agent_radius 膨胀后栅格化；
+    // 这是可解释的 NavMesh 替代，不做多边形三角化/动态重烘焙。
+    let s = state.clone();
+    nav.set(
+        "bake_grid",
+        lua.create_function(
+            move |_, (name, config, obstacles): (String, Table, Option<Table>)| {
+                if name.trim().is_empty() {
+                    return Err(api_error("navigation grid name must not be empty"));
+                }
+                let bake = NavBakeConfig {
+                    min: Vec2::new(
+                        config.get::<f64>("min_x")? as f32,
+                        config.get::<f64>("min_z")? as f32,
+                    ),
+                    max: Vec2::new(
+                        config.get::<f64>("max_x")? as f32,
+                        config.get::<f64>("max_z")? as f32,
+                    ),
+                    cell_size: config.get::<f64>("cell_size")? as f32,
+                    agent_radius: config.get::<f64>("agent_radius")? as f32,
+                };
+                let obstacles = obstacles_from_lua(obstacles)?;
+                let grid = bake.bake(&obstacles).map_err(nav_error)?;
+                let id = s.borrow_mut()?.upsert(name, grid);
+                Ok(id)
+            },
+        )?,
+    )?;
+
     let s = state.clone();
     nav.set(
         "grid_info",
@@ -204,6 +318,68 @@ pub fn install(lua: &Lua, state: &Handle<NavState>) -> LuaResult<()> {
             out.set("cell_size", grid.cell_size())?;
             out.set("origin_x", grid.origin().x)?;
             out.set("origin_z", grid.origin().y)?;
+            Ok(out)
+        })?,
+    )?;
+
+    let s = state.clone();
+    nav.set(
+        "grid_stats",
+        lua.create_function(move |lua, id: i64| {
+            let state = s.borrow()?;
+            let grid = state.get(id).map_err(string_error)?;
+            let out = lua.create_table_with_capacity(0, 5)?;
+            out.set("width", grid.width())?;
+            out.set("height", grid.height())?;
+            out.set("total", grid.width() * grid.height())?;
+            out.set("walkable", grid.walkable_count())?;
+            out.set(
+                "blocked",
+                grid.width() * grid.height() - grid.walkable_count(),
+            )?;
+            Ok(out)
+        })?,
+    )?;
+
+    let s = state.clone();
+    nav.set(
+        "world_walkable",
+        lua.create_function(move |_, (id, x, z): (i64, f64, f64)| {
+            let state = s.borrow()?;
+            let grid = state.get(id).map_err(string_error)?;
+            Ok(grid.is_walkable_world(Vec2::new(x as f32, z as f32)))
+        })?,
+    )?;
+
+    let s = state.clone();
+    nav.set(
+        "nearest_walkable",
+        lua.create_function(
+            move |lua, (id, x, z, max_ring): (i64, f64, f64, Option<i64>)| {
+                let state = s.borrow()?;
+                let grid = state.get(id).map_err(string_error)?;
+                let max_ring = max_ring.unwrap_or(16).max(0) as usize;
+                let Some(cell) =
+                    grid.nearest_walkable_world(Vec2::new(x as f32, z as f32), max_ring)
+                else {
+                    return Ok(None);
+                };
+                Ok(Some(cell_table(lua, grid, cell)?))
+            },
+        )?,
+    )?;
+
+    let s = state.clone();
+    nav.set(
+        "blocked_cells",
+        lua.create_function(move |lua, id: i64| {
+            let state = s.borrow()?;
+            let grid = state.get(id).map_err(string_error)?;
+            let cells = grid.blocked_cells();
+            let out = lua.create_table_with_capacity(cells.len(), 0)?;
+            for (index, cell) in cells.into_iter().enumerate() {
+                out.set(index + 1, cell_table(lua, grid, cell)?)?;
+            }
             Ok(out)
         })?,
     )?;
@@ -342,6 +518,98 @@ pub fn install(lua: &Lua, state: &Handle<NavState>) -> LuaResult<()> {
         })?,
     )?;
 
+    // ── M92-05：局部避障代理 ─────────────────────────────────────────────
+    let s = state.clone();
+    nav.set(
+        "agent_create",
+        lua.create_function(move |_, (x, z, speed, radius): (f64, f64, f64, f64)| {
+            let agent = NavAgent::new(Vec2::new(x as f32, z as f32), speed as f32, radius as f32)
+                .map_err(nav_error)?;
+            Ok(s.borrow_mut()?.add_agent(agent))
+        })?,
+    )?;
+
+    let s = state.clone();
+    nav.set(
+        "agent_destroy",
+        lua.create_function(move |_, id: i64| {
+            s.borrow_mut()?.remove_agent(id).map_err(string_error)
+        })?,
+    )?;
+
+    let s = state.clone();
+    nav.set(
+        "agent_set_path",
+        lua.create_function(move |_, (id, points): (i64, Table)| {
+            let points = points_from_lua(points)?;
+            let mut state = s.borrow_mut()?;
+            state.agent_mut(id).map_err(string_error)?.set_path(points);
+            Ok(())
+        })?,
+    )?;
+
+    let s = state.clone();
+    nav.set(
+        "agent_clear_path",
+        lua.create_function(move |_, id: i64| {
+            s.borrow_mut()?
+                .agent_mut(id)
+                .map_err(string_error)?
+                .clear_path();
+            Ok(())
+        })?,
+    )?;
+
+    let s = state.clone();
+    nav.set(
+        "agent_update",
+        lua.create_function(move |lua, (id, dt, neighbors): (i64, f64, Option<Table>)| {
+            let mut state = s.borrow_mut()?;
+            let mut neighbor_positions = Vec::new();
+            if let Some(neighbors) = neighbors {
+                for neighbor in neighbors.sequence_values::<i64>() {
+                    let neighbor = neighbor?;
+                    if neighbor == id {
+                        continue;
+                    }
+                    neighbor_positions
+                        .push(state.agent(neighbor).map_err(string_error)?.position());
+                }
+            }
+            let step = state
+                .agent_mut(id)
+                .map_err(string_error)?
+                .update_with_neighbors(dt as f32, &[], &neighbor_positions);
+            let agent = state.agent(id).map_err(string_error)?;
+            let out = lua.create_table_with_capacity(0, 6)?;
+            out.set("x", step.position.x)?;
+            out.set("z", step.position.y)?;
+            out.set("arrived", step.arrived)?;
+            out.set("waypoint", step.waypoint)?;
+            out.set("vx", agent.velocity().x)?;
+            out.set("vz", agent.velocity().y)?;
+            Ok(out)
+        })?,
+    )?;
+
+    let s = state.clone();
+    nav.set(
+        "agent_state",
+        lua.create_function(move |lua, id: i64| {
+            let state = s.borrow()?;
+            let agent = state.agent(id).map_err(string_error)?;
+            let out = lua.create_table_with_capacity(0, 7)?;
+            out.set("x", agent.position().x)?;
+            out.set("z", agent.position().y)?;
+            out.set("speed", agent.speed())?;
+            out.set("radius", agent.radius())?;
+            out.set("arrived", agent.arrived())?;
+            out.set("vx", agent.velocity().x)?;
+            out.set("vz", agent.velocity().y)?;
+            Ok(out)
+        })?,
+    )?;
+
     lua.globals().set("nav", nav)?;
     Ok(())
 }
@@ -379,6 +647,69 @@ mod tests {
         assert!(result.1 && result.2 && result.3);
         assert_eq!(result.4, 0.5);
         assert_eq!(result.5, 6.5);
+    }
+
+    #[test]
+    fn bake_query_and_nearest_walkable_round_trip() {
+        let lua = lua_with_nav();
+        let result: (bool, bool, bool, bool, bool, i64, i64, bool) = lua
+            .load(
+                r#"
+                local id = nav.bake_grid("arena", {
+                    min_x=-5, min_z=-5, max_x=5, max_z=5,
+                    cell_size=1, agent_radius=0.4,
+                }, {
+                    {min_x=-0.5, min_z=-5, max_x=0.5, max_z=0},
+                })
+                local stats = nav.grid_stats(id)
+                local blocked = nav.blocked_cells(id)
+                local near = nav.nearest_walkable(id, 0, -2.5, 4)
+                return nav.world_walkable(id, 3, 3),
+                    not nav.world_walkable(id, 0, -2.5),
+                    stats.walkable > 0 and stats.blocked > 0,
+                    #blocked > 0,
+                    near ~= nil,
+                    stats.width, stats.height,
+                    nav.nearest_walkable(id, 100, 100, 1) == nil
+                "#,
+            )
+            .eval()
+            .expect("script");
+        assert!(result.0 && result.1 && result.2 && result.3 && result.4);
+        assert_eq!((result.5, result.6), (10, 10));
+        assert!(result.7);
+    }
+
+    #[test]
+    fn agents_follow_paths_and_avoid_each_other() {
+        let lua = lua_with_nav();
+        let result: (f64, f64, f64, f64, bool) = lua
+            .load(
+                r#"
+                local left = nav.agent_create(0, 0, 2, 0.5)
+                local right = nav.agent_create(0.8, 0, 2, 0.5)
+                nav.agent_set_path(left, {{x=3, z=0}})
+                nav.agent_set_path(right, {{x=-3, z=0}})
+                local min_gap = 100
+                local separated = false
+                for _ = 1, 30 do
+                    local l = nav.agent_update(left, 0.1, {right})
+                    local r = nav.agent_update(right, 0.1, {left})
+                    separated = separated or math.abs(l.z - r.z) > 0.1
+                    local gap = math.sqrt((l.x - r.x)^2 + (l.z - r.z)^2)
+                    min_gap = math.min(min_gap, gap)
+                end
+                local ls = nav.agent_state(left)
+                local rs = nav.agent_state(right)
+                return ls.x, rs.x, min_gap, ls.z, separated
+                "#,
+            )
+            .eval()
+            .expect("script");
+        assert!(result.0 > 0.0, "left makes progress: {result:?}");
+        assert!(result.1 < 0.0, "right makes progress: {result:?}");
+        assert!(result.2 > 0.3, "agents should not overlap: {result:?}");
+        assert!(result.4, "agents should separate laterally: {result:?}");
     }
 
     #[test]

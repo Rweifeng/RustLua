@@ -10,7 +10,9 @@
 
 use crate::animation::{AnimationFrameEvent, AnimationStateMachine};
 use crate::animation_player::{AnimationPlayer, AnimationPlayerEvent};
-use crate::animation3d::Animation3D;
+use crate::animation3d::{
+    AnimCondition3d, AnimEvent3d, AnimParam3d, AnimTransition3d, Animation3D,
+};
 use mlua::Lua;
 use mlua::Result as LuaResult;
 use rustlua_ecs::entity::EntityId;
@@ -27,6 +29,7 @@ use std::cell::{Ref, RefMut};
 pub struct AnimationState {
     events: Vec<(EntityId, AnimationFrameEvent)>,
     player_events: Vec<(EntityId, AnimationPlayerEvent)>,
+    events_3d: Vec<(EntityId, AnimEvent3d)>,
 }
 
 impl AnimationState {
@@ -54,6 +57,14 @@ impl AnimationState {
         std::mem::take(&mut self.player_events)
     }
 
+    pub fn push_3d_events(&mut self, events: Vec<(EntityId, AnimEvent3d)>) {
+        self.events_3d.extend(events);
+    }
+
+    pub fn take_3d_events(&mut self) -> Vec<(EntityId, AnimEvent3d)> {
+        std::mem::take(&mut self.events_3d)
+    }
+
     #[must_use]
     pub fn pending_len(&self) -> usize {
         self.events.len()
@@ -62,6 +73,7 @@ impl AnimationState {
     pub fn clear_for_scene_transition(&mut self) {
         self.events.clear();
         self.player_events.clear();
+        self.events_3d.clear();
     }
 }
 
@@ -487,6 +499,247 @@ pub fn install_3d(
             Ok(animation.time())
         })?,
     )?;
+    // ── M92-05：状态机/参数/事件/根运动 ────────────────────────────────
+    let s = Bindings::new(world, state);
+    animation3d.set(
+        "set_speed",
+        lua.create_function(move |_, (id, speed): (i64, f32)| {
+            let id = entity_from_lua(id)?;
+            let state = &s;
+            require_alive(state, id)?;
+            let mut world = state.world_mut()?;
+            let animation = world
+                .get_mut::<Animation3D>(id)
+                .map_err(world_error)?
+                .ok_or_else(|| api_error("entity has no animation3d"))?;
+            animation
+                .set_speed(speed)
+                .map_err(|error| api_error(error.to_string()))?;
+            Ok(true)
+        })?,
+    )?;
+    let s = Bindings::new(world, state);
+    animation3d.set(
+        "speed",
+        lua.create_function(move |_, id: i64| {
+            let id = entity_from_lua(id)?;
+            let state = &s;
+            require_alive(state, id)?;
+            let world = state.world()?;
+            let Some(animation) = world.get::<Animation3D>(id).map_err(world_error)? else {
+                return Err(api_error("entity has no animation3d"));
+            };
+            Ok(animation.speed())
+        })?,
+    )?;
+    let s = Bindings::new(world, state);
+    animation3d.set(
+        "set_root_motion",
+        lua.create_function(move |_, (id, enabled): (i64, bool)| {
+            let id = entity_from_lua(id)?;
+            let state = &s;
+            require_alive(state, id)?;
+            let mut world = state.world_mut()?;
+            let animation = world
+                .get_mut::<Animation3D>(id)
+                .map_err(world_error)?
+                .ok_or_else(|| api_error("entity has no animation3d"))?;
+            animation.set_root_motion(enabled);
+            Ok(true)
+        })?,
+    )?;
+    let s = Bindings::new(world, state);
+    animation3d.set(
+        "root_motion",
+        lua.create_function(move |lua, id: i64| {
+            let id = entity_from_lua(id)?;
+            let state = &s;
+            require_alive(state, id)?;
+            let world = state.world()?;
+            let Some(animation) = world.get::<Animation3D>(id).map_err(world_error)? else {
+                return Err(api_error("entity has no animation3d"));
+            };
+            let table = lua.create_table()?;
+            table.set("enabled", animation.root_motion())?;
+            let last = animation.last_root_motion();
+            table.set("x", last.x)?;
+            table.set("y", last.y)?;
+            table.set("z", last.z)?;
+            Ok(table)
+        })?,
+    )?;
+    let s = Bindings::new(world, state);
+    animation3d.set(
+        "set_param",
+        lua.create_function(move |_, (id, name, value): (i64, String, mlua::Value)| {
+            let id = entity_from_lua(id)?;
+            let param = match value {
+                mlua::Value::Boolean(value) => AnimParam3d::Bool(value),
+                mlua::Value::Integer(value) => AnimParam3d::Float(value as f32),
+                mlua::Value::Number(value) => AnimParam3d::Float(value as f32),
+                _ => {
+                    return Err(api_error(
+                        "animation3d.set_param value must be a bool or number",
+                    ));
+                }
+            };
+            let state = &s;
+            require_alive(state, id)?;
+            let mut world = state.world_mut()?;
+            let animation = world
+                .get_mut::<Animation3D>(id)
+                .map_err(world_error)?
+                .ok_or_else(|| api_error("entity has no animation3d"))?;
+            animation
+                .set_param(&name, param)
+                .map_err(|error| api_error(error.to_string()))?;
+            Ok(true)
+        })?,
+    )?;
+    let s = Bindings::new(world, state);
+    animation3d.set(
+        "param",
+        lua.create_function(move |_lua, (id, name): (i64, String)| {
+            let id = entity_from_lua(id)?;
+            let state = &s;
+            require_alive(state, id)?;
+            let world = state.world()?;
+            let Some(animation) = world.get::<Animation3D>(id).map_err(world_error)? else {
+                return Err(api_error("entity has no animation3d"));
+            };
+            match animation.param(&name) {
+                Some(AnimParam3d::Bool(value)) => Ok(mlua::Value::Boolean(value)),
+                Some(AnimParam3d::Float(value)) => Ok(mlua::Value::Number(value as f64)),
+                None => Ok(mlua::Value::Nil),
+            }
+        })?,
+    )?;
+    let s = Bindings::new(world, state);
+    animation3d.set(
+        "clear_param",
+        lua.create_function(move |_, (id, name): (i64, String)| {
+            let id = entity_from_lua(id)?;
+            let state = &s;
+            require_alive(state, id)?;
+            let mut world = state.world_mut()?;
+            let animation = world
+                .get_mut::<Animation3D>(id)
+                .map_err(world_error)?
+                .ok_or_else(|| api_error("entity has no animation3d"))?;
+            Ok(animation.clear_param(&name))
+        })?,
+    )?;
+    let s = Bindings::new(world, state);
+    animation3d.set(
+        "add_transition",
+        lua.create_function(
+            move |_,
+                  (id, from, to, options): (
+                i64,
+                Option<String>,
+                String,
+                Option<mlua::Table>,
+            )| {
+                let id = entity_from_lua(id)?;
+                let mut transition = AnimTransition3d {
+                    from,
+                    to,
+                    conditions: Vec::new(),
+                    crossfade: 0.0,
+                    exit_time: None,
+                };
+                if let Some(options) = options {
+                    if let Some(parameter) = options.get::<Option<String>>("param")? {
+                        let value = options
+                            .get::<Option<mlua::Value>>("value")?
+                            .ok_or_else(|| {
+                                api_error("animation3d.add_transition needs value with param")
+                            })?;
+                        let value = match value {
+                            mlua::Value::Boolean(value) => AnimParam3d::Bool(value),
+                            mlua::Value::Integer(value) => AnimParam3d::Float(value as f32),
+                            mlua::Value::Number(value) => AnimParam3d::Float(value as f32),
+                            _ => {
+                                return Err(api_error(
+                                    "transition value must be a bool or number",
+                                ));
+                            }
+                        };
+                        transition.conditions.push(AnimCondition3d { parameter, value });
+                    }
+                    transition.crossfade = options.get::<Option<f32>>("fade")?.unwrap_or(0.0);
+                    transition.exit_time = options.get::<Option<f32>>("exit_time")?;
+                }
+                let state = &s;
+                require_alive(state, id)?;
+                let mut world = state.world_mut()?;
+                let animation = world
+                    .get_mut::<Animation3D>(id)
+                    .map_err(world_error)?
+                    .ok_or_else(|| api_error("entity has no animation3d"))?;
+                animation
+                    .add_transition(transition)
+                    .map_err(|error| api_error(error.to_string()))?;
+                Ok(true)
+            },
+        )?,
+    )?;
+    let s = Bindings::new(world, state);
+    animation3d.set(
+        "clear_transitions",
+        lua.create_function(move |_, id: i64| {
+            let id = entity_from_lua(id)?;
+            let state = &s;
+            require_alive(state, id)?;
+            let mut world = state.world_mut()?;
+            let animation = world
+                .get_mut::<Animation3D>(id)
+                .map_err(world_error)?
+                .ok_or_else(|| api_error("entity has no animation3d"))?;
+            animation.clear_transitions();
+            Ok(true)
+        })?,
+    )?;
+    let s = Bindings::new(world, state);
+    animation3d.set(
+        "add_event",
+        lua.create_function(
+            move |_, (id, clip, name, time): (i64, String, String, f32)| {
+                let id = entity_from_lua(id)?;
+                let state = &s;
+                require_alive(state, id)?;
+                let mut world = state.world_mut()?;
+                let animation = world
+                    .get_mut::<Animation3D>(id)
+                    .map_err(world_error)?
+                    .ok_or_else(|| api_error("entity has no animation3d"))?;
+                animation
+                    .add_event(&clip, &name, time)
+                    .map_err(|error| api_error(error.to_string()))?;
+                Ok(true)
+            },
+        )?,
+    )?;
+    let s = Bindings::new(world, state);
+    animation3d.set(
+        "events",
+        lua.create_function(move |lua, ()| {
+            let events = {
+                let mut state = s.state.borrow_mut()?;
+                state.take_3d_events()
+            };
+            let result = lua.create_table()?;
+            for (index, (id, event)) in events.into_iter().enumerate() {
+                let entry = lua.create_table()?;
+                entry.set("entity", id.to_lua_i64())?;
+                entry.set("clip", event.clip)?;
+                entry.set("name", event.name)?;
+                entry.set("time", event.time)?;
+                result.set(index + 1, entry)?;
+            }
+            Ok(result)
+        })?,
+    )?;
     lua.globals().set("animation3d", animation3d)?;
     Ok(())
 }
@@ -510,7 +763,10 @@ mod tests {
             let table: mlua::Table = lua.globals().get(table).unwrap();
             total += table.pairs::<mlua::Value, mlua::Value>().count();
         }
-        assert_eq!(total, 20, "animation + animation3d 合计 20 个函数");
+        assert_eq!(
+            total, 31,
+            "animation + animation3d 合计 31 个函数（M92-05 状态机新增 11 个）"
+        );
     }
 
     /// 宿主塞进来的帧事件，脚本取一次就空（一次性队列的语义）。
@@ -536,6 +792,32 @@ mod tests {
         assert_eq!(first.raw_len(), 1);
         let second: mlua::Table = lua.load("return animation.events()").eval().unwrap();
         assert_eq!(second.raw_len(), 0, "取走即清，不能再读一次");
+    }
+
+    #[test]
+    fn animation3d_events_are_drained_once() {
+        let lua = Lua::new();
+        let state = AnimationState::handle();
+        let world = Handle::new(World::new(), "world");
+        install(&lua, &state, &world).unwrap();
+        install_3d(&lua, &state, &world).unwrap();
+        let id = world.with_mut(|world| world.spawn());
+        state.with_mut(|state| {
+            state.push_3d_events(vec![(
+                id,
+                AnimEvent3d {
+                    clip: "Attack".into(),
+                    name: "hit".into(),
+                    time: 0.4,
+                },
+            )]);
+        });
+        let events: mlua::Table = lua.load("return animation3d.events()").eval().unwrap();
+        assert_eq!(events.raw_len(), 1);
+        let entry: mlua::Table = events.get(1).unwrap();
+        assert_eq!(entry.get::<String>("name").unwrap(), "hit");
+        let again: mlua::Table = lua.load("return animation3d.events()").eval().unwrap();
+        assert_eq!(again.raw_len(), 0);
     }
 
     /// 玩家事件与旧帧事件是两条独立队列：各自的取走不会清掉对方。

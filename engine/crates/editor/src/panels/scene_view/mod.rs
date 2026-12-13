@@ -89,6 +89,7 @@ mod bounds_3d;
 mod draw;
 mod frame;
 mod frustum;
+mod nav_overlay;
 mod pointer;
 mod projection;
 mod render;

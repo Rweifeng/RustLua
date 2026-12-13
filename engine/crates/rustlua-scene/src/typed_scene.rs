@@ -83,6 +83,8 @@ pub enum ComponentId {
     Collider3d,
     Animation,
     Animation3d,
+    /// M92-05：3D 角色控制器（kinematic capsule + motor 配置）。
+    CharacterController3d,
     /// docs/54 §4.1：每实体 `Script` 组件（脚本归属从工程级下放到实体）。
     Script,
     /// docs/54 §4.3：显式 2D 显示模式（world / overlay / screen）。
@@ -137,6 +139,7 @@ impl ComponentId {
         Self::Collider3d,
         Self::Animation,
         Self::Animation3d,
+        Self::CharacterController3d,
         Self::Script,
         Self::RenderMode,
         Self::SpineSkeleton,
@@ -180,6 +183,7 @@ impl ComponentId {
             Self::Collider3d => "Collider3d",
             Self::Animation => "Animation",
             Self::Animation3d => "Animation3D",
+            Self::CharacterController3d => "CharacterController3d",
             Self::Script => "Script",
             Self::RenderMode => "RenderMode",
             Self::SpineSkeleton => "SpineSkeleton",
@@ -225,6 +229,7 @@ pub enum TypedComponent {
     Collider3d(ColliderDesc3d),
     Animation(AnimationStateMachine),
     Animation3d(Animation3dDescriptor),
+    CharacterController3d(rustlua_ecs::character_controller::CharacterController3d),
     /// docs/54 §4.1：每实体脚本（文件 + 启用开关）。
     Script(EntityScript),
     AnimationPlayer(AnimationPlayer),
@@ -427,6 +432,16 @@ fn compile_component(
                 )
             })
             .map_err(|error| error.to_string()),
+        "CharacterController3d" => {
+            rustlua_ecs::character_controller::CharacterController3d::from_component_str(value)
+                .map(|component| {
+                    (
+                        ComponentId::CharacterController3d,
+                        TypedComponent::CharacterController3d(component),
+                    )
+                })
+                .map_err(|error| error.to_string())
+        }
         "AnimationPlayer" => AnimationPlayer::from_component_str(value)
             .map(|component| {
                 (

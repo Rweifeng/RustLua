@@ -569,6 +569,10 @@ impl EditorApp {
                         .on_hover_text(
                             "画出场景里所有碰撞区域：瓦片地图碰撞格 + 实体碰撞体轮廓（调试用）",
                         );
+                            ui.checkbox(&mut self.show_nav_mesh, "导航网格")
+                                .on_hover_text(
+                                    "用当前场景的静态 Collider3d 烘焙 XZ 导航体积，并在 3D 视图里画出阻挡格（M92-05，只读调试）",
+                                );
                             ui.checkbox(&mut self.show_performance_panel, "性能")
                                 .on_hover_text(
                                     "性能分析面板（独立弹窗：播放运行时帧率 / 绘制调用 / 设置通道 / 顶点面数 / CPU/GPU / 内存 / 资源缓存，以及编辑器各面板耗时）",

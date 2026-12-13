@@ -1,0 +1,8 @@
+prefab_version=1
+asset_id=7c1e0001-9a2b-4c3d-8e4f-000000000001
+name=VaultShard
+root=1
+entity	1	VaultShard
+component	1	Collider3d	shape=ball;radius=0.5;sensor=true;dynamic=false;layer=4;mask=1
+component	1	MeshRenderer	mesh=__primitive__?kind=cone&r=0.35&h=0.9&seg=6;material=assets/materials/shard.material
+component	1	Transform	position=0.000000000,0.000000000,0.000000000;rotation=0.000000000,0.000000000,0.000000000,1.000000000;scale=1.000000000,1.000000000,1.000000000

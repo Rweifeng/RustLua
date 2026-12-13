@@ -41,6 +41,7 @@ use rustlua_render::frame::{
 };
 
 mod camera;
+mod character;
 mod environment;
 mod fonts;
 mod frame_data;

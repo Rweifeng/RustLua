@@ -817,6 +817,10 @@ fn device_preset_drives_design_resolution_and_restores_custom() {
         crate::device_sim::DEVICE_PRESETS[0].safe_area,
         "安全区四边 = 机型内缩"
     );
+    assert!(
+        app.device_sim.virtual_stick_visible(),
+        "选中机型：虚拟摇杆可用"
+    );
 
     // 换台（iPad mini 横屏）：锁随预设转关，分辨率随机型。
     app.apply_device_preset(Some(5));
@@ -828,6 +832,10 @@ fn device_preset_drives_design_resolution_and_restores_custom() {
     assert_eq!(app.preview_resolution, (1920, 1080), "退出还原自定义分辨率");
     assert!(!app.device_sim.lock_portrait);
     assert!(app.device_sim.preset.is_none());
+    assert!(
+        !app.device_sim.virtual_stick_visible(),
+        "退出机型模拟：虚拟摇杆隐藏"
+    );
 
     // 换台（Some→Some）不覆盖退出记忆：进 iPhone → 直接换 Pixel 8 → 退出仍回原档。
     app.apply_device_preset(Some(0));

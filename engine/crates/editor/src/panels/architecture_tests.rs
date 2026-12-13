@@ -136,6 +136,7 @@ const PINNED_WRITES: &[(&str, usize)] = &[
     ("scene_view/view_3d.rs", 0),
     ("scene_view/tool_panel.rs", 0),
     ("scene_view/tilemap.rs", 0),
+    ("scene_view/nav_overlay.rs", 0),
     ("scene_view/render.rs", 0),
     ("scene_view/projection.rs", 0),
     // P4-②：`schema_inspector.rs` 拆成目录（控件选择 `fields.rs` / 字段行绘制 `panel.rs`）。

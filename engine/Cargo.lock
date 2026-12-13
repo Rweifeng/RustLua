@@ -860,6 +860,7 @@ dependencies = [
  "rustlua-infra",
  "rustlua-input",
  "rustlua-math",
+ "rustlua-navigation",
  "rustlua-physics",
  "rustlua-render",
  "rustlua-scene",
@@ -3403,6 +3404,8 @@ name = "rustlua-editor-api"
 version = "0.1.1"
 dependencies = [
  "egui",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3564,6 +3567,14 @@ dependencies = [
  "rustlua-lua-api",
  "rustlua-math",
  "thiserror 2.0.20",
+]
+
+[[package]]
+name = "rustlua-plugin-community"
+version = "0.1.1"
+dependencies = [
+ "rustlua-editor-api",
+ "serde_json",
 ]
 
 [[package]]

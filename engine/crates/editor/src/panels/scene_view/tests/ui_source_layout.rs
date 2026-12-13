@@ -181,11 +181,13 @@ fn layout_reports(root: &Path) -> Vec<String> {
 fn ui_source_scene_layout_matches_golden() {
     let root = examples_root();
     let reports = layout_reports(&root);
+    // 2026-12-13：新增 `examples/game_slice` 后家底从 14 变 15——
+    // game_api 的 13 场景 + demo_ui.prefab，加 game_slice/title.scene（arena 只有动态 UI）。
     assert_eq!(
         reports.len(),
-        14 * RESOLUTIONS.len(),
-        "UI 源场景/预制体数量变了（2026-11-23 家底 14 个：13 个场景 + demo_ui.prefab；\
-         新增/删除样例工程时同步改这里并重生成基线）：{}",
+        15 * RESOLUTIONS.len(),
+        "UI 源场景/预制体数量变了（2026-12-13 家底 15 个：14 个 game_api 源 + \
+         game_slice/scenes/title.scene；新增/删除样例工程时同步改这里并重生成基线）：{}",
         reports
             .iter()
             .map(|report| report.split('|').next().unwrap())

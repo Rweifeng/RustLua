@@ -997,6 +997,55 @@ R07-3 的 instanced quad 一直在世界 XY 平面上展开：2D 正交相机下
 未修项（材质绑定缓存按序位、合批退化、`variants` 死开关等）在 docs/86 §4 逐条留档；
 LDR `set_post_fx` 的 D1 已在本轮修复，D2 的暗角入口收敛仍待处理。
 
+### 3.20 角色控制器、导航体积与 3D 动画状态机（M92-05）
+
+这一段补的是“玩法专业能力”里最先被垂直切片真实用到的三项，API 都是
+**固定步**语义，Lua 只做输入与查询。
+
+**`CharacterController3d` 组件**（场景/Inspector 可编辑）：
+
+- 组件串：`radius=0.35;half_height=0.55;speed=6;sprint=1.6;jump=5;gravity=18;
+  turn_speed=12;max_slope=45;step_height=0.3;snap=0.25;air_control=0.35;enabled=true`。
+- 实体位置是**脚底**，胶囊中心自动抬高 `half_height + radius`；该组件自己创建
+  kinematic 胶囊，因此与 `Collider3d` 二选一（同一实体同时挂会报 `DuplicateBody`）。
+- 电机在 `rustlua-physics`：`KinematicCharacterController::move_shape` 提供滑墙、
+  斜坡上限、autostep、贴地；宿主固定步只做重力/跳跃/转向/输入缓冲与 `Transform` 回写。
+- Lua：`character.set_move`（保持式方向）、`character.look`、`character.jump`
+  （一次性）、`character.state`、`character.teleport`、`character.events`、
+  `character.camera_pose`。`camera_pose` 只给姿态，仍由脚本调用 `camera.set`，
+  相机模型不反向依赖角色。
+- 碰撞事件同时进 `character.events()` 与实体 `on_collision`，两条队列独立，
+  轮询其中一条不会饿死另一条。
+
+**朝向与第三人称相机（M92-07 修正）**：character.state().yaw 的 forward 约定是
+(sin yaw, cos yaw)，set_move(x, z) 得到的 yaw 是 tan2(x, z)（写成 tan2(z, x) 会让
+角色相对移动方向偏 90°）。character.camera_pose 把相机放在角色**背后**（沿 forward 反方向退开
+distance），这样 W 前进时镜头看到的是背影；此前相机在正前方，镜头对着脸。回归门：
+character_faces_the_direction_it_walks 与 character_lua::state_and_camera_pose_are_plain_tables。
+
+**导航体积烘焙**（`nav.bake_grid`，轻量 NavMesh 替代）：
+
+- 输入是 XZ 边界、格子尺寸、agent 半径与静态 AABB 障碍；障碍按半径膨胀后栅格化。
+  这是可解释、确定性的替代，不做多边形三角化，也不承诺动态重烘焙。
+- 查询：`nav.grid_stats`、`nav.world_walkable`、`nav.nearest_walkable`、
+  `nav.blocked_cells`；路径与流场沿用既有 `find_path`/`find_world_path`/`flow_vector`。
+- 局部避障：`nav.agent_create/set_path/update/state/destroy`。`agent_update` 的
+  `update_with_neighbors` 对前方的邻居加横向让位，再用近距径向分离兜底；
+  头对头的一对代理会各走一侧而不是互相顶住。
+- 编辑器：工具栏“覆盖层 → 导航网格”把当前场景静态 `Collider3d` 烘焙后在 3D 视图
+  画出阻挡格（只读调试，不写文档）。相机外/空场景不画。
+
+**3D 动画状态机**（`Animation3D` 上的 M92-05 扩展）：
+
+- `speed`（播放倍率，0 冻结但状态机仍评估）、`looped` 与既有 `crossfade` 保留；
+- 参数：`animation3d.set_param/param/clear_param`（布尔/数字）；
+- 转移：`animation3d.add_transition(id, from, to, {param=,value=,fade=,exit_time=})`；
+  同一帧按数组顺序取第一条匹配，目标片段不存在/参数越界在注册期报错；
+- 事件：`animation3d.add_event(id, clip, name, time)` 在 `advance` 跨过时刻时触发一次，
+  循环片段每次绕回再触发；`animation3d.events()` 一次取走；
+- 根运动：`animation3d.set_root_motion` 打开后，根关节平移增量每帧写回实体
+  `Transform`；`animation3d.root_motion` 读上一帧应用值与开关。
+
 ## 4. Lua API 概览
 
 3D 相关全局表（完整签名见 [18-lua-api.md](18-lua-api.md)）：

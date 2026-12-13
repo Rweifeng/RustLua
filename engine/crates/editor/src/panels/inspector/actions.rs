@@ -185,6 +185,18 @@ impl EditorApp {
                 }
                 scene.mark_dirty();
             }
+            // M92-05：默认值取引擎类型的编码（胶囊 1.8 m、步行/跳跃/斜坡/台阶可用），
+            // 之后由通用字段编辑器接管。
+            "CharacterController3d" => {
+                if let Some(entity) = scene.scene.entities.get_mut(&selected) {
+                    entity.components.insert(
+                        "CharacterController3d".to_owned(),
+                        rustlua_ecs::character_controller::CharacterController3d::default()
+                            .to_component_str(),
+                    );
+                }
+                scene.mark_dirty();
+            }
             // 唯一的 `Camera`：默认值是**透视**相机（`Camera3D::default()` = 位置 (0,0,5)
             // 看向原点、FOV 90°、near 0.1、far 100）+ 显式判别字段；要正交就把
             // `projection` 改成 orthographic，字段编辑器会接着给正交那套字段。

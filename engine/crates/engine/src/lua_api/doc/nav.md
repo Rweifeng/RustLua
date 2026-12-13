@@ -1,6 +1,6 @@
 # Lua 模块 `nav`
 
-> 运行期 API 面基线里本模块有 11 个函数。本页由 `scripts/docgen/gen-lua-api-docs.js` 生成：
+> 运行期 API 面基线里本模块有 22 个函数。本页由 `scripts/docgen/gen-lua-api-docs.js` 生成：
 > **函数清单与标题里的签名**不要手改；在每个小节里把
 > `TODO(文档桩)` 换成真实说明即可，再生成会保留已补的内容。
 
@@ -40,6 +40,86 @@ nav.set_flow_goal(grid, 0.5, -12.5)                     -- 全体单位追这个
 assert(nav.update_flow(grid) == "ready")                -- 场建好（大图会先返回 "building"）
 nav.set_dynamic_blocked(grid, 4, 9, true)               -- 临时障碍：下一次 update 自动重建
 ```
+
+## `nav.agent_clear_path(id: i64)`
+
+> 绑定：`engine/crates/rustlua-gameplay/src/nav_lua.rs:555`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+清空代理路径，保留当前位置与速度配置。
+- 参数：代理 id。
+- 返回：无。
+- 失败：未知代理。
+- 示例：`nav.agent_clear_path(a)`
+
+## `nav.agent_create(x: f64, z: f64, speed: f64, radius: f64)`
+
+> 绑定：`engine/crates/rustlua-gameplay/src/nav_lua.rs:520`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+创建一个确定性导航代理（局部避障）。代理只做路径跟随与邻居分离，不写实体；宿主把位置写回 Transform。
+- 参数：`x`、`z`、`speed`、`radius`。
+- 返回：代理 id。
+- 失败：坐标/速度/半径非有限或为负。
+- 示例：`local a = nav.agent_create(0, 0, 2.5, 0.5)`
+
+## `nav.agent_destroy(id: i64)`
+
+> 绑定：`engine/crates/rustlua-gameplay/src/nav_lua.rs:536`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+销毁导航代理。
+- 参数：代理 id。
+- 返回：`true`（不存在返回 `false`）。
+- 失败：非法 id。
+- 示例：`nav.agent_destroy(a)`
+
+## `nav.agent_set_path(id: i64, points: Table)`
+
+> 绑定：`engine/crates/rustlua-gameplay/src/nav_lua.rs:544`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+替换代理路径（世界 XZ 点数组）。第一个点作为下一路点，已经在容差内会自动跳过。
+- 参数：代理 id、`{{x=,z=}, ...}`。
+- 返回：无。
+- 失败：未知代理、点非有限。
+- 示例：`nav.agent_set_path(a, {{x=5,z=0},{x=5,z=5}})`
+
+## `nav.agent_state(id: i64)`
+
+> 绑定：`engine/crates/rustlua-gameplay/src/nav_lua.rs:605`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+读取代理位置、速度配置、是否到达与实际速度。
+- 参数：代理 id。
+- 返回：`{x,z,speed,radius,arrived,vx,vz}`。
+- 失败：未知代理。
+- 示例：`local s = nav.agent_state(a)`
+
+## `nav.agent_update(id: i64, dt: f64, neighbors: Option<Table>)`
+
+> 绑定：`engine/crates/rustlua-gameplay/src/nav_lua.rs:567`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+按固定步推进代理：路径追求 + 对 `neighbors` 的横向避让 + 近距分离。返回新位置、是否到达、路点索引与实际速度。
+- 参数：代理 id、`dt`、邻居代理 id 数组（可省）。
+- 返回：`{x,z,arrived,waypoint,vx,vz}`。
+- 失败：未知代理或邻居 id。
+- 示例：`local s = nav.agent_update(a, 1/60, {b})`
+
+## `nav.bake_grid(name: String, config: Table, obstacles: Option<Table>)`
+
+> 绑定：`engine/crates/rustlua-gameplay/src/nav_lua.rs:282`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+把静态轴对齐障碍按 `agent_radius` 膨胀后栅格化成一张具名导航体积（轻量 NavMesh 替代）。同名网格会被替换；这是烘焙入口，不做多边形三角化或动态重烘焙。
+- 参数：`name`；`config={min_x,min_z,max_x,max_z,cell_size,agent_radius}`；`obstacles` 数组（每条 `{min_x,min_z,max_x,max_z}`）。
+- 返回：网格 id。
+- 失败：边界/格子非法、单边超过 2048 格、障碍盒退化。
+- 示例：`local id = nav.bake_grid("arena", {min_x=-10,min_z=-10,max_x=10,max_z=10,cell_size=1,agent_radius=0.4}, {{min_x=-1,min_z=-1,max_x=1,max_z=1}})`
+
+## `nav.blocked_cells(id: i64)`
+
+> 绑定：`engine/crates/rustlua-gameplay/src/nav_lua.rs:370`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+返回全部阻挡格的索引与中心坐标，供编辑器/调试覆盖层绘制。
+- 参数：网格 id。
+- 返回：数组，元素 `{x,y,wx,wz}`。
+- 失败：未知 id。
+- 示例：`for _, c in ipairs(nav.blocked_cells(id)) do ... end`
 
 ## `nav.clear_dynamic(id: i64)`
 
@@ -130,6 +210,26 @@ nav.set_dynamic_blocked(grid, 4, 9, true)               -- 临时障碍：下一
 - 失败：id 未知时报 `unknown navigation grid id`。
 - 示例：`local info = nav.grid_info(arena); assert(info.width == 18)`
 
+## `nav.grid_stats(id: i64)`
+
+> 绑定：`engine/crates/rustlua-gameplay/src/nav_lua.rs:326`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+读取网格统计：宽、高、总格数、可走格数、阻挡格数。
+- 参数：网格 id。
+- 返回：`{width,height,total,walkable,blocked}`。
+- 失败：未知 id。
+- 示例：`local s = nav.grid_stats(id)`
+
+## `nav.nearest_walkable(id: i64, x: f64, z: f64, max_ring: Option<i64>)`
+
+> 绑定：`engine/crates/rustlua-gameplay/src/nav_lua.rs:352`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+从世界点向外逐环找最近可走格，返回格索引与格中心世界坐标。
+- 参数：网格 id、世界 `x`/`z`、`max_ring`（默认 16）。
+- 返回：`{x,y,wx,wz}`（`x/y` 是格坐标，`wx/wz` 是中心）或 `nil`。
+- 失败：未知 id。
+- 示例：`local cell = nav.nearest_walkable(id, px, pz, 8)`
+
 ## `nav.set_blocked(id: i64, x: i64, y: i64, blocked: bool)`
 
 > 绑定：`engine/crates/rustlua-gameplay/src/nav_lua.rs:165`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
@@ -179,3 +279,13 @@ nav.set_dynamic_blocked(grid, 4, 9, true)               -- 临时障碍：下一
 - 返回：`"idle" | "building" | "ready" | "unreachable"`。
 - 失败：`budget` 为负或 id 未知时抛 Lua 错误。
 - 示例：`while nav.update_flow(arena) == "building" do end`
+
+## `nav.world_walkable(id: i64, x: f64, z: f64)`
+
+> 绑定：`engine/crates/rustlua-gameplay/src/nav_lua.rs:342`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+查询世界 XZ 点是否在导航体积内且可走（静态层与动态障碍都算）。
+- 参数：网格 id、世界 `x`/`z`。
+- 返回：布尔；体积外返回 `false`。
+- 失败：未知 id。
+- 示例：`if nav.world_walkable(id, px, pz) then ... end`

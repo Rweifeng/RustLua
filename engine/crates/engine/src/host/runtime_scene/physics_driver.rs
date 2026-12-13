@@ -175,6 +175,41 @@ impl RuntimeScene {
         Ok(delivered)
     }
 
+    /// M92-05: forwards character sweep contacts to entity `on_collision`.
+    ///
+    /// The same contacts are also available through `character.events()`;
+    /// the two queues are independent so a script that polls events cannot
+    /// starve entity callbacks (mirrors the physics event split).
+    pub fn dispatch_character_contacts(&self) -> Result<usize, LuaBridgeError> {
+        let contacts = self
+            .physics_state
+            .with_mut(|physics| physics.world3d_mut().take_character_event_contacts());
+        let mut delivered = 0;
+        for contact in contacts {
+            let Some(other) = contact.other else {
+                continue;
+            };
+            if other == contact.entity {
+                continue;
+            }
+            if self
+                .script
+                .dispatch_entity_event(contact.entity, EntityEvent::Collision { other })?
+            {
+                delivered += 1;
+            }
+            if self.script.dispatch_entity_event(
+                other,
+                EntityEvent::Collision {
+                    other: contact.entity,
+                },
+            )? {
+                delivered += 1;
+            }
+        }
+        Ok(delivered)
+    }
+
     /// 取走 Lua 通过 `physics.debug_draw(...)` 登记的请求（取走即清空）。
     pub fn take_collider_debug_request(&self) -> Option<bool> {
         self.physics_state.with_mut(|p| p.take_debug_request())

@@ -1,7 +1,7 @@
 ---@meta
 -- 生成物，请勿手改：`node scripts/docgen/gen-lua-api-docs.js`（与 `doc/*.md` 文档桩同源、同一次运行）。
 -- 事实源：同目录 `lua_api_surface.json`——运行期 `_G` 探针导出的 API 面基线，由快照门钉住。
--- 参数名与类型来自绑定源码的签名推断；推断不到的（未定位到绑定点、或签名形状解析不出）发成 `---@param ... any`，本文件 3 个；另有 73 个真的不收参数。两种声明不合并（合并 = 假诊断）。
+-- 参数名与类型来自绑定源码的签名推断；推断不到的（未定位到绑定点、或签名形状解析不出）发成 `---@param ... any`，本文件 3 个；另有 75 个真的不收参数。两种声明不合并（合并 = 假诊断）。
 -- 返回类型在绑定源码里没有事实可依据，一律 `any`：不拿"没有信息"冒充"返回 nil"，否则
 -- `local h = audio.play(x)` 会被 LuaLS 判成拿到 nil。
 -- 装进工程：编辑器菜单「项目 → 导出 Lua 类型提示（LuaLS）」会把这份写到工程根 `.cache/`，
@@ -122,14 +122,45 @@ function animation.stop(id) end
 ---@return any
 function animation.time(id) end
 
---- animation3d：运行期 API 面基线里的 7 个函数
+--- animation3d：运行期 API 面基线里的 18 个函数
 animation3d = {}
+
+--- 在指定片段的绝对时间点注册命名事件。事件在 `advance` 跨过该时刻时触发一次，循环片段每次绕回都会再触发。
+---@param id integer
+---@param clip string
+---@param name string
+---@param time number
+---@return any
+function animation3d.add_event(id, clip, name, time) end
+
+--- 追加一条状态转移：满足参数条件时按 `fade` 交叉淡入到目标片段。`from` 省略表示任意状态；`options.exit_time` 是 0..1 的归一化门限。
+---@param id integer
+---@param from string?
+---@param to string
+---@param options table?
+---@return any
+function animation3d.add_transition(id, from, to, options) end
+
+--- 删除状态机参数。已存在的带该参数条件的 transition 将不再匹配。
+---@param id integer
+---@param name string
+---@return any
+function animation3d.clear_param(id, name) end
+
+--- 清空全部状态转移，保留当前片段与交叉淡入状态。
+---@param id integer
+---@return any
+function animation3d.clear_transitions(id) end
 
 ---@param id integer
 ---@param name string
 ---@param seconds number
 ---@return any
 function animation3d.crossfade(id, name, seconds) end
+
+--- 取走本帧 3D 动画事件（取走即清），每条含 `entity`、`clip`、`name`、`time`。
+---@return any
+function animation3d.events() end
 
 --- 切换骨骼剪辑并做**交叉淡入**：目标剪辑从 0 秒起播，旧剪辑在它自己的时间轴上继续走并在
 ---@param id integer
@@ -140,19 +171,54 @@ function animation3d.get(id) end
 ---@return any
 function animation3d.list(id) end
 
+--- 读取状态机参数；不存在返回 `nil`。
+---@param id integer
+---@param name string
+---@return any
+function animation3d.param(id, name) end
+
 ---@param id integer
 ---@return any
 function animation3d.paused(id) end
+
+--- 读取根运动开关与上一帧应用的世界位移。
+---@param id integer
+---@return any
+function animation3d.root_motion(id) end
 
 ---@param id integer
 ---@param name string
 ---@return any
 function animation3d.set(id, name) end
 
+--- 设置状态机参数（布尔或数字），供 `add_transition` 的条件求值。
+---@param id integer
+---@param name string
+---@param value any
+---@return any
+function animation3d.set_param(id, name, value) end
+
 ---@param id integer
 ---@param paused boolean
 ---@return any
 function animation3d.set_paused(id, paused) end
+
+--- 开关根运动：开启后片段根关节的平移增量会在每帧应用到实体 `Transform`；关闭会清空累计量。
+---@param id integer
+---@param enabled boolean
+---@return any
+function animation3d.set_root_motion(id, enabled) end
+
+--- 设置播放速率倍率（0 冻结片段但不进入 paused，状态机仍评估）。
+---@param id integer
+---@param speed number
+---@return any
+function animation3d.set_speed(id, speed) end
+
+--- 读取播放速率倍率。
+---@param id integer
+---@return any
+function animation3d.speed(id) end
 
 ---@param id integer
 ---@return any
@@ -437,6 +503,71 @@ function cells3d.index(path, x, y, z) end
 ---@param z number
 ---@return any
 function cells3d.solid_at(path, x, y, z) end
+
+--- character：运行期 API 面基线里的 10 个函数
+character = {}
+
+--- 给出第三人称相机姿态：按角色脚底、yaw 与给定距离/俯仰算出相机位置和注视点；仍由脚本调用 `camera.set`，相机模型不反向依赖角色。
+---@param id integer
+---@param distance number?
+---@param height number?
+---@param yaw_offset number?
+---@param pitch number?
+---@return any
+function character.camera_pose(id, distance, height, yaw_offset, pitch) end
+
+--- 取走本次固定步角色 sweep 产生的碰撞事件（取走即清）。每条含 `entity`、`other`（0 表示无实体）、法线 `nx/ny/nz`；实体 `on_collision` 另有独立队列，轮询这里不会饿死回调。
+---@return any
+function character.events() end
+
+--- 读取角色电机是否启用。
+---@param id integer
+---@return any
+function character.get_enabled(id) end
+
+--- 请求下一固定步起跳。只有 `grounded=true` 时生效；命令是一次性的，不要求松开再按。
+---@param id integer
+---@return any
+function character.jump(id) end
+
+--- 设置角色朝向（弧度，绕 +Y）。下一固定步按 `turn_speed` 最短弧转过去；不调用则朝移动方向。
+---@param id integer
+---@param yaw number
+---@return any
+function character.look(id, yaw) end
+
+--- 启用/挂起角色电机。挂起会清空移动、跳跃与朝向命令，但保留物理胶囊。
+---@param id integer
+---@param enabled boolean
+---@return any
+function character.set_enabled(id, enabled) end
+
+--- 设置世界空间 XZ 移动方向（`x`/`z` 会被夹到单位长度）。方向是**保持式**：设置一次后每个固定步都按它移动，直到调用 `character.stop`（或传 0,0）改掉。
+---@param id integer
+---@param x number
+---@param z number
+---@param sprint boolean?
+---@param enabled boolean?
+---@return any
+function character.set_move(id, x, z, sprint, enabled) end
+
+--- 读取角色状态：位置、yaw、竖直速度、是否着地、是否启用、胶囊半径与总高。
+---@param id integer
+---@return any
+function character.state(id) end
+
+--- 停止水平移动：清空保持式方向与加速标记，保留竖直速度与是否着地；跳跃/朝向命令一并清掉。
+---@param id integer
+---@return any
+function character.stop(id) end
+
+--- 把角色脚底瞬移到世界坐标，并清除着地状态；下一次 sweep 重新判定地面。
+---@param id integer
+---@param x number
+---@param y number
+---@param z number
+---@return any
+function character.teleport(id, x, y, z) end
 
 --- clock：运行期 API 面基线里的 6 个函数
 clock = {}
@@ -1084,8 +1215,56 @@ function mesh.set_material(id, path) end
 ---@return any
 function mesh.set_material_texture(id, tex_id) end
 
---- nav：运行期 API 面基线里的 11 个函数
+--- nav：运行期 API 面基线里的 22 个函数
 nav = {}
+
+--- 清空代理路径，保留当前位置与速度配置。
+---@param id integer
+---@return any
+function nav.agent_clear_path(id) end
+
+--- 创建一个确定性导航代理（局部避障）。代理只做路径跟随与邻居分离，不写实体；宿主把位置写回 Transform。
+---@param x number
+---@param z number
+---@param speed number
+---@param radius number
+---@return any
+function nav.agent_create(x, z, speed, radius) end
+
+--- 销毁导航代理。
+---@param id integer
+---@return any
+function nav.agent_destroy(id) end
+
+--- 替换代理路径（世界 XZ 点数组）。第一个点作为下一路点，已经在容差内会自动跳过。
+---@param id integer
+---@param points table
+---@return any
+function nav.agent_set_path(id, points) end
+
+--- 读取代理位置、速度配置、是否到达与实际速度。
+---@param id integer
+---@return any
+function nav.agent_state(id) end
+
+--- 按固定步推进代理：路径追求 + 对 `neighbors` 的横向避让 + 近距分离。返回新位置、是否到达、路点索引与实际速度。
+---@param id integer
+---@param dt number
+---@param neighbors table?
+---@return any
+function nav.agent_update(id, dt, neighbors) end
+
+--- 把静态轴对齐障碍按 `agent_radius` 膨胀后栅格化成一张具名导航体积（轻量 NavMesh 替代）。同名网格会被替换；这是烘焙入口，不做多边形三角化或动态重烘焙。
+---@param name string
+---@param config table
+---@param obstacles table?
+---@return any
+function nav.bake_grid(name, config, obstacles) end
+
+--- 返回全部阻挡格的索引与中心坐标，供编辑器/调试覆盖层绘制。
+---@param id integer
+---@return any
+function nav.blocked_cells(id) end
 
 --- 清空整张网格的**动态**阻挡层；`set_blocked` 写入的静态墙原样保留。
 ---@param id integer
@@ -1139,6 +1318,19 @@ function nav.flow_vector(id, x, z) end
 ---@return any
 function nav.grid_info(id) end
 
+--- 读取网格统计：宽、高、总格数、可走格数、阻挡格数。
+---@param id integer
+---@return any
+function nav.grid_stats(id) end
+
+--- 从世界点向外逐环找最近可走格，返回格索引与格中心世界坐标。
+---@param id integer
+---@param x number
+---@param z number
+---@param max_ring integer?
+---@return any
+function nav.nearest_walkable(id, x, z, max_ring) end
+
 --- 标记单格是否阻挡。塔基、静态障碍在战斗开始前写成 `true`；单位不占用导航格
 ---@param id integer
 ---@param x integer
@@ -1167,6 +1359,13 @@ function nav.set_flow_goal(id, gx, gz) end
 ---@param budget integer?
 ---@return any
 function nav.update_flow(id, budget) end
+
+--- 查询世界 XZ 点是否在导航体积内且可走（静态层与动态障碍都算）。
+---@param id integer
+---@param x number
+---@param z number
+---@return any
+function nav.world_walkable(id, x, z) end
 
 --- 一条到中继服务器（`ClashRoyale/server/server.mjs`）的长连接。桌面走裸 TCP
 --- net：运行期 API 面基线里的 10 个函数

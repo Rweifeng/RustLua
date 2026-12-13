@@ -92,33 +92,65 @@ pub(crate) fn shadow_textures(
     let white_albedo_view = white_texture.create_view(&wgpu::TextureViewDescriptor::default());
     // 前八盏（最多 8 盏）点光的立方体阴影：8×6 个深度面，主着色器按光源位置找槽位、
     // 主着色器按 cube array 方向交给硬件跨面过滤。P3-R200：面边长按档建（512 ⇒ 48 MiB）。
-    let point_shadow_texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("rustlua-point-shadow-array"),
-        size: wgpu::Extent3d {
-            width: point_shadow_resolution,
-            height: point_shadow_resolution,
-            depth_or_array_layers: crate::renderer::POINT_SHADOW_LAYERS as u32,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Depth32Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
-    // 以实际建出的纹理尺寸为准回填字段：门的读数是「真的建了多大」，不是参数回显。
-    let point_shadow_resolution = point_shadow_texture.size().width;
+    //
+    // WebGL2 没有 cube map array：这里**不能**按 48 个方形层去建。wgpu-hal 的 GLES 后端
+    // 会把「D2 + 6 的倍数层 + 方形 + sample_count=1」判成 cube-compatible，继而用
+    // `TEXTURE_CUBE_MAP_ARRAY` 调 `bindTexture`；WebGL2 不认这个 target，控制台就会出
+    // `INVALID_ENUM: bindTexture: invalid target`（2026-12-13 DevTools 实测）。
+    // 本平台点光阴影本来就不参与绑定（binding 6/7/11 被裁掉），所以只建一张 1×1 占位深度图；
+    // 48 个面视图全部指向同一个 layer，只为让结构体字段完整，不分配 48 MiB。
+    let point_shadow_cube = super::platform_keeps_point_shadow_cube();
+    let point_shadow_texture = if point_shadow_cube {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rustlua-point-shadow-array"),
+            size: wgpu::Extent3d {
+                width: point_shadow_resolution,
+                height: point_shadow_resolution,
+                depth_or_array_layers: crate::renderer::POINT_SHADOW_LAYERS as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+    } else {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rustlua-point-shadow-placeholder"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+    };
+    // 原生档以实际建出的纹理尺寸为准回填字段：门的读数是「真的建了多大」，不是参数回显。
+    // WebGL2 的占位图不承载点光阴影，字段保留请求档位（与配置/管线读数一致）。
+    let point_shadow_resolution = if point_shadow_cube {
+        point_shadow_texture.size().width
+    } else {
+        point_shadow_resolution
+    };
     let point_shadow_array_view = point_shadow_texture.create_view(&wgpu::TextureViewDescriptor {
-        label: Some("rustlua-point-shadow-cube-array-view"),
-        dimension: Some(if super::platform_keeps_point_shadow_cube() {
+        label: Some("rustlua-point-shadow-array-view"),
+        dimension: Some(if point_shadow_cube {
             wgpu::TextureViewDimension::CubeArray
         } else {
-            // WebGL2 没有 cube map array：这条视图在本平台不会被任何绑定组引用，
-            // 用 D2Array 建出来只为满足结构体字段（避免创建 CubeArray 视图触发能力校验）。
-            wgpu::TextureViewDimension::D2Array
+            wgpu::TextureViewDimension::D2
         }),
         base_array_layer: 0,
-        array_layer_count: Some(crate::renderer::POINT_SHADOW_LAYERS as u32),
+        array_layer_count: Some(if point_shadow_cube {
+            crate::renderer::POINT_SHADOW_LAYERS as u32
+        } else {
+            1
+        }),
         ..wgpu::TextureViewDescriptor::default()
     });
     let point_shadow_face_views: [wgpu::TextureView; crate::renderer::POINT_SHADOW_LAYERS] =
@@ -126,7 +158,7 @@ pub(crate) fn shadow_textures(
             point_shadow_texture.create_view(&wgpu::TextureViewDescriptor {
                 label: Some("rustlua-point-shadow-face-view"),
                 dimension: Some(wgpu::TextureViewDimension::D2),
-                base_array_layer: layer as u32,
+                base_array_layer: if point_shadow_cube { layer as u32 } else { 0 },
                 array_layer_count: Some(1),
                 ..wgpu::TextureViewDescriptor::default()
             })

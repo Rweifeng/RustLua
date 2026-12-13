@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "abi_version": 2,
+  "engine_version": "0.0.0",
+  "plugins": [
+    {
+      "id": "core",
+      "name": "核心编辑器",
+      "version": "0.1.1",
+      "revision": 0,
+      "abi_version": 2,
+      "enabled": true,
+      "loaded": true,
+      "origin": "builtin",
+      "permissions": [],
+      "file_scopes": [],
+      "capabilities": [],
+      "panels": [],
+      "menu_items": [],
+      "commands": [],
+      "inspector_sections": [],
+      "asset_importers": [],
+      "tools": [],
+      "gizmos": [],
+      "publish_steps": [],
+      "lua_modules": [],
+      "diagnostics_windows": [],
+      "visual_script_nodes": [],
+      "settings_pages": [],
+      "resource_locks": [],
+      "signed": false,
+      "trusted": false
+    },
+    {
+      "id": "project_stats",
+      "name": "项目统计",
+      "version": "0.1.1",
+      "revision": 0,
+      "abi_version": 2,
+      "enabled": true,
+      "loaded": true,
+      "origin": "builtin",
+      "permissions": [],
+      "file_scopes": [],
+      "capabilities": [
+        "panel",
+        "menu-item",
+        "command",
+        "inspector-section",
+        "asset-importer",
+        "visual-script-node"
+      ],
+      "panels": [
+        "project_stats.panel"
+      ],
+      "menu_items": [
+        "插件/project_stats.menu"
+      ],
+      "commands": [
+        "project_stats.toggle",
+        "project_stats.refresh"
+      ],
+      "inspector_sections": [
+        "project_stats.inspector"
+      ],
+      "asset_importers": [
+        "project_stats.stats:rlstats"
+      ],
+      "tools": [],
+      "gizmos": [],
+      "publish_steps": [],
+      "lua_modules": [],
+      "diagnostics_windows": [],
+      "visual_script_nodes": [
+        "plugin.project_stats.log"
+      ],
+      "settings_pages": [],
+      "resource_locks": [],
+      "signed": false,
+      "trusted": false
+    }
+  ],
+  "digest": "f7f40600849f0109b3efbd6175c88a14915d280916fc6c1f2e26005e10948930"
+}

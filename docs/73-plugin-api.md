@@ -1,59 +1,190 @@
-# 编辑器插件 API（P3-E04）
+# 编辑器插件 API（P3-E04 / M92-08）
 
-本文记录 P3-E04 的插件接口边界、扩展点、故障隔离与诊断入口，并给出 Lua 项目插件的
-决策门结论。实现位于 `engine/crates/rustlua-editor-api`（叶子 crate）与
-`engine/crates/editor/src/plugins.rs`（宿主与内置示例）。
+本文记录插件接口边界、扩展点、生命周期、权限与提案、版本兼容、可审计快照与生态治理，
+并给出 Lua 项目插件 / 进程外插件的决策门结论。
+
+实现分两层：
+
+- **契约层**：`engine/crates/rustlua-editor-api`（叶子 crate，不依赖任何 workspace crate）。
+- **宿主**：`engine/crates/editor/src/plugins.rs`（内置插件、宿主通道、诊断页、提案确认）。
+- **社区插件包**：`plugins/community`（仓库内第三方示例，只依赖契约层，**不编进编辑器默认
+  构建**）。
 
 ## 版本与加载方式
 
-- `PLUGIN_API_VERSION = 1`；manifest 的 `api_version` 不匹配会在注册期拒绝。
-- **只支持静态编译插件**：`editor/src/plugins.rs` 维护构造器清单，启动时
-  register → load。v1 不加载 `.dll`/`.so`，**不承诺 Rust `cdylib` 稳定 ABI**。
-  启动时会先读用户级「插件开关」（见下节），被用户关掉的插件**只 register 不 load**。
-- `PluginManifest` 包含 `id/name/version/api_version/capabilities/dependencies`。
-  依赖按拓扑顺序加载；缺依赖、依赖环、被依赖插件仍加载时的卸载都会被拒绝。
-- 能力声明只是元数据，真正的扩展点在 `register(&mut PluginContext)` 里登记，
-  卸载/禁用时整份上下文丢弃，入口随之消失。
+- `PLUGIN_ABI_VERSION = 2`（M92-08 起；v1 的旧名字 `PLUGIN_API_VERSION` 保留同义）。
+  与 v1 的差异**全是增量**：资源锁、依赖版本要求、引擎版本范围、废弃窗口、摘要/签名、
+  权限与路径范围、提案、工具面/Gizmo/发布步骤/Lua 模块/诊断窗口描述符、诊断窗口绘制
+  回调、能力快照与事件日志。
+- `api_version` 不是 2 的插件在注册期拒绝：
+  - v1 → `IncompatibleVersion`，文案带迁移动作（把 `api_version` 改成 2；v1 代码照常编译）；
+  - 更高版本 → 同一错误，文案提示升级编辑器或把插件钉在 ABI v2。
+- **只支持静态编译插件**：`editor/src/plugins.rs` 维护构造器清单，启动时 register → load。
+  v1 不加载 `.dll`/`.so`，**不承诺 Rust `cdylib` 稳定 ABI**；进程外插件是 v3 决策门。
+- 启动时先读用户级「插件开关」：被用户关掉的插件**只 register 不 load**（它的 `on_load`
+  不会跑，例如往全局可视化脚本表注册节点）。
+- 外部插件（`register_external`）必须由宿主计算包摘要并按信任策略判定，见「版本兼容」。
+
+## 能力注册表
+
+`Capability` 是 manifest 里的**声明**；真正的扩展点在 `register(&mut PluginContext)` 里登记。
+声明用于诊断页、能力快照与"禁用后哪些入口该消失"，不代替登记。
+
+| 能力 | 描述符 | 宿主行为 |
+|---|---|---|
+| `Tool` | `ToolDescriptor`（id/title/description/read_only） | 声明式：进能力快照、诊断页与工具面审计；v1 不执行 |
+| `Panel` | `PanelDescriptor` + `panel_draw` | 独立 `egui::Window`，可开关；禁用后不绘制 |
+| `MenuItem` | `MenuItemDescriptor` | 追加到对应顶级菜单；引用的命令必须已声明 |
+| `Command` | `CommandDescriptor` + `command_handler` | 菜单、命令面板、快捷键、诊断页共用同一执行入口 |
+| `InspectorSection` | `InspectorSectionDescriptor` + `inspector_section_draw` | 有主选中实体时画在 Inspector 尾部 |
+| `AssetImporter` | `ImporterDescriptor`（扩展名） | 声明式：登记扩展名；v1 不执行自定义导入逻辑 |
+| `VisualScriptNode` | `VisualScriptNodeDescriptor` | 描述符进注册表；真实 `NodeSpec` 由插件在 `on_load` 调 `rustlua_visual_script::register_plugin_node` 注册 |
+| `SettingsPage` | `SettingsPageDescriptor` | 声明式：v1 只进快照/诊断 |
+| `Gizmo` | `GizmoDescriptor`（可选 scene 限定） | 声明式：v1 只进快照/诊断 |
+| `PublishStep` | `PublishStepDescriptor`（`order`） | 声明式：进快照并参与发布计划审计；执行需要 `Publish` 权限 |
+| `LuaModule` | `LuaModuleDescriptor`（模块名 + 函数名） | 声明式：v1 只进快照/诊断（不改玩法 VM） |
+| `DiagnosticsWindow` | `DiagnosticsWindowDescriptor` + `diagnostics_window_draw` | 宿主在「插件诊断」页里画；与面板同一套 panic 隔离与动作通道 |
+
+加载后统一校验：id/kind 非空、同插件内不重复、跨插件不撞名、导入器扩展名不带点且小写、
+Lua 模块名与函数名是合法标识符、菜单引用的命令已声明、回调必须挂在已声明项上、
+资源锁不与已加载插件冲突。违规返回 `PluginError::Context`，插件不进入已加载状态。
 
 ## 宿主通道
 
 插件拿不到 `&mut EditorApp`：
 
-- 只读：`PluginHost::snapshot() -> &HostSnapshot`，含项目根、场景名、主选中实体、
-  实体数、资源数、是否播放、可见插件面板。
-- 写入：`PluginHost::submit(PluginAction)`，动作只有 `SetStatus`、
-  `SetPanelVisible`、`TogglePanel`。编辑器在绘制帧末统一应用，插件改不到场景文档。
-- 面板、菜单、命令、检查器段的回调都在 `catch_unwind` 里执行；panic 只记录到
-  插件日志/状态栏，不会终止编辑器。
+- 只读：`PluginHost::snapshot() -> &HostSnapshot`（项目根、场景名、主选中实体、实体数、
+  资源数、是否播放、可见插件面板）。
+- 读文件：`PluginHost::read_project_file(path)`，编辑器实现要求 `ProjectRead` + manifest
+  的路径范围，并校验解析后的真实路径仍在项目根内（`read_scope_file`）。默认实现拒绝。
+- 写入：`PluginHost::submit(PluginAction)`，动作只有
+  `SetStatus` / `SetPanelVisible` / `TogglePanel` / `ProposeFile(FileProposal)`。
+  **写项目只能走提案**，没有直接写文件的 API。
+- 面板、检查器段、诊断窗口、命令的回调都在 `catch_unwind` 里执行；panic 只记录到
+  插件错误/状态栏，不会终止编辑器。
 
-## 扩展点
+## 生命周期
 
-| 扩展点 | 描述符/回调 | 宿主行为 |
+状态机：`register → validate → on_load → loaded`；`unload → on_unload → 清空上下文`；
+`enable/disable` 是用户级开关（禁用会先卸载；启用会立即尝试加载）。
+
+- **依赖**：`dependencies: Vec<DependencySpec>`，每条形如 `id@^1.2`。加载前检查依赖已注册、
+  版本满足（`VersionReq`，支持 `*`/`^`/`~`/`=`/`>=`/`<`/`1.*`/逗号或空白分隔）；
+  缺失/版本不符/成环都拒绝，且不留下"半加载的依赖链"。
+- **资源锁**：`context.lock("scene:main", LockMode::Exclusive)`。共享锁之间兼容；独占锁与
+  任何同资源锁冲突。冲突在加载期拒绝（`PluginError::Context`，文案带持有者），
+  锁随上下文卸载释放，不做运行期抢占。
+- **事务式重载**：`PluginRegistry::reload` 先在**临时上下文**里跑一遍 `register` 并校验
+  冲突，全部通过才卸载旧上下文。新版本 register panic / 扩展点冲突时，**旧上下文原地保留**
+  （插件继续可用，只记录错误）。`on_load` 的副作用（例如全局节点注册）**不能回滚**；
+  若它失败/panic，插件进入未加载状态——这一点与 `load` 一致。
+- **revision**：manifest 的 `revision: u32` 是作者自管的内容修订号，进能力快照与签名载荷；
+  改内容必须进位（否则签名对不上）。
+- **panic 隔离**：register/on_load/on_unload/面板/命令/检查器/诊断窗口的 panic 都被
+  `catch_unwind` 捕获，只写该插件的 `error` 与事件日志；其他插件不受影响。
+
+## 权限与提案制
+
+### 权限档位
+
+| 权限 | 能做什么 | 确认 |
 |---|---|---|
-| 面板 | `panel` + `panel_draw` | 独立 `egui::Window`，可开关；禁用后不绘制 |
-| 菜单 | `menu_item` | 追加到对应顶级菜单，菜单命令必须已声明 |
-| 命令 | `command` + `command_handler` | 菜单点击、命令面板与诊断页共用同一执行入口 |
-| 检查器段 | `inspector_section` + `inspector_section_draw` | 有主选中实体时画在 Inspector 尾部 |
-| 资源导入器 | `asset_importer` | 声明式：登记扩展名，v1 **不执行**自定义导入逻辑 |
-| 可视化脚本节点 | `visual_script_node` | 描述符 + 插件在 `on_load` 调 `rustlua_visual_script::register_plugin_node` 注册真实 `NodeSpec` |
+| `ProjectRead` | 经宿主读取范围内文件 | 不需要 |
+| `ProjectSuggest` | 提交 `Create`/`Update` 提案 | **必须**逐条确认 |
+| `ProjectWrite` | 提交提案（含 `Delete`） | **必须**逐条确认 |
+| `Network` | 声明需要网络；v1 只登记，不构成放行 | — |
+| `Publish` | 声明发布步骤；v1 只登记 | — |
 
-加载后统一校验：id/kind 非空、同插件内不重复、跨插件不撞名、导入器扩展名必须为
-不带点的小写形式、菜单引用的命令必须已声明、回调必须挂在已声明项上。违规返回
-`PluginError::Context`，插件不会进入已加载状态。
+`ProjectWrite` **没有**"自动提交"档位：静默覆盖正是这条管道要防的事。区别只在能提交的
+种类：`ProjectSuggest` 不能 `Delete`。
 
-可视化脚本节点与内置节点共用一张查找表，因此编辑器调色板、图校验与 Lua 生成器
-不需要区分来源；注册是进程级且没有反注册接口（禁用插件只移除描述符，节点仍留在
-注册表）。格式与生成规则见[可视化脚本格式与代码生成](72-visual-script.md)。
+### 路径范围
 
-## 诊断
+`PathScope` 是项目内 glob：`*`/`?` 只在一段内匹配，`**` 跨任意段；`scripts/**`、`data/*.lua`、
+`**/*.json` 都支持。范围为空 = 任何写入提案都会被拒。
 
-「窗口 ▸ 插件诊断」列出每个已注册插件的 id、名称、版本、API 版本、能力、启用/加载
-状态与最近错误，并提供启用/禁用/重新加载按钮；最近 8 条插件日志一并显示。
-重新加载会卸载后重建 UI 上下文；静态插件不会重新执行二进制初始化。
+### 提案管道
 
-每个已加载插件下面还会列出它的**命令**，每条命令行尾一个「运行」按钮——点它走的是与
-菜单栏、命令面板**同一条**执行入口（`run_plugin_command` → `PluginContext::command_handler`）。
-诊断页没有单独的插件命令通道。
+1. **提交**：`FileProposal { path, kind, contents, reason }` 经
+   `PluginAction::ProposeFile` 进入宿主队列；宿主按**正在执行回调的插件 id** 归属，插件不能冒名。
+2. **校验**（入队时与提交时各一次）：权限、路径规范化（拒绝绝对路径/盘符/`..`/NUL/
+   Windows 保留名/`.git/`）、命中至少一条范围、体积 ≤ 1 MiB、`reason` 非空、删除只允许
+   `ProjectWrite`。
+3. **确认**：诊断页逐条显示 `#id 插件 · create/update/delete 路径 · 范围 · 原因 · 字节数`，
+   用户点「确认」才进入提交；点「拒绝」只记历史。
+4. **原子提交**：解析后的真实路径必须落在项目根内（逐级 canonicalize，挡符号链接逃逸）；
+   写临时文件 → 原文件改名备份 → 临时文件改名到目标 → 删备份；任一步失败都回滚。
+   删除同样是"改名到备份 → 删备份"，失败则恢复原文件。
+
+历史与失败原因都留在队列里（`Confirmed`/`Rejected`/`Failed`），诊断页显示最近 5 条。
+
+## 版本兼容、摘要与信任
+
+- **ABI**：`PLUGIN_ABI_VERSION = 2`；见「版本与加载方式」。
+- **引擎版本范围**：manifest 的 `engine_requirement`（默认 `>=0.1.0`）对比编辑器版本；
+  不满足给 `IncompatibleEngine`，文案带要求范围与实际版本。
+- **废弃窗口**：`Deprecation { message, remove_after_engine }`。窗口内照常加载（诊断页黄字
+  提示）；引擎到达 `remove_after_engine` 后拒绝（`PluginError::Removed`）。
+- **包摘要**：`digest_package(dir)` 的算法是"排序的相对路径 + 归一化内容的 SHA-256 清单再做
+  SHA-256"；CRLF/CR 归一成 LF，跳过 `target/`、`.git/`、`node_modules/`、`.temp/`、
+  `*.tmp`/`*.bak`。Node 侧 `scripts/verify/check-plugin-registry.mjs` 逐条同算法。
+- **签名载荷**：`rustlua-plugin-manifest-v1\nid\nversion\nabi\nrevision\ndigest\n`；
+  签名 = HMAC-SHA256(信任库密钥, 载荷) 的十六进制。**v1 是本地信任密钥**，证明"包与仓库
+  登记的密钥/摘要匹配"，不证明发布者身份；公钥签名/证书链是 v3 决策门。
+- **信任策略**（`TrustPolicy`）：`AllowUnsigned`（内置插件）/`RequireDigest`/`RequireTrusted`
+  （外部插件）。编辑器对外部插件用 `RequireTrusted`。
+- **黑名单**：`plugins/registry/blacklist.json`，按 id（可带版本范围/摘要）命中即拒绝，
+  **优先于白名单**，对内置插件同样生效。
+- **本地插件市场目录**：`plugins/registry/catalog.json` 逐插件记录
+  `id/version/abi/revision/package/digest/signature/license/capabilities`；
+  `trust.json` 的允许列表必须覆盖目录项。
+
+社区插件的装载路径（示例）：宿主对包目录算摘要 → 信任库判定 → `register_external` →
+`load`。`plugins/community/tests/registry_contract.rs` 用仓库里的 catalog/trust 文件走通
+这条链，并验证签名与源码一致。
+
+## 可审计：能力快照与事件日志
+
+### 能力快照
+
+`PluginRegistry::capability_snapshot()` 生成确定性 JSON：
+
+- 插件按 id 排序；每个条目含 id/name/version/revision/ABI/enabled/loaded/origin、
+  权限、路径范围、声明的能力、各扩展点 id（面板、菜单、命令、检查器段、导入器、
+  工具面、Gizmo、发布步骤、Lua 模块、诊断窗口、可视化脚本节点、设置页）、资源锁、
+  废弃提示、摘要/签名/信任结论；
+- 快照体（不含 `digest`）的 SHA-256 写进 `digest`；`verify()` 可自检；
+  读回时校验 `schema_version`（当前 1）与摘要。
+
+仓库基线：`engine/crates/editor/tests/fixtures/plugin_capabilities.golden.json`，
+由 `plugins::tests::capability_snapshot_matches_the_committed_baseline` 逐字节比对
+（引擎版本归一成 `0.0.0`，其余字段全比）。改插件能力后先看门红，确认无误再用
+`PLUGIN_CAPABILITY_BLESS=1` 刷基线。
+
+诊断页「导出能力快照」把快照与事件日志写到 `<project>/.rustlua/plugins/`
+（`plugin-capabilities.json`、`plugin-events.jsonl`）。
+
+### 事件日志与重放
+
+`PluginEvent`（`registered`/`loaded`/`load_failed`/`unloaded`/`enabled`/`disabled`）是注册表
+唯一的状态迁移记录，可写 JSONL。`PluginRegistry::replay_events` 在同一组插件上重放事件，
+重放后的快照摘要/插件表必须与录制时一致；事件里出现未注册的 id 或版本不符直接报错。
+门：`event_journal_replays_to_the_same_capability_snapshot`。
+
+## 生态治理
+
+- **官方模板**：`plugins/community/template/`（Cargo 清单、插件模块、目录项、检查清单）。
+- **开发文档**：本文件 + `plugins/community/README.md`。
+- **最小示例**：`plugins/community` 的只读工具与资源导入器；`cargo test -p
+  rustlua-plugin-community` 即契约门。
+- **许可证与素材来源**：catalog 每条必须有 `license`；素材在插件 README 声明来源。
+- **安全扫描**：`node scripts/verify/check-plugin-registry.mjs`（目录摘要、HMAC 签名、
+  信任允许列表、黑名单、字段体检；`--self-test` 带正反例）。
+- **本地插件市场目录**：`plugins/registry/catalog.json`。
+- **不进入核心**：社区插件包在 `plugins/` 下，不依赖 `engine/crates/*` 的内部 API，
+  也不被 `editor` 默认依赖；引擎只提供 `rustlua-editor-api` 契约。
+- **第三方边界**：新增插件不需要改 `engine/` 源码——只改 `plugins/community` 的模块清单，
+  然后重跑摘要门并 `--bless`。
 
 ## 内置示例
 
@@ -67,108 +198,76 @@
 
 ## 启用状态持久化（2026-10-30）
 
-插件的启停是**用户级**设置，落在 `~/.rustlua/editor.json` 的 `plugins` 段
-（`plugin id → true/false`），和主题、改键、服务商设置同属一份文件：
+插件的启停是**用户级**设置，落在 `~/.rustlua/editor.json` 的 `plugins` 段：
 
-- **禁用即刻落盘**：诊断页点「禁用」时把注册表里**所有**插件的当前状态一起写回
-  （只写变化那一条会让内存与文件脱节）。写失败或找不到用户主目录时，启停**照样生效**，
-  状态栏如实写明「本次有效，但保存失败／下次启动不保留」——UI 动作不该被磁盘挡住。
-- **启动时读回**：register 之后、load 之前套用；被用户关掉的插件**根本不 load**，
-  于是它的 `on_load`（例如往全局可视化脚本节点表里注册节点）不会跑。
-  这条比「加载后再禁用」更干净：**运行中**禁用只移除描述符，已经注册进全局表的
-  可视化脚本节点仍然留着（节点没有反注册接口，见下）。
-- **范围是用户，不是工程**：换工程、带不带 `--project` 启动都保持同一份启停状态。
-- **容错**：不是布尔值的条目整条丢弃（该插件回落默认）；本版本不认识的 id 原样留着，
-  插件改名或下线只会多一条无用记录，不会让读它的版本丢掉别的设置。
+- **禁用即刻落盘**：写回**所有**插件的当前状态（不只写变化那条）。
+- **启动时读回**：register 之后、load 之前套用；被关掉的插件**根本不 load**。
+- **范围是用户，不是工程**：换工程、带不带 `--project` 都保持同一份启停状态。
+- **容错**：不是布尔值的条目整条丢弃；不认识的 id 原样保留。
 
-门：`plugins::tests::disabled_plugin_stays_disabled_across_a_restart`（关掉 → 重启仍是禁用
-且没 load 过 → 菜单与命令都不出现 → 再打开 → 下次启动仍是打开）、
-`rustlua-editor-core` 的 `user_config::tests::plugin_states_round_trip_alongside_other_sections`
-（往返、非布尔丢弃、别的段不被抹掉）。
+门：`plugins::tests::disabled_plugin_stays_disabled_across_a_restart`。
 
-## 命令面板接入（2026-10-30）
+## 命令面板与快捷键
 
-插件声明的条目也进**命令面板**（`Ctrl+Shift+P`）。之前面板只摊平内置菜单树，插件的命令
-只能从插件诊断页点——扩展等于半截。现在候选集 = 内置菜单叶子 + **已加载**插件的声明：
+- 插件菜单条目、未被菜单引用的命令都进命令面板（`Ctrl+Shift+P`）；没有第二条命令通道。
+- 命令声明的 `shortcut` 真绑定：与内置动作生效键位冲突的不绑定（内置优先），
+  文本焦点在输入框时不触发，坏声明降级为不绑定且诊断页写明原因。
+- 门：`plugin_entries_join_the_command_palette`、`plugin_command_shortcuts_are_really_bound`、
+  `plugin_shortcuts_do_not_fire_while_a_text_field_has_focus`。
 
-| 插件声明的东西 | 面板里的样子 | 执行 |
+## 诊断页
+
+「窗口 ▸ 插件诊断」列出每个已注册插件的 id、名称、版本、**修订号**、API 版本、来源与
+信任结论、能力、权限、路径范围、资源锁、废弃提示、启用/加载状态与最近错误；
+提供启用/禁用/重新加载按钮、命令「运行」按钮、诊断窗口绘制、**待确认提案的确认/拒绝**、
+以及「导出能力快照」。
+
+## Lua 项目插件决策门（v2，2026-10-31 结论仍有效）
+
+**P3 不做 Lua 项目插件。** 理由与触发条件：
+
+- 现有 `rustlua-scripting` 是游戏运行时 VM，不是编辑器扩展沙箱；直接复用会让项目脚本拿到
+  编辑器进程的完整文件/网络能力，权限模型、超时与内存配额都不存在。
+- 编辑器 UI 只接受 Rust 回调；开放任意 egui 绘制会绕过 `PluginAction` 单一写入口。
+- 若未来出现**至少两个真实项目插件需求**，且要求"不改编辑器二进制即可发布"，再启动 v2；
+  前置条件是：项目根内文件访问白名单、网络默认拒绝、单回调超时/内存配额、错误与审计日志、
+  仅开放菜单/命令/受限对话框（不开放任意绘制）。
+- 进程外插件（JSON-RPC）属于 v3 决策门；只有重型工具或跨语言复用时才评估。
+
+## 已知限制（如实登记）
+
+1. **进程内 Rust 插件仍是受信代码**：权限位只约束**经插件通道**的读/写与能力声明；
+   插件直接 `std::fs` 拦不住。沙箱是进程外插件（v3）的前置条件，不是 v1 的承诺。
+2. **签名是本地信任密钥**：仓库里带开发密钥，用于证明"包与登记摘要/密钥一致"；
+   生产化要换离线密钥/CI secret 或公钥签名。
+3. **声明式能力不执行**：`Tool`/`Gizmo`/`PublishStep`/`LuaModule`/`SettingsPage` 与导入器
+   目前只进注册表/快照/诊断；导入器 v1 不做自定义导入逻辑，可视化脚本节点没有反注册接口。
+4. **`on_load` 副作用不可回滚**：事务式重载只保证"新 register 失败时旧上下文不丢"；
+   `on_load` 失败后插件进入未加载状态（与首次加载一致）。
+5. **Windows 原子替换是"备份 + 改名"**：不是 OS 级原子 API；崩溃窗口内可能留下 `.bak`
+   备份文件（不会被当作插件内容，`digest_package` 也跳过 `*.bak`）。
+6. **社区包不编进编辑器默认构建**：装载路径由契约测试与摘要在仓库里证明；安装器/市场
+   客户端不在本任务范围。
+7. **能力快照 golden 含内置插件版本号**：workspace 版本变化会让门红，需要一起刷基线
+   （这是有意的 ABI 审计点）。
+
+## 验收与证据
+
+本任务的定向读数（2026-12-13）：
+
+| 证据 | 命令 | 读数 |
 |---|---|---|
-| 菜单条目（挂了命令） | `插件 / 项目统计`（按插件声明的菜单分组） | `run_plugin_command` |
-| 菜单条目（没挂命令） | `插件 / 面板示例` | `toggle_plugin_panel`（开关同 id 的面板，与菜单栏同口径） |
-| 命令（没被菜单条目引用） | `插件 / 项目统计 / 刷新项目统计`（分组用 manifest 的名字） | `run_plugin_command` |
+| 契约层单测 | `cargo test -p rustlua-editor-api --lib` | 51 passed / 0 failed |
+| 编辑器插件门 | `cargo test -p editor plugins::tests` | 18 passed / 0 failed |
+| 社区插件契约 | `cargo test -p rustlua-plugin-community --tests` | 5 passed / 0 failed |
+| 格式 | `cargo fmt -p editor -p rustlua-editor-api -p rustlua-plugin-community -- --check` | 0 diff |
+| Clippy | `cargo clippy --no-deps -p rustlua-editor-api -p rustlua-plugin-community --all-targets -- -D warnings` 与 `cargo clippy --no-deps -p editor --bins -- -D warnings` | 0 告警（`editor --all-targets` 的测试目标里有并发在途的 `actions/tests/slice_project.rs`，其 `len_zero` 不是本任务改动） |
+| 插件仓库门 | `node scripts/verify/check-plugin-registry.mjs` + `--self-test` | `plugin_registry_ok packages=2 trusted=2 blacklist=1` |
+| 能力快照门 | `plugins::tests::capability_snapshot_matches_the_committed_baseline` | 与 golden 逐字节一致 |
+| 阶段结构门 | `powershell -File scripts/verify/check-verify-stages.ps1` | `verify_stages_ok stages=21 checks=63` |
+| 编辑器全量单线程 | `RUST_TEST_THREADS=1 cargo test -p editor` | `872 passed / 1 failed / 2 ignored`；唯一红是既有的 `ui_source_layout` golden 样例数（14→15，来自工作区在途的 M92-05 `api_character.scene`），与本任务无关 |
 
-- **没有第二条命令通道**：面板执行的就是菜单栏点同一条菜单时执行的同一个回调
-  （`PluginContext::command_handler`）。插件不需要为"能被搜到"额外做任何事。
-- **不重复**：已被菜单条目引用的命令不再单独出现一条。
-- **只认"已加载"**：禁用/卸载的插件不在注册表的已加载集合里，面板里立刻消失。
-- 插件命令声明的 `shortcut` 会显示在条目右边；绑定规则见下一节。v1 没有命令参数与上下文
-  条件。
-
-门：`plugins::tests::plugin_entries_join_the_command_palette`（数据层：条目在、过滤同一套、
-禁用后消失）、`panels::command_palette::tests::plugin_commands_are_searchable_and_runnable_from_the_palette`
-（无头 egui：面板里画出来、`Enter` 真执行、面板开关真打开）、
-`panels::command_palette::tests::disabled_plugin_entries_leave_the_palette`。
-
-## 命令快捷键真绑定（2026-10-31）
-
-插件命令声明的 `shortcut` 现在**真的绑定**：按下即执行，走与菜单栏、命令面板、诊断页
-「运行」同一条入口（`run_plugin_command`），没有第二条命令通道。门槛与取舍：
-
-- **内置动作优先**：与任一内置动作的**生效键位**（含用户改键后的）相同的声明不绑定——
-  插件抢不走 `Ctrl+S` / `Ctrl+Z`。诊断页在该命令旁写明与哪个动作冲突。
-- **只认已加载插件**：禁用/卸载后立刻失效，与菜单、面板、命令面板同一份运行时事实。
-- **文本焦点门槛**：输入框（命令面板搜索、Inspector 过滤框…）有焦点时不触发，与内置
-  快捷键同口径。
-- **坏声明降级为不绑定**：解析不了的文本、`egui` 不认识的键名都不会让编辑器报错；诊断页
-  照实标「无法解析，未绑定」。
-- **同键冲突**：两条插件命令声明同一键位时按注册表顺序只执行第一条（不做仲裁，也不报错）。
-- 分发位置在帧入口、改键捕获之后、Escape 取消事务之前（`main.rs`）。
-
-门：`plugins::tests::plugin_command_shortcuts_are_really_bound`（真按键：命中执行、少按
-修饰键不命中、与 `Ctrl+S` 冲突不执行、禁用后失效、坏声明不 panic 且诊断页写明）、
-`plugins::tests::plugin_shortcuts_do_not_fire_while_a_text_field_has_focus`（无头 egui
-先让 `TextEdit` 持有焦点，再按同一组合）。
-
-## 诊断页与面板可见性（2026-10-30）
-
-- **诊断页能运行命令**：每个已加载插件的命令后面有「运行」按钮，走与菜单栏、命令面板
-  同一条执行入口（`run_plugin_command`）。这之前文档写着诊断页能"运行"插件命令，但按钮
-  并不存在——现在文档与实现对齐了。
-- **面板可见性是用户级设置**：落在 `~/.rustlua/editor.json` 的 `panels` 段
-  （`panel id → true/false`），与 `plugins` 段同属一份文件。打开或关掉面板即刻落盘
-  **整张已知表（含 `false`）**；启动时只恢复记为"可见"的（默认是关的）。换工程也记住
-  ——记的是"我开着哪个插件面板"，不是工程布局。
-- 可见性只记面板 id，**不记**窗口尺寸与位置（那些仍属工程布局）。记为可见但插件已被
-  禁用的 id 会留在文件里（不画也不报错）。
-
-门：`plugins::tests::plugin_commands_can_be_run_from_the_diagnostics_page`（无头 egui
-**真点击**：把「运行」按钮的文字位置换成指针事件走 egui 自己的命中判定，断言命令真执行）、
-`plugins::tests::plugin_panel_visibility_survives_a_restart`（打开 → 落盘 → 重启仍开着；
-关掉 → 落 `false` → 再启动不自己弹回来）、
-`rustlua-editor-core` 的 `user_config::tests::panel_states_round_trip_alongside_other_sections`。
-
-## Lua 项目插件决策门（v2）
-
-**结论：P3 不做 Lua 项目插件。** 理由与触发条件：
-
-- 现有 `rustlua-scripting` 是游戏运行时 VM，不是编辑器扩展沙箱；直接复用会让项目
-  脚本拿到编辑器进程的完整文件/网络能力，权限模型、超时与内存配额都不存在。
-- 编辑器 UI 只接受 Rust 回调；开放任意 egui 绘制会绕过 `PluginAction` 单一写入口，
-  与故障隔离目标冲突。
-- 若未来出现**至少两个真实项目插件需求**，且要求“不改编辑器二进制即可发布”，
-  再启动 v2；前置条件是：项目根内文件访问白名单、网络默认拒绝、单回调超时/内存
-  配额、错误与审计日志、仅开放菜单/命令/受限对话框（不开放任意绘制）。
-- 进程外插件（JSON-RPC）属于 v3 决策门；只有重型工具或跨语言复用时才评估，P3 不做。
-
-## 验收与未完成项
-
-已跑：`cargo test -p rustlua-editor-api`、`cargo test -p editor plugins`、
-`cargo test -p editor`、`cargo test -p rustlua-infra --test architecture_edges`、
-clippy（editor-api 与 editor，`-D warnings`）、`cargo fmt --all -- --check`、
-`scripts/verify/check-docs.ps1`。
-
-未完成/未验证：没有开窗 GUI 目视（诊断窗口与面板只有无头 egui 绘制断言）；
-导入器不执行自定义导入；节点无反注册；插件命令没有参数与上下文条件；诊断页的「运行」
-没有确认步骤；插件无外部加载入口；`verify.ps1`、workspace
-全量测试、Web/wasm 与真实 GPU 未跑。P3-E04 的计划与逐条读数见
-[P3 渲染与编辑器能力计划](../tasks/done/P3-渲染与编辑器能力.md)。
+新增门已接进 `scripts/verify/verify/44-ai-ui-gates.ps1`：能力快照、社区插件契约、
+插件仓库摘要/签名。完整 `verify.ps1` 本轮**未跑**（工作区带着 M92-05 的在途改动，
+`cargo fmt --all`/`clippy --all-targets` 在 `engine/src/host/slice_project.rs` 有非本任务的
+在途红），因此本任务只声明上表定向读数，不声明总门通过。

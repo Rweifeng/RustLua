@@ -1,0 +1,7 @@
+version=1
+name=gate
+base_color=1.00,0.72,0.25,1
+metallic=0
+roughness=0.4
+emissive=1.00,0.55,0.10
+emissive_strength=1.4
