@@ -28,7 +28,7 @@ AI 驱动开发模式的任务承载目录，与[项目章程](../docs/00-projec
 - **2026-12-10 归档 M89-01**：shader 平台 feature 配置与构造/预处理契约测试漂移已收口；定向测试、原生/wasm 编译、Clippy、Quick 门、WARP GPU 单线程 337/337 与完整总门均通过。
 - **2026-12-10 归档 M89-02**：Spine PMA 预乘混合与发布 `data/` 只读数据闭环已收口；PMA/straight 像素对照、assetc 目录与容器回归、PC/WebGL/微信静态产物闭环通过。微信真机/runtime 与硬件 WebGL2 证据仍待补。
 - **2026-12-10 归档 M90-01**：贴图句柄重号串图、释放缓存后路径表残留、切场景同槽位实体跳过 `on_spawn` 三个缺陷已修复；新增与既有回归、Clippy、wasm32 编译、格式和文档门均通过。
-- **2026-12-10 追加 M90-02**：验证门可靠性（完整 verify 日志写入异常、GPU suite 并行 WARP 崩溃）与 WebGL2/微信/Android 硬件证据链；当前受自托管 GPU runner 与真机条件限制。
+- **2026-12-13 归档 M90-02**：验证门可靠性（完整 verify 日志写入异常、GPU suite 并行 WARP 崩溃）与 WebGL2/微信/Android 硬件证据链已收尾；微信按用户裁定用本机 DevTools 模拟器复验到 E2（boot、`2D Core` 场景切换、点击输入、绘制，`0 errors / 8 warnings`），Android 本轮跳过并保持 `blocked/E0`；完整门 `verify-20261213-091615.log` 为 `verdict=pass`。
 - **2026-12-10 归档 M91-01**：两处巨石拆分（行为不变）——`verify.ps1` 拆成「入口 + 21 个阶段文件」并以结构化结论行 `verify_result …` 收尾（新增 `check-verify-stages.ps1` 守结构）；`render_passes` 按 pass 拆成 112 行编排 + 14 个文件。来源清单 / 记号流 / 四条退出路径 / 真实 `-Quick` 均已取证；全量 GPU 套件未重跑。
 - `plan/` **2026-10-21 盘点（以目录实际为准）**：M74 三份全部归档——`M74-03-ComputeShader支持`
   于 2026-10-21 收口归档（P0–P2/P4；GPU 粒子消费者在渲染器层，P3-R07 仍需场景/Lua 接线与 50k），

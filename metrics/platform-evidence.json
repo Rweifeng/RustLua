@@ -118,11 +118,13 @@
       "evidence": {
         "registry": "metrics/mobile-evidence.json",
         "bundle": "examples/game_api/builds/wechat-minigame/launcher/pack-wasm/game_web_bg.wasm",
-        "runtime_report": "artifacts/logs/wechat/devtools-runtime-20261213-195620.json",
-        "devtools_screenshot": "artifacts/logs/wechat/devtools-game-final3-20261213.png"
+        "runtime_report": "artifacts/logs/wechat/devtools-runtime-20261213-2312.json",
+        "devtools_screenshot": "artifacts/logs/wechat/devtools-menu2-20261213-2305.png",
+        "devtools_input_screenshot": "artifacts/logs/wechat/devtools-verify-input-20261213-2312.png",
+        "devtools_console_screenshot": "artifacts/logs/wechat/devtools-console-20261213-2325.png"
       },
-      "result": "微信开发者工具 2.02.2608070 / 基础库 2.32.3 的模拟器完成 boot、API Showcase → 2D Core 场景切换、键盘输入与真实绘制；wasm 哈希与发布包一致。",
-      "known_limits": "按用户 2026-12-13 裁定采用 DevTools 模拟器口径，**不是物理真机**：触摸、真机存档/音频路由、设备 GPU/性能与真机分包配额都未验证，因此最高只到 E2。要升 E3/E4，需要真实手机型号 + 对应 runtime_report 与交互/存档证据。",
+      "result": "2026-12-13 23:12 复验：微信开发者工具 2.02.2608070 / 基础库 2.32.3 的模拟器完成 boot（API Showcase 17 scenes / 65 capabilities）、点击 2D Core 卡片后的场景切换与绘制（10 steps、sprite 网格、transform 读数）；同一份 wasm 哈希与发布包一致。DevTools Console 读数 81 messages / 0 errors / 8 warnings，warning 已原样登记。",
+      "known_limits": "按用户 2026-12-13 裁定采用 DevTools 模拟器口径，**不是物理真机**：触摸、真机存档/音频路由、设备 GPU/性能与真机分包配额都未验证，因此最高只到 E2。要升 E3/E4，需要真实手机型号 + 对应 runtime_report 与交互/存档证据。8 条 warning（含 bindTexture invalid target 与 pack/resources.meta 读取回落）未阻断本次 boot/绘制，但也不被当成已修复。",
       "tier_evidence": {
         "e0": ["device", "bundle", "bundle_sha256"],
         "e1": ["static_report", "environment_probe"],

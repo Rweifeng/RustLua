@@ -7,7 +7,8 @@
     "wechat": {
       "status": "ok",
       "scope": "devtools-simulator",
-      "known_limits": "按用户 2026-12-13 裁定，采用微信开发者工具模拟器作为本项验收口径；物理真机的触摸、存档、音频路由与设备性能仍未验证。",
+      "verified_at": "2026-12-13T23:12:00+08:00",
+      "known_limits": "按用户 2026-12-13 裁定，采用微信开发者工具模拟器作为本项验收口径；物理真机的触摸、存档、音频路由、设备 GPU/性能与真机分包配额仍未验证。2026-12-13 23:12 复验的 DevTools Console 为 0 errors / 8 warnings，warning 已原样记录，不当作通过或失败。",
       "required_evidence": ["device", "os", "wechat_version", "bundle_sha256", "runtime_report"],
       "evidence": {
         "device": "WeChat DevTools 2.02.2608070 simulator (iPhone 12/13 Pro preset)",
@@ -15,14 +16,15 @@
         "wechat_version": "微信开发者工具 2.02.2608070 / 基础库 2.32.3",
         "bundle": "examples/game_api/builds/wechat-minigame/launcher/pack-wasm/game_web_bg.wasm",
         "bundle_sha256": "ac08f1afe26ba505928f8cc6e03fd07cf3329023a3298a0d8186e32dd5eb17d5",
-        "runtime_report": "artifacts/logs/wechat/devtools-runtime-20261213-195620.json",
+        "runtime_report": "artifacts/logs/wechat/devtools-runtime-20261213-2312.json",
         "static_report": "artifacts/logs/quality/verify-20261213-091615.log",
         "environment_probe": "metrics/mobile-evidence/wechat-environment-20261211.md",
-        "devtools_runtime": "artifacts/logs/wechat/devtools-runtime-20261213-195620.json",
+        "devtools_runtime": "artifacts/logs/wechat/devtools-runtime-20261213-2312.json",
         "devtools_note": "metrics/mobile-evidence/wechat-devtools-20261213.md",
-        "devtools_screenshot": "artifacts/logs/wechat/devtools-game-final3-20261213.png",
-        "devtools_input_screenshot": "artifacts/logs/wechat/devtools-game-input-20261213-2000.png",
-        "devtools_compile_log": "C:/Users/11418/AppData/Local/微信开发者工具/User Data/2ca4252ffa87560ea1fd48b913e45179/WeappLog/logs/2026-12-13-19-51-11-390.log"
+        "devtools_screenshot": "artifacts/logs/wechat/devtools-menu2-20261213-2305.png",
+        "devtools_input_screenshot": "artifacts/logs/wechat/devtools-verify-input-20261213-2312.png",
+        "devtools_console_screenshot": "artifacts/logs/wechat/devtools-console-20261213-2325.png",
+        "devtools_compile_log": "C:/Users/11418/AppData/Local/微信开发者工具/User Data/2ca4252ffa87560ea1fd48b913e45179/WeappLog/logs/2026-12-13-21-52-20-468.log"
       }
     },
     "android": {

@@ -27,6 +27,27 @@
 | 发布清单 | `release-manifest.json` sha256 `9941d9fa29885673a33b4ef05dffeb114c8b45ceb660894b1384527750849b73` |
 | 聚合报告 | `artifacts/logs/wechat/devtools-runtime-20261213-195620.json` |
 
+## 2026-12-13 23:12 收尾复验（同一份本机 DevTools）
+
+- 入口：`cli open --project …\launcher --port 9420` 后 `cli auto --project … --port 9420`；模拟器为
+  iPhone 12/13 (Pro) 预设、libVersion 2.32.3。
+- boot：截图 `artifacts/logs/wechat/devtools-menu2-20261213-2305.png`
+  （sha256 `46e18aa94fe31b49c0a37eb7943376cb8740de9b4134008aceff2ca92a27e28a`），
+  显示 `RustLua API Showcase`（17 scenes / 15 labs / 65 capabilities）。
+- 输入 + 场景切换：在模拟器里点击 `2D Core` 卡片后截图
+  `artifacts/logs/wechat/devtools-verify-input-20261213-2312.png`
+  （sha256 `7dd9ad656fb7e5f65914ef43eaa7e17153794eae44b933d47662f44e253d8f3b`），
+  显示 10 条 STEP、sprite 网格、API/CALL/READ 与 `transform` 读数；同一份 wasm。
+- Console：截图 `artifacts/logs/wechat/devtools-console-20261213-2325.png`
+  （sha256 `ed5cba162e02818a9ee02d2cbfb0119d2c25ef02c3c5ff468b4469931e9e3989`），
+  读数 `81 messages / 74 user messages / 0 errors / 8 warnings`。可见 warning 包括
+  `WebGL INVALID_ENUM: bindTexture: invalid target` 与 `wechat-adapter` 读取
+  `pack/resources.meta` 失败后的子包路由回落；它们未阻断 boot/场景切换/绘制，也不被写成已修复。
+- 聚合报告：`artifacts/logs/wechat/devtools-runtime-20261213-2312.json`；
+  wasm 仍为 `ac08f1afe26ba505928f8cc6e03fd07cf3329023a3298a0d8186e32dd5eb17d5`。
+- 边界：这是 DevTools 模拟器 E2 复验，不是物理真机；触摸事件、真机存档/音频路由、设备 GPU/性能
+  与真机分包配额仍未验证。
+
 ## 验收口径与边界
 
 按用户 2026-12-13 的裁定，本项采用 **微信开发者工具模拟器**作为验收口径，因此

@@ -114,8 +114,12 @@ Get-FileHash -Algorithm SHA256 <导出的 APK>
   `draws=3 tris=2948` 与截图），见 `metrics/web-evidence.json`；CI 托管 runner 仍需
   自托管 GPU runner 复跑，软件适配器不算硬件证据。
 - 微信：按用户 2026-12-13 裁定采用 DevTools 模拟器口径，`metrics/mobile-evidence.json`
-  为 `ok`、矩阵为 `tier=E2`（`scope=devtools-simulator`）；物理真机的触摸、存档/音频路由、
-  设备性能与分包配额仍未验证，因此**不是** E3/E4。
-- Android：缺 SDK/NDK/Gradle/cargo-ndk 与连接设备，保持 `blocked`/E0。
+  为 `ok`、矩阵为 `tier=E2`（`scope=devtools-simulator`）。2026-12-13 23:12 用本机
+  微信开发者工具 2.02.2608070 / 基础库 2.32.3 复验：boot 到 API Showcase，点击 `2D Core`
+  完成场景切换与绘制，DevTools Console 读数 `0 errors / 8 warnings`（warning 已原样登记）；
+  wasm 哈希 `ac08f1…17d5` 与发布包一致。物理真机的触摸、存档/音频路由、设备性能与分包配额
+  仍未验证，因此**不是** E3/E4。
+- Android：按用户 2026-12-13 要求本轮先跳过；缺 SDK/NDK/Gradle/cargo-ndk 与连接设备，
+  保持 `blocked`/E0、`review_by=2027-03-31`，不把“跳过”写成通过。
 - Windows 桌面：本机 RTX 3060 Laptop / Vulkan 已取得 E3（boot/present/2D 与 3D 截图），
   见 `metrics/desktop-evidence.json`；物理输入与存档（E4）未取证。
