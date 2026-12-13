@@ -9,7 +9,13 @@ AI 驱动开发模式的任务承载目录，与[项目章程](../docs/00-projec
   未解析引用诊断、导入缓存 v2（设置/依赖/平台键、产物自愈、源快照竞态、并行 prepare）、
   `assetc import --target`、`release-manifest.json` + 校验门。读数：四个 crate 475 条测试全绿，
   closure 10 例、release-atomic 4 例、manifest 自测 5 例、`package.ps1 -SelfTest` 两轮；
-  WebGL/微信运行时与真实签名按边界移交 M92-06/发布流程，完整 verify 受并发 cargo 锁未跑。
+  WebGL/微信运行时与真实签名按边界移交 M92-06/发布流程。**2026-12-13 已补完整门**
+  （`verdict=pass exit=0 mode=full steps=48 head=a2ed6d25`）。
+- **2026-12-13 归档 M92-01 / M92-02**：运行时场景契约与编辑器制作工作流两包收口。此前唯一
+  未跑完的 GPU 整包与完整 `verify.ps1` 已以 `verdict=pass exit=0 mode=full steps=48
+  duration_s=8411 head=a2ed6d25 tree=clean` 通过：GPU `342 passed / 0 failed`（7233.82s）、
+  编辑器 GUI smoke `cases=65 failed=0`、性能基线 `scenarios=37 failed=0`。两包各自的
+  §未完成项 已改写为"完整门已通过"，只保留契约/编辑器侧的书面限制。
 - `plan/`：待做任务（BACKLOG）的计划目录，按 `M<里程碑>-<序号>-<简述>.md` 命名；AI 开始实现前必须先从此目录认领任务，并按[任务生命周期](../docs/00-project-charter.md#91-任务生命周期)推进。
 - **2026-12-10 归档 M89-01**：shader 平台 feature 配置与构造/预处理契约测试漂移已收口；定向测试、原生/wasm 编译、Clippy、Quick 门、WARP GPU 单线程 337/337 与完整总门均通过。
 - **2026-12-10 归档 M89-02**：Spine PMA 预乘混合与发布 `data/` 只读数据闭环已收口；PMA/straight 像素对照、assetc 目录与容器回归、PC/WebGL/微信静态产物闭环通过。微信真机/runtime 与硬件 WebGL2 证据仍待补。
