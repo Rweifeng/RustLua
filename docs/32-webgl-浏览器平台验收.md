@@ -295,6 +295,10 @@ CDP 轮询真实时钟等状态落定再 dump（常规 bundle 等 `boot`、scene
 - **浏览器回归验证的是平台契约 + 产物启动 + 场景切换机制**：常规 `verify-webgl-bundle.ps1`
   断言启动与场景切换机制（scene-verify）；`game_jhyt` 迁出前的 `-DriveJhyt` 完整玩法门只保留为历史证据，
   不是当前门；微信真机 harness 覆盖摇杆链路。
+- **证据分档**：本页的 WebGL 结论按 [docs/89](89-平台证据矩阵与真机分档.md) 的 E0–E4 登记；
+  当前矩阵为 **E3**（真实浏览器 + 硬件 WebGL2 的 boot/present/截图）。SwiftShader、WARP、
+  Basic Render Driver 等软件适配器最高只算 E2；托管 runner 无 GPU 时必须显式 blocked/跳过，
+  不得显示为通过。E3 只证明“这一帧真的画出来了”，不等于完整玩法、输入与存档（E4）。
 - **Lua VM 随包分发、不依赖 CDN**：`index.html` 引 `./pkg/game_web.js`（wasm-bindgen 胶水）并实例化
   `./pkg/game_web_bg.wasm`——**Lua 就在那份 wasm 里**（mlua + vendored Lua 5.4），离线/纯内网可运行。
   fengari 回退已随 WP10 移除：低于新 EH 门槛的引擎现在连模块都编译不过，页面在下载 wasm 前

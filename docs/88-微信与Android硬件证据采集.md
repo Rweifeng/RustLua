@@ -2,6 +2,12 @@
 
 本文给出现有硬件证据链的**真实设备采集步骤**。在设备、系统版本、工具版本、产物哈希与原始报告齐备之前，`metrics/mobile-evidence.json` 必须保持 `blocked`；不得用软件渲染、模拟器或静态闭包冒充真机通过。
 
+> **分档与到期**：平台结论以 [docs/89](89-平台证据矩阵与真机分档.md) 和
+> `metrics/platform-evidence.json` 为准。E0–E4 分别是产物存在、静态闭包、软件启动、
+> 硬件呈现、真机交互；`devtools-simulator`/`software-adapter` 的 scope 上限是 E2，
+> 只有 `physical-device` 才能到 E4。微信按用户 2026-12-13 裁定采用 DevTools 模拟器口径，
+> 因此登记 `status=ok` 但 `tier=E2`；这不是物理真机通过。Android 仍 `blocked`/E0。
+
 ## 1. 通用规则
 
 1. **先固定产物**：记录发布包/APK 的 SHA256，后续截图、日志、报告都对应同一份哈希。
@@ -104,6 +110,12 @@ Get-FileHash -Algorithm SHA256 <导出的 APK>
 
 ## 5. 当前状态
 
-- WebGL2：已取得本机 GT 1030 / Edge 158 硬件证据，见 `metrics/web-evidence.json`。
-- 微信：缺微信开发者工具与真机运行报告，保持 `blocked`。
-- Android：缺 SDK/NDK/Gradle/cargo-ndk 与连接设备，保持 `blocked`。
+- WebGL2：已登记 E3（本机 headless Edge 159 / Intel Iris Xe 的 boot、`gpu=presented`、
+  `draws=3 tris=2948` 与截图），见 `metrics/web-evidence.json`；CI 托管 runner 仍需
+  自托管 GPU runner 复跑，软件适配器不算硬件证据。
+- 微信：按用户 2026-12-13 裁定采用 DevTools 模拟器口径，`metrics/mobile-evidence.json`
+  为 `ok`、矩阵为 `tier=E2`（`scope=devtools-simulator`）；物理真机的触摸、存档/音频路由、
+  设备性能与分包配额仍未验证，因此**不是** E3/E4。
+- Android：缺 SDK/NDK/Gradle/cargo-ndk 与连接设备，保持 `blocked`/E0。
+- Windows 桌面：本机 RTX 3060 Laptop / Vulkan 已取得 E3（boot/present/2D 与 3D 截图），
+  见 `metrics/desktop-evidence.json`；物理输入与存档（E4）未取证。

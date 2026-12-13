@@ -1,0 +1,159 @@
+{
+  "schema": 1,
+  "comment": "平台能力证据矩阵（M92-06）。matrix 只声明『这个平台最高能算到哪一档』与到期日；细节证据在 source 登记的 evidence 对象里。status=ok 要求 source 也是 ok，且声明的 tier 及其以下各档要求的证据键都在 source 里；blocked 必须带 reason/since/review_by 与非空 evidence；任何平台 review_by 过期一律判红；tier 不得高于 scope 上限（模拟器/软件适配器最高 E2，原生窗口/硬件浏览器/物理真机才到 E4）。默认门是 scripts/verify/check-platform-evidence.mjs --check；本地再跑 --audit-paths 或 check-hardware-evidence-paths.mjs 核对文件与哈希。",
+  "updated": "2026-12-13",
+  "owner": "发布负责人（平台证据裁定）",
+  "tiers": [
+    {
+      "id": "e0",
+      "name": "产物存在",
+      "requires": ["artifact", "artifact_sha256"]
+    },
+    {
+      "id": "e1",
+      "name": "静态或无头闭包",
+      "requires": ["static_report"]
+    },
+    {
+      "id": "e2",
+      "name": "软件适配启动",
+      "requires": ["runtime_report"]
+    },
+    {
+      "id": "e3",
+      "name": "硬件呈现",
+      "requires": ["gpu_report", "screenshot", "screenshot_sha256"]
+    },
+    {
+      "id": "e4",
+      "name": "真机交互",
+      "requires": ["interaction_report", "save_report"]
+    }
+  ],
+  "scopes": {
+    "native-window": {
+      "max_tier": "e4",
+      "name": "原生窗口 + 真实 GPU"
+    },
+    "hardware-browser": {
+      "max_tier": "e4",
+      "name": "真实浏览器 + 硬件 WebGL2"
+    },
+    "physical-device": {
+      "max_tier": "e4",
+      "name": "物理真机"
+    },
+    "devtools-simulator": {
+      "max_tier": "e2",
+      "name": "开发者工具模拟器（不是物理真机）"
+    },
+    "software-adapter": {
+      "max_tier": "e2",
+      "name": "软件适配器 / 无头浏览器（WARP、SwiftShader、Basic Render Driver）"
+    },
+    "none": {
+      "max_tier": "e0",
+      "name": "没有可运行环境"
+    }
+  },
+  "platforms": {
+    "windows": {
+      "status": "ok",
+      "tier": "e3",
+      "scope": "native-window",
+      "since": "2026-12-13",
+      "review_by": "2027-06-30",
+      "owner": "发布负责人（Windows 桌面 GPU 证据）",
+      "source": "metrics/desktop-evidence.json",
+      "evidence": {
+        "registry": "metrics/desktop-evidence.json",
+        "gpu_report": "artifacts/logs/windows/gpu-probe-20261213-205245.log",
+        "runtime_report": "artifacts/logs/windows/pc-pack-20261213-210200.log",
+        "screenshot": "artifacts/logs/windows/pc-pack-client-20261213-210200.png",
+        "screenshot_3d": "artifacts/logs/windows/pc-pack-3d-client-20261213-205800.png"
+      },
+      "result": "本机 Windows 真实窗口 + NVIDIA RTX 3060 Laptop GPU（Vulkan）：打包的 PC 产物启动到 2D 启动场景并按 1280x720 present；同一份 game.exe 用临时 3D 工程启动 demo3d，12 draws / 12 instances；两次运行都以 lifecycle Exited 结束；完整质量门 2026-12-13 读数 verdict=pass exit=0 mode=full steps=48。",
+      "known_limits": "只覆盖这一台 Windows 机器、这一块 RTX 3060 Laptop 与这一个驱动；不构成其他 GPU/驱动的兼容承诺。物理输入与存档/读档（E4）未取证，输入和存档仍只由自动化测试覆盖，因此矩阵停在 E3；3D 截图用临时工程根（junction 到 examples/game_api），不改 tracked 的 project.toml。",
+      "tier_evidence": {
+        "e0": ["executable", "executable_sha256"],
+        "e1": ["static_report"],
+        "e2": ["runtime_report", "full_gate_report"],
+        "e3": ["gpu_report", "screenshot", "screenshot_sha256", "screenshot_3d", "screenshot_3d_sha256"],
+        "e4": ["interaction_report", "save_report"]
+      }
+    },
+    "webgl2": {
+      "status": "ok",
+      "tier": "e3",
+      "scope": "hardware-browser",
+      "since": "2026-12-11",
+      "review_by": "2027-06-30",
+      "owner": "发布负责人（硬件 WebGL2 证据）",
+      "source": "metrics/web-evidence.json",
+      "evidence": {
+        "registry": "metrics/web-evidence.json",
+        "runtime_report": "artifacts/logs/webgl/bundle-summary-20261213-211928.json",
+        "screenshot": "artifacts/logs/webgl/hardware-shot-20261213-2125.png",
+        "capability_probe": "artifacts/logs/windows/webgl-renderer-probe.html"
+      },
+      "result": "本机 headless Edge 159 的 WebGL2 硬件路径取得 boot=ok、gpu=presented frames=120、draw_calls=3 / triangles=2948、textures=1/1 与人工核验截图；wasm 8166.1KB，托管 runner 仍需自托管 GPU runner 复跑。",
+      "known_limits": "只有一次本机浏览器/GPU 组合的产物层证据（headless Edge 默认 Intel Iris Xe / ANGLE D3D11，不是 RTX 3060）；CI 托管 runner 无 GPU 时必须显式 blocked/跳过，不得把软件适配器（SwiftShader/WARP/Basic Render Driver）读成硬件呈现。B8 之后旧 JS 世界的 scene-verify 与 L3 API contract 门标记 unavailable；本轮用 -NoSceneVerify 只验 boot + GPU present + 截图。",
+      "tier_evidence": {
+        "e0": ["bundle", "bundle_sha256"],
+        "e1": ["log", "capability_probe"],
+        "e2": ["runtime_report"],
+        "e3": ["webgl2_renderer", "screenshot", "screenshot_sha256"],
+        "e4": ["interaction_report", "save_report"]
+      }
+    },
+    "wechat": {
+      "status": "ok",
+      "tier": "e2",
+      "scope": "devtools-simulator",
+      "since": "2026-12-13",
+      "review_by": "2027-03-31",
+      "owner": "发布负责人（微信真机与工具链决策）",
+      "source": "metrics/mobile-evidence.json",
+      "source_platform": "wechat",
+      "evidence": {
+        "registry": "metrics/mobile-evidence.json",
+        "bundle": "examples/game_api/builds/wechat-minigame/launcher/pack-wasm/game_web_bg.wasm",
+        "runtime_report": "artifacts/logs/wechat/devtools-runtime-20261213-195620.json",
+        "devtools_screenshot": "artifacts/logs/wechat/devtools-game-final3-20261213.png"
+      },
+      "result": "微信开发者工具 2.02.2608070 / 基础库 2.32.3 的模拟器完成 boot、API Showcase → 2D Core 场景切换、键盘输入与真实绘制；wasm 哈希与发布包一致。",
+      "known_limits": "按用户 2026-12-13 裁定采用 DevTools 模拟器口径，**不是物理真机**：触摸、真机存档/音频路由、设备 GPU/性能与真机分包配额都未验证，因此最高只到 E2。要升 E3/E4，需要真实手机型号 + 对应 runtime_report 与交互/存档证据。",
+      "tier_evidence": {
+        "e0": ["device", "bundle", "bundle_sha256"],
+        "e1": ["static_report", "environment_probe"],
+        "e2": ["runtime_report"],
+        "e3": ["gpu_report", "screenshot", "screenshot_sha256"],
+        "e4": ["interaction_report", "save_report"]
+      }
+    },
+    "android": {
+      "status": "blocked",
+      "tier": "e0",
+      "scope": "none",
+      "since": "2026-12-10",
+      "review_by": "2027-03-31",
+      "owner": "发布负责人（Android 工具链与真机决策）",
+      "reason": "本机缺 Android SDK/NDK、Gradle 与 cargo-ndk；LDPlayer adb 可用但无连接设备，APK 构建和真机安装运行均未验证。",
+      "source": "metrics/mobile-evidence.json",
+      "source_platform": "android",
+      "evidence": {
+        "registry": "metrics/mobile-evidence.json",
+        "environment_probe": "metrics/mobile-evidence/android-environment-20261211.md"
+      },
+      "result": "未构建 APK、未安装、未启动；只有环境探针。",
+      "known_limits": "缺 SDK/NDK、Gradle、cargo-ndk 与连接设备；不得用模拟器、WARP 或静态闭包冒充 arm64-v8a 真机通过。",
+      "tier_evidence": {
+        "e0": ["environment_probe"],
+        "e1": ["static_report"],
+        "e2": ["runtime_report"],
+        "e3": ["gpu_report", "screenshot", "screenshot_sha256"],
+        "e4": ["interaction_report", "save_report"]
+      }
+    }
+  }
+}

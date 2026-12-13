@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "comment": "Windows 桌面原生运行时证据登记（M92-06）。status=ok 必须给齐 executable/static/runtime/gpu/screenshot 证据；scope=native-window 只证明本机真实窗口 + 真实 GPU 的启动、present、2D/3D 截图与干净退出，不把合成输入或自动化测试读成真机交互（E4）。本地路径/哈希用 scripts/verify/check-hardware-evidence-paths.mjs 复核。",
+  "updated": "2026-12-13",
+  "owner": "发布负责人（Windows 桌面 GPU 证据）",
+  "status": "ok",
+  "scope": "native-window",
+  "evidence": {
+    "executable": "examples/game_api/builds/pc/game.exe",
+    "executable_sha256": "11aafc542afe91e84830c8748de38b956bd816f46b5113ea47fb27a454b5de96",
+    "static_report": "examples/game_api/builds/pc/release-manifest.json",
+    "static_report_sha256": "47977f882efb5b536ff56e0252938ba0e3d1ce05db74c485ab0063040c571bd3",
+    "full_gate_report": "artifacts/logs/quality/verify-20261213-091615.log",
+    "full_gate_report_sha256": "c91e4e36e5161d01c4fcfc2d804eaf1579dd31c365e2045c7b8137af1592f651",
+    "gpu_report": "artifacts/logs/windows/gpu-probe-20261213-205245.log",
+    "gpu_report_sha256": "c2c00f2367d0d66993b1580578f8ca9ccf2da3b1544926ce597d8d2d47e565e3",
+    "runtime_report": "artifacts/logs/windows/pc-pack-20261213-210200.log",
+    "runtime_report_sha256": "5a061d056ec74ea94dbf6e562a45b24b5c876e717622cd543a52907c28b7e4e0",
+    "screenshot": "artifacts/logs/windows/pc-pack-client-20261213-210200.png",
+    "screenshot_sha256": "de7aca916539dee8db4a6ac36dfc02f4838a6f5d1f0bb1ba4915d6dfaf1a898e",
+    "screenshot_3d": "artifacts/logs/windows/pc-pack-3d-client-20261213-205800.png",
+    "screenshot_3d_sha256": "dedf5c1b8fef91ce199847d054ee1c75e8c75490e5731fba868112d6e2e1180b",
+    "screenshot_3d_report": "artifacts/logs/windows/pc-pack-3d-20261213-205800.log",
+    "screenshot_3d_report_sha256": "79b3b50d1a20d193626422a3c21fb11ce6dfb72a2413043e3cccd73de05b7e3a",
+    "frame_profile": "artifacts/logs/windows/frame-profile-20261213-205306.json",
+    "frame_profile_sha256": "0e0284db7ffe884d53edb902ec3a6e3c44052f4db11dbc1d18f1d2a6171907fe",
+    "result": "GPU probe enumerates 8 adapters and picks NVIDIA GeForce RTX 3060 Laptop GPU / Vulkan (driver 616.92) by default; packaged PC build boots examples/game_api, presents at 1280x720 (Bgra8UnormSrgb/Mailbox, gpu_timestamp=true), renders the 2D startup scene; the same packaged executable renders demo3d at 1280x720 with 12 draws / 12 instances; both runs end with lifecycle Exited.",
+    "known_limits": "Only this Windows machine (RTX 3060 Laptop + Intel Iris Xe) and this driver were exercised; no other GPU/driver combination is claimed. Real physical input and save/load (E4) are not claimed: scene switch/input/save are covered by automated tests only, so the matrix stays at E3. The 3D shot uses a temp project root (junctions to examples/game_api) so the packaged executable can start demo3d without editing the tracked project.toml."
+  }
+}

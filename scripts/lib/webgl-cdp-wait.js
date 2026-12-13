@@ -571,8 +571,34 @@ async function main() {
             if (r && r.result && typeof r.result.value === 'string' && r.result.value) dom = r.result.value;
           } catch (e) { /* 保持落定那一份 DOM */ }
         }
-        fs.writeFileSync(outFile, dom, 'utf8');
         await captureShot(send, shotFile, shotUnderFile);
+        // 截图之后再取一次 DOM：`captureShot` 会等 `data-rustlua-gpu=presented`，而
+        // boot 落定瞬间取到的 DOM 可能还停在 `textures_done=…`（状态属性随后被渲染
+        // 循环覆盖）。`verify-webgl-bundle.ps1 -Gpu2d` 断言的是 presented，dump 必须
+        // 与截图同一时刻，否则会拿旧读数判红（2026-12-13 WebGL 证据重取时实测）。
+        // 即使这次没要截图，也先等 GPU 宿主进入 presented；纯 Canvas2D 页面的属性
+        // 为空/不存在，循环立即退出，不改变旧路径的等待时长。
+        const gpuDumpDeadline = Date.now() + 15000;
+        while (Date.now() < gpuDumpDeadline) {
+          let state = '';
+          try {
+            const r = await send('Runtime.evaluate', {
+              expression: 'document.body ? (document.body.getAttribute("data-rustlua-gpu") || "") : ""',
+              returnByValue: true,
+            });
+            state = r && r.result && typeof r.result.value === 'string' ? r.result.value : '';
+          } catch (e) { /* 页面可能在忙，下一轮再试 */ }
+          if (!state || state.startsWith('presented')) break;
+          await sleep(200);
+        }
+        try {
+          const r = await send('Runtime.evaluate', {
+            expression: 'document.body ? document.body.outerHTML : ""',
+            returnByValue: true,
+          });
+          if (r && r.result && typeof r.result.value === 'string' && r.result.value) dom = r.result.value;
+        } catch (e) { /* 保留落定那一份 DOM */ }
+        fs.writeFileSync(outFile, dom, 'utf8');
         if (keyProbe) await runKeyProbe(send);
 if (pointerProbe) await runPointerProbe(send);
         // 存档槽探针放在最后：它不改页面状态，也不影响截图/按键读数。

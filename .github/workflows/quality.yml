@@ -152,6 +152,15 @@ jobs:
           node scripts/verify/check-hardware-evidence-policy.mjs --check
           node scripts/verify/check-hardware-evidence-policy.mjs --self-test
 
+      # M92-06：E0–E4 平台证据矩阵。status=ok 必须给齐声明 tier 及以下证据键，
+      # tier 不得高于 scope 上限（模拟器/软件适配器最高 E2），blocked 必须带原因，
+      # review_by 到期后 ok/blocked 都判红。零依赖、秒级。
+      - name: Platform evidence matrix
+        working-directory: ${{ github.workspace }}
+        run: |
+          node scripts/verify/check-platform-evidence.mjs --check
+          node scripts/verify/check-platform-evidence.mjs --self-test
+
   # 供应链安全门（P2-01）：工具版本固定，缺工具/网络失败必须判红或显式 blocked。
   # 与 release.yml 的 security 步骤共用同一入口 check-security.ps1，避免"本地一套、CI 一套"。
   # 依赖先 cargo check：fork-sync 报告要读 registry/src 里的上游源码，只 fetch 不够。

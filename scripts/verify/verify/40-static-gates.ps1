@@ -80,8 +80,17 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
     Write-Step "Hardware evidence policy (WebGL2 / WeChat / Android)"
     Invoke-Checked node @((Join-Path $projectRoot "scripts/verify/check-hardware-evidence-policy.mjs"), "--check")
     Invoke-Checked node @((Join-Path $projectRoot "scripts/verify/check-hardware-evidence-policy.mjs"), "--self-test")
+    #   ⑨ 平台证据矩阵（M92-06）：把 WebGL2 / 微信 / Android / Windows 放进同一张 E0–E4
+    #      分档表，并给每档一个到期日。它拦的是"有产物就算平台通过""模拟器写成真机""一次
+    #      取证永远绿"三种假绿：tier 不得高于 scope 上限，ok 必须给齐该档及以下证据键，
+    #      blocked 必须带原因，review_by 到期后 ok/blocked 都判红。
+    #      本地持有 artifacts/ 时再跑 `check-platform-evidence.mjs --audit-paths` 或
+    #      `check-hardware-evidence-paths.mjs` 核对文件与 SHA256（CI checkout 没有这些文件）。
+    Write-Step "Platform evidence matrix (E0-E4 tiers / expiry)"
+    Invoke-Checked node @((Join-Path $projectRoot "scripts/verify/check-platform-evidence.mjs"), "--check")
+    Invoke-Checked node @((Join-Path $projectRoot "scripts/verify/check-platform-evidence.mjs"), "--self-test")
 } else {
-    Write-Host "  [SKIP] 未找到 node：Lua API 文档桩门、微信资源路由门、wasm 兜底通道门、固定时间步门、输入键表门、flaky skip 账本门、Web 证据受限登记门与硬件证据链门未运行（不是通过）" -ForegroundColor Yellow
+    Write-Host "  [SKIP] 未找到 node：Lua API 文档桩门、微信资源路由门、wasm 兜底通道门、固定时间步门、输入键表门、flaky skip 账本门、Web 证据受限登记门、硬件证据链门与平台证据矩阵门未运行（不是通过）" -ForegroundColor Yellow
 }
 
 # M92-04 阶段 5：发布制品清单门自身的正反例（不需要产物、秒级）。

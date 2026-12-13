@@ -11,6 +11,10 @@ AI 驱动开发模式的任务承载目录，与[项目章程](../docs/00-projec
   closure 10 例、release-atomic 4 例、manifest 自测 5 例、`package.ps1 -SelfTest` 两轮；
   WebGL/微信运行时与真实签名按边界移交 M92-06/发布流程。**2026-12-13 已补完整门**
   （`verdict=pass exit=0 mode=full steps=48 head=a2ed6d25`）。
+- **2026-12-13 归档 M92-06**：平台证据矩阵（E0–E4/scope 上限/到期日）+ Windows E3、WebGL2 E3、
+  微信 E2（DevTools 模拟器口径）、Android blocked E0；新增 `metrics/platform-evidence.json`、
+  `metrics/desktop-evidence.json`、`check-platform-evidence.mjs`，本地路径/哈希审计与自测通过。
+  物理真机（微信 E3/E4、Android、Windows E4）未取证，保持如实档位，见 `done/M92-06` §归档记录。
 - **2026-12-13 归档 M92-01 / M92-02**：运行时场景契约与编辑器制作工作流两包收口。此前唯一
   未跑完的 GPU 整包与完整 `verify.ps1` 已以 `verdict=pass exit=0 mode=full steps=48
   duration_s=8411 head=a2ed6d25 tree=clean` 通过：GPU `342 passed / 0 failed`（7233.82s）、
