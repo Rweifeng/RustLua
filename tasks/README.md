@@ -20,6 +20,10 @@ AI 驱动开发模式的任务承载目录，与[项目章程](../docs/00-projec
   duration_s=8411 head=a2ed6d25 tree=clean` 通过：GPU `342 passed / 0 failed`（7233.82s）、
   编辑器 GUI smoke `cases=65 failed=0`、性能基线 `scenarios=37 failed=0`。两包各自的
   §未完成项 已改写为"完整门已通过"，只保留契约/编辑器侧的书面限制。
+- **2026-12-13 归档 M92-03**：Lua 生产力/调试/热重载收口。API 分级与弃用契约、生命周期与
+  切场景、跨文件原子热重载、调试器断点/调用栈/单步、LuaLS/文档/示例同源门均有定向证据；
+  原登记的 GPU 整包与完整 `verify.ps1` 缺口已由同一完整门补齐（GPU 342/0、GUI smoke 65/0、
+  perf 37/0）。release 构建与覆盖率/基准是该门的可选证据模式，未跑，不属本任务验收项。
 - `plan/`：待做任务（BACKLOG）的计划目录，按 `M<里程碑>-<序号>-<简述>.md` 命名；AI 开始实现前必须先从此目录认领任务，并按[任务生命周期](../docs/00-project-charter.md#91-任务生命周期)推进。
 - **2026-12-10 归档 M89-01**：shader 平台 feature 配置与构造/预处理契约测试漂移已收口；定向测试、原生/wasm 编译、Clippy、Quick 门、WARP GPU 单线程 337/337 与完整总门均通过。
 - **2026-12-10 归档 M89-02**：Spine PMA 预乘混合与发布 `data/` 只读数据闭环已收口；PMA/straight 像素对照、assetc 目录与容器回归、PC/WebGL/微信静态产物闭环通过。微信真机/runtime 与硬件 WebGL2 证据仍待补。
