@@ -1,16 +1,20 @@
 {
   "schema": 1,
-  "comment": "微信/Android 真机运行时证据登记（M90-02）。status=ok 必须给 required_evidence 的每一项；status=blocked 必须带 reason/since/review_by，过期仍 blocked 由 check-hardware-evidence-policy.mjs 判红。WebGL2 继续由 metrics/web-evidence.json 单独登记，同一门统一裁定。",
-  "updated": "2026-12-11",
+  "comment": "微信/Android 运行时证据登记（M90-02）。status=ok 必须给 required_evidence 的每一项；若微信按用户裁定采用 DevTools 模拟器口径，必须在 evidence/scope 写明 devtools-simulator 与 known_limits，不得冒充物理真机。status=blocked 必须带 reason/since/review_by，过期仍 blocked 由 check-hardware-evidence-policy.mjs 判红。WebGL2 继续由 metrics/web-evidence.json 单独登记，同一门统一裁定。",
+  "updated": "2026-12-13",
   "owner": "发布负责人（真机与工具链决策）",
   "platforms": {
     "wechat": {
-      "status": "blocked",
-      "reason": "微信开发者工具 2.02.2608070 模拟器已通过 boot、场景切换、键盘输入与渲染（API Showcase → 2D Core，见 evidence.devtools_runtime）；物理真机上的触摸/存档/音频/性能仍未验收，故仍按真机口径保持 blocked。",
-      "since": "2026-12-10",
-      "review_by": "2027-03-31",
+      "status": "ok",
+      "scope": "devtools-simulator",
+      "known_limits": "按用户 2026-12-13 裁定，采用微信开发者工具模拟器作为本项验收口径；物理真机的触摸、存档、音频路由与设备性能仍未验证。",
       "required_evidence": ["device", "os", "wechat_version", "bundle_sha256", "runtime_report"],
       "evidence": {
+        "device": "WeChat DevTools 2.02.2608070 simulator (iPhone 12/13 Pro preset)",
+        "os": "Windows 10.0.26300",
+        "wechat_version": "微信开发者工具 2.02.2608070 / 基础库 2.32.3",
+        "bundle_sha256": "ac08f1afe26ba505928f8cc6e03fd07cf3329023a3298a0d8186e32dd5eb17d5",
+        "runtime_report": "artifacts/logs/wechat/devtools-runtime-20261213-195620.json",
         "static_report": "artifacts/logs/quality/verify-20261210-234430.log",
         "environment_probe": "metrics/mobile-evidence/wechat-environment-20261211.md",
         "devtools_runtime": "artifacts/logs/wechat/devtools-runtime-20261213-195620.json",

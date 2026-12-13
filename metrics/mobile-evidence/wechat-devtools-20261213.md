@@ -27,10 +27,17 @@
 | 发布清单 | `release-manifest.json` sha256 `9941d9fa29885673a33b4ef05dffeb114c8b45ceb660894b1384527750849b73` |
 | 聚合报告 | `artifacts/logs/wechat/devtools-runtime-20261213-195620.json` |
 
-## 边界（为什么登记仍为 blocked）
+## 验收口径与边界
 
-这是 **DevTools 模拟器**，不是物理手机：触摸事件、真机存档/音频路由、设备 GPU/性能、
-真机分包加载配额都没有在本轮验证。`metrics/mobile-evidence.json` 的 wechat 条目因此
-保留 `status=blocked`，但 `reason` 与 `evidence` 已更新为“模拟器已过、真机待补”。
-要翻成 `ok`，需要把 `required_evidence` 的 `device` 换成真实手机型号，并补
-`os`/`wechat_version`/`bundle_sha256`/`runtime_report` 四项真机读数。
+按用户 2026-12-13 的裁定，本项采用 **微信开发者工具模拟器**作为验收口径，因此
+`metrics/mobile-evidence.json` 的 wechat 条目为：
+
+- `status: ok`
+- `scope: devtools-simulator`
+- `device: WeChat DevTools 2.02.2608070 simulator (iPhone 12/13 Pro preset)`
+- `wechat_version: 2.02.2608070 / 基础库 2.32.3`
+- `bundle_sha256` 与 `runtime_report` 指向本轮 wasm 与聚合报告
+
+**这不是物理真机证据**：触摸事件、真机存档/音频路由、设备 GPU/性能、真机分包加载配额
+仍未验证，已写进 `known_limits`。若后续需要真机口径，用 DevTools 的“真机调试”生成二维码，
+手机扫码后补 `device=真实机型` 与对应 `runtime_report` 即可，不需要改本条的机器门结构。
