@@ -6,13 +6,18 @@
   "platforms": {
     "wechat": {
       "status": "blocked",
-      "reason": "当前只有发布包静态闭包与 Node harness 证据；本机未安装微信开发者工具，微信真机上的 boot、场景切换、输入、绘制与存档尚未验收。",
+      "reason": "微信开发者工具 2.02.2608070 模拟器已通过 boot、场景切换、键盘输入与渲染（API Showcase → 2D Core，见 evidence.devtools_runtime）；物理真机上的触摸/存档/音频/性能仍未验收，故仍按真机口径保持 blocked。",
       "since": "2026-12-10",
       "review_by": "2027-03-31",
       "required_evidence": ["device", "os", "wechat_version", "bundle_sha256", "runtime_report"],
       "evidence": {
         "static_report": "artifacts/logs/quality/verify-20261210-234430.log",
-        "environment_probe": "metrics/mobile-evidence/wechat-environment-20261211.md"
+        "environment_probe": "metrics/mobile-evidence/wechat-environment-20261211.md",
+        "devtools_runtime": "artifacts/logs/wechat/devtools-runtime-20261213-195620.json",
+        "devtools_note": "metrics/mobile-evidence/wechat-devtools-20261213.md",
+        "devtools_screenshot": "artifacts/logs/wechat/devtools-game-final3-20261213.png",
+        "devtools_input_screenshot": "artifacts/logs/wechat/devtools-game-input-20261213-2000.png",
+        "devtools_compile_log": "C:/Users/11418/AppData/Local/微信开发者工具/User Data/2ca4252ffa87560ea1fd48b913e45179/WeappLog/logs/2026-12-13-19-51-11-390.log"
       }
     },
     "android": {
