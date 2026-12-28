@@ -30,7 +30,8 @@ use rustlua_scene::scene::SceneEntityId;
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// 一个 smoke 用例的判定结果。
@@ -156,6 +157,25 @@ impl GuiSmoke {
     pub(crate) fn idle(&mut self, frames: usize) {
         for _ in 0..frames {
             self.frame();
+        }
+    }
+
+    /// 等一个**后台任务**（导入工程 / 资源扫描）落地。
+    ///
+    /// 合成帧不消耗墙钟时间：`idle(240)` 在纯 CPU 下几十毫秒就跑完，而 worker 线程要
+    /// `open_project` + `ResourceBrowserState::refresh` 才写回 `Finished`。固定帧数循环会在
+    /// 结果到达之前就用完帧数，让"重开工程"这类用例假红（首次导入还会被 `GuiSmoke::new`
+    /// 初始的 `project_loaded=true` 掩盖，只有关闭工程后重开才暴露）。
+    /// 真实 60fps 下 240 帧约 4 秒，这里按墙钟时间推进、每帧让出 1ms，恢复原本想模拟的
+    /// 条件。**不放宽任何断言**：超时后调用方仍按当前状态判定，该红还是红。
+    pub(crate) fn idle_until(&mut self, timeout: Duration, done: impl Fn(&Self) -> bool) {
+        let start = Instant::now();
+        while start.elapsed() < timeout {
+            self.frame();
+            if done(self) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(1));
         }
     }
 
@@ -1855,12 +1875,7 @@ fn case_reopen_project() -> Vec<Check> {
     let import = |smoke: &mut GuiSmoke| {
         smoke.app.import_path = smoke.root.to_string_lossy().into_owned();
         smoke.app.start_import();
-        for _ in 0..240 {
-            smoke.idle(1);
-            if smoke.app.project_loaded {
-                break;
-            }
-        }
+        smoke.idle_until(Duration::from_secs(5), |s| s.app.project_loaded);
         // 导入完成可能带出"尚未创建场景"之类的后续状态；工程开没开以 `project.root` 为准。
         let loaded_root = smoke.app.project.root.clone();
         let canonical = |path: &std::path::Path| {
@@ -1942,15 +1957,11 @@ fn case_recent_projects() -> Vec<Check> {
     );
     smoke.app.import_path = project_root.to_string_lossy().into_owned();
     smoke.app.start_import();
-    for _ in 0..240 {
-        smoke.idle(1);
-        if smoke.app.project_loaded
-            && std::fs::canonicalize(&smoke.app.project.root).ok()
+    smoke.idle_until(Duration::from_secs(5), |s| {
+        s.app.project_loaded
+            && std::fs::canonicalize(&s.app.project.root).ok()
                 == std::fs::canonicalize(&project_root).ok()
-        {
-            break;
-        }
-    }
+    });
 
     let canonical =
         |path: &std::path::Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -1980,14 +1991,9 @@ fn case_recent_projects() -> Vec<Check> {
                 .resolve_pending_change(&smoke.ctx, crate::actions::PendingDecision::Discard);
             smoke.idle(1);
         }
-        for _ in 0..240 {
-            if smoke.app.project_loaded
-                && canonical(&smoke.app.project.root) == canonical(&project_root)
-            {
-                break;
-            }
-            smoke.idle(1);
-        }
+        smoke.idle_until(Duration::from_secs(5), |s| {
+            s.app.project_loaded && canonical(&s.app.project.root) == canonical(&project_root)
+        });
         checks.push(Check::new(
             "lifecycle/recent_project_reopens",
             smoke.app.project_loaded
