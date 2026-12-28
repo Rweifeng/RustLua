@@ -101,6 +101,11 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
             result.set("b", panel.color[2])?;
             result.set("a", panel.color[3])?;
             result.set("visible", panel.visible)?;
+            result.set("anchor_x", panel.placement.anchor[0])?;
+            result.set("anchor_y", panel.placement.anchor[1])?;
+            result.set("space", panel.placement.space.as_str())?;
+            result.set("layer", panel.placement.layer)?;
+            result.set("order", panel.placement.order)?;
             Ok(Some(result))
         })?,
     )?;
@@ -134,8 +139,7 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
                         size: [width, height],
                         color,
                         visible: true,
-                        space: crate::ui::UiLayoutSpace::Screen,
-                        anchor: [0.0, 0.0],
+                        placement: crate::ui::DynamicUiPlacement::default(),
                         shape: 0,
                     },
                 );
@@ -159,8 +163,7 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
                         size: [radius * 2.0, radius * 2.0],
                         color,
                         visible: true,
-                        space: crate::ui::UiLayoutSpace::Screen,
-                        anchor: [0.0, 0.0],
+                        placement: crate::ui::DynamicUiPlacement::default(),
                         shape: 1,
                     },
                 );
@@ -207,8 +210,7 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
                         // `ui.image` 的 Lua 签名里没有 alpha 参（第 10 参是 slice），
                         // 这批不动那条 API：动态图片仍恒不透明，alpha 只服务实体层 `Image`。
                         alpha: 1.0,
-                        space: crate::ui::UiLayoutSpace::Screen,
-                        anchor: [0.0, 0.0],
+                        placement: crate::ui::DynamicUiPlacement::default(),
                         nine_slice,
                         nine_slice_dest,
                     },
@@ -243,6 +245,11 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
                     .nine_slice
                     .map(|s| format!("{},{},{},{}", s[0], s[1], s[2], s[3])),
             )?;
+            result.set("anchor_x", image.placement.anchor[0])?;
+            result.set("anchor_y", image.placement.anchor[1])?;
+            result.set("space", image.placement.space.as_str())?;
+            result.set("layer", image.placement.layer)?;
+            result.set("order", image.placement.order)?;
             Ok(Some(result))
         })?,
     )?;
@@ -285,8 +292,7 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
                             };
                             cell_count
                         ],
-                        space: crate::ui::UiLayoutSpace::Screen,
-                        anchor: [0.0, 0.0],
+                        placement: crate::ui::DynamicUiPlacement::default(),
                     },
                 );
                 Ok(())
@@ -379,8 +385,7 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
                         size: [width, height],
                         color: [0.08, 0.09, 0.12, 0.94],
                         visible: true,
-                        space: crate::ui::UiLayoutSpace::Screen,
-                        anchor: [0.0, 0.0],
+                        placement: crate::ui::DynamicUiPlacement::default(),
                         shape: 0,
                     },
                 );
@@ -392,6 +397,8 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
                         position: [x + 8.0, y + 4.0],
                         scale: 1.0,
                         font_size: Some(14.0),
+                        align: crate::ui::TextAlign::Left,
+                        placement: crate::ui::DynamicUiPlacement::default(),
                     },
                 );
                 Ok(())
@@ -428,8 +435,7 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
                         size: [width, height],
                         color: [0.12, 0.13, 0.17, 0.96],
                         visible: true,
-                        space: crate::ui::UiLayoutSpace::Screen,
-                        anchor: [0.0, 0.0],
+                        placement: crate::ui::DynamicUiPlacement::default(),
                         shape: 0,
                     },
                 );
@@ -441,6 +447,8 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
                         position: [x + 12.0, y + 8.0],
                         scale: 1.0,
                         font_size: Some(20.0),
+                        align: crate::ui::TextAlign::Left,
+                        placement: crate::ui::DynamicUiPlacement::default(),
                     },
                 );
                 Ok(())

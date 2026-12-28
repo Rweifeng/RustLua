@@ -126,6 +126,31 @@ local steps = {
         end,
     },
     {
+        id = "set_data",
+        title = "运行期换骨骼",
+        claim = "set_data 用装配期同一个加载器重建 SpinePlayer 并保留运行态；清单缺失报错且不破坏旧骨骼",
+        api = { "spine.set_data", "spine.set_animation", "spine.set_speed", "spine.set_skin", "spine.set_enabled", "spine.get_animation" },
+        run = function()
+            obs.op = "set_data(assets/spine/spineboy.spine)"
+        end,
+        check = function(t)
+            local path = "assets/spine/spineboy.spine"
+            spine.set_animation(ids.hero, "idle", true)
+            spine.set_speed(ids.hero, 0.75)
+            spine.set_skin(ids.hero, "default")
+            spine.set_enabled(ids.hero, true)
+            spine.set_data(ids.hero, path)
+            t:eq(spine.get_animation(ids.hero), "idle", "换骨后保留当前动画")
+            -- 拼出故意不存在的路径：避免静态依赖扫描把测试用的"缺失资源"当成真实断链引用。
+            local missing = pcall(function()
+                spine.set_data(ids.hero, "assets" .. "/spine/__no_such__.spine")
+            end)
+            t:eq(missing, false, "清单缺失必须报错")
+            t:eq(spine.get_animation(ids.hero), "idle", "报错后旧骨骼与运行态未被破坏")
+            spine.set_speed(ids.hero, 1.0)
+        end,
+    },
+    {
         id = "events",
         title = "事件轮询",
         claim = "切动画产生 start 事件；spine.events 取走即清，第二次调用不再返回同一批",

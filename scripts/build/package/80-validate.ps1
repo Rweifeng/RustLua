@@ -271,15 +271,18 @@
         # 读基线而不是写死数字：API 表演进时基线会先红（快照门），这里跟着基线走。
         $surfaceLine = $packCheck.Output | Where-Object { $_ -match "^lua_api_surface " } | Select-Object -First 1
         if (-not $surfaceLine) { throw "Release package check did not report lua_api_surface." }
-        if ($ApiDimension -eq "2d") {
-            $baselinePath = Join-Path $workspaceRoot "engine\crates\rustlua-scripting\src\api_surface_snapshot\lua_api_surface_2d.json"
-            $baseline = Get-Content -LiteralPath $baselinePath -Raw -Encoding UTF8 | ConvertFrom-Json
-            $expectedTables = @($baseline.tables).Count
-            $expectedFuncs = ($baseline.tables | ForEach-Object { @($_.funcs).Count } | Measure-Object -Sum).Sum
-            $expected = "lua_api_surface tables=$expectedTables funcs=$expectedFuncs"
-            if ($surfaceLine.Trim() -ne $expected) {
-                throw "2D release API surface mismatch: expected '$expected', got '$($surfaceLine.Trim())'"
-            }
+        # 两个维度都要比对基线：3D 面同样会随 API 表演进而变化。此前只对 2D 做了断言，
+        # 于是 `-SkipBuild` 复用一份过期 release game.exe 时，`--check`（纯静态、不执行 Lua）
+        # 照样通过，直到玩家双击才在 on_create 里报 `attempt to call a nil value (field 'layer')`
+        # （2026-12-28 实测）。读基线而不是写死数字：API 表演进时快照门先红，这里跟着基线走。
+        $baselineName = if ($ApiDimension -eq "2d") { "lua_api_surface_2d.json" } else { "lua_api_surface.json" }
+        $baselinePath = Join-Path $workspaceRoot "engine\crates\rustlua-scripting\src\api_surface_snapshot\$baselineName"
+        $baseline = Get-Content -LiteralPath $baselinePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $expectedTables = @($baseline.tables).Count
+        $expectedFuncs = ($baseline.tables | ForEach-Object { @($_.funcs).Count } | Measure-Object -Sum).Sum
+        $expected = "lua_api_surface tables=$expectedTables funcs=$expectedFuncs"
+        if ($surfaceLine.Trim() -ne $expected) {
+            throw "$ApiDimension release API surface mismatch: expected '$expected', got '$($surfaceLine.Trim())'. 发布包的 game.exe 可能仍是旧构建（-SkipBuild 复用了过期 release artifact）；请不带 -SkipBuild 重新构建 release runner。"
         }
         Write-Host "Release package API surface: $surfaceLine (api=$ApiDimension)" -ForegroundColor DarkGray
     }

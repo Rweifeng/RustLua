@@ -96,6 +96,7 @@ mod animation_player;
 mod camera_physics;
 mod character;
 mod custom_fonts;
+mod dynamic_ui;
 mod frame_extraction;
 mod frame_ledger;
 mod frame_view;

@@ -473,6 +473,32 @@ impl super::RuntimeScene {
         Some((mesh.size, mesh.pixel_bounds()))
     }
 
+    /// 动态 UI 文本水平对齐的度量：与 `push_ui_text` 的 hinted → vector → SDF/位图
+    /// 判定顺序逐字一致，因此 `ui.text_at(..., "center"/"right")` 的落点与
+    /// `ui.measure_text` 同口径，不会因切换字体档位而错位（G05）。
+    pub(crate) fn measure_dynamic_ui_text(
+        &mut self,
+        config: TextExtractConfig,
+        text: &str,
+        scale: f32,
+    ) -> f32 {
+        let style = TextStyle {
+            scale,
+            ..Default::default()
+        };
+        if self.should_render_hinted(config, None)
+            && let Some(measured) = self.measure_hinted_text_styled(config, text, style, "")
+        {
+            return measured.0[0];
+        }
+        if self.should_render_vector(config, None, scale, text.chars().count())
+            && let Some(measured) = self.measure_vector_text_styled(text, style, "")
+        {
+            return measured.0[0];
+        }
+        self.measure_ui_text_styled(text, style).0[0]
+    }
+
     /// 世界空间文字（WP4）：把实体的世界位置投影到屏幕后，走与屏幕文字**完全相同**的
     /// 字形管线（含 vector / SDF 两种模式与自定义字体）。
     ///

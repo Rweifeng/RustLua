@@ -1,6 +1,6 @@
 # Lua 模块 `spine`
 
-> 运行期 API 面基线里本模块有 10 个函数。本页由 `scripts/docgen/gen-lua-api-docs.js` 生成：
+> 运行期 API 面基线里本模块有 11 个函数。本页由 `scripts/docgen/gen-lua-api-docs.js` 生成：
 > **函数清单与标题里的签名**不要手改；在每个小节里把
 > `TODO(文档桩)` 换成真实说明即可，再生成会保留已补的内容。
 
@@ -70,6 +70,20 @@
 - 返回：无。
 - 失败：动画名不存在时抛错（不做"忽略并继续播旧的"这种静默回退）；实体没有骨架时抛错。
 - 示例：`spine.set_animation(id, "attack", false)`
+
+## `spine.set_data(id: i64, path: String)`
+
+> 绑定：`engine/crates/rustlua-spine/src/spine_lua.rs:145`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+运行期替换实体上的 Spine 骨骼资源（G01）：用于按出战名单给槽位换不同角色的骨骼，
+而不是为每种阵容预生成整张场景。与 `.scene` 装配共用 `rustlua_spine::loader::load_spine_player`，
+并沿用当前实体的运行态 `animation/skin/speed/scale/z/looped/enabled/sorting_layer/order`。
+新骨架先完整加载成功再替换 ECS `SpinePlayer`，失败时抛错且不改动旧骨骼（不静默回退）。
+
+- 参数：`id` — 实体 id；`path` — 相对工程根的 `.spine` 清单路径（如 `assets/spine/spineboy.spine`）。
+- 返回：无；成功时实体上的 `SpineSkeleton` 已指向新骨骼，运行态参数保留。
+- 失败：实体不存在、实体没有 `SpineSkeleton`、路径为空、未设置工程根、清单/骨骼/图集读不到或非法时抛 `api_error`；新骨骼缺少当前 `animation`/`skin` 名时也抛错，不会静默丢掉运行态。
+- 示例：`spine.set_data(hero_id, "assets/spine/spinegirl.spine"); spine.set_animation(hero_id, "idle", true)`
 
 ## `spine.set_enabled(id: i64, enabled: bool)`
 

@@ -5,6 +5,7 @@
 //!
 //! 模块职责：
 //! - [`model`]：中性数据模型（渲染输出、清单、组件载荷、事件）。
+//! - [`loader`]：`.spine` 清单 → `SpinePlayer` 的唯一加载实现（装配与运行期换骨同源）。
 //! - [`backend`]：唯一允许出现 `spine2d` 类型的隔离层。
 //! - [`player`]：播放层（`SpineData` / `SpinePlayer`），作为 ECS 组件挂载。
 //! - [`spine_state`]：跨帧的脚本可见事件队列。
@@ -13,6 +14,7 @@
 //! - [`snapshot`]：把当前姿态软栅格化成 PNG（`spine.snapshot`，M85 G03）。
 
 pub mod backend;
+pub mod loader;
 pub mod model;
 pub mod player;
 pub mod scene_codec;

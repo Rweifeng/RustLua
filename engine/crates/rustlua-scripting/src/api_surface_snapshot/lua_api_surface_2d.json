@@ -133,6 +133,10 @@
         "find_id",
         "is_alive",
         "persist_id",
+        "remove_component",
+        "set_active",
+        "set_component",
+        "set_visible",
         "spawn"
       ],
       "name": "entity"
@@ -390,6 +394,7 @@
         "get_animation",
         "list",
         "set_animation",
+        "set_data",
         "set_enabled",
         "set_skin",
         "set_speed",
@@ -470,6 +475,7 @@
     },
     {
       "funcs": [
+        "anchor",
         "bar",
         "circle",
         "clear",
@@ -492,6 +498,7 @@
         "hide",
         "image",
         "image_get",
+        "layer",
         "measure_text",
         "modal",
         "modal_hide",

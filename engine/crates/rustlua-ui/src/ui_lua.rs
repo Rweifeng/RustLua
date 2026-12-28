@@ -6,14 +6,27 @@
 //! 唯一留在脚本层的是 `ui.measure_text`：它要读工程字体探针并调 `rustlua_render::text`，
 //! 为了一个度量函数让 UI 域依赖整个渲染 crate（含 wgpu）不划算。
 
+use crate::ui::{DynamicUiPlacement, TextAlign};
 use crate::ui_binding::{BindingPath, BindingValue};
 use crate::ui_state::{UiBar, UiState, UiText};
 use mlua::Lua;
 use mlua::Result as LuaResult;
 use mlua::Table;
 use mlua::Value;
-use rustlua_lua_api::Handle;
+use rustlua_lua_api::{Handle, api_error};
 use std::cell::{Ref, RefMut};
+
+/// 解析 `ui.text_at` 的可选第 7 参对齐方式；非法值明确报 `api_error`，不静默回退左对齐。
+fn parse_align(raw: &str) -> LuaResult<TextAlign> {
+    match raw {
+        "left" => Ok(TextAlign::Left),
+        "center" => Ok(TextAlign::Center),
+        "right" => Ok(TextAlign::Right),
+        other => Err(api_error(format!(
+            "ui.text_at align must be left/center/right, got {other}"
+        ))),
+    }
+}
 
 /// Lua 标量 → 绑定值。表/函数没有绑定语义，宁可当场报错也不静默转成字符串。
 fn binding_value_from_lua(value: Value) -> LuaResult<BindingValue> {
@@ -72,6 +85,8 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
                     position: [10.0, 10.0],
                     scale: 1.0,
                     font_size: None,
+                    align: TextAlign::Left,
+                    placement: DynamicUiPlacement::default(),
                 },
             );
             Ok(())
@@ -82,14 +97,20 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
         "text_at",
         lua.create_function(
             move |_,
-                  (id, x, y, text, scale, font_size): (
+                  (id, x, y, text, scale, font_size, align): (
                 String,
                 f32,
                 f32,
                 String,
                 Option<f32>,
                 Option<f32>,
+                Option<String>,
             )| {
+                let align = align
+                    .as_deref()
+                    .map(parse_align)
+                    .transpose()?
+                    .unwrap_or_default();
                 s.ui_mut()?.texts.insert(
                     id,
                     UiText {
@@ -98,6 +119,8 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
                         position: [x, y],
                         scale: scale.unwrap_or(1.0),
                         font_size,
+                        align,
+                        placement: DynamicUiPlacement::default(),
                     },
                 );
                 Ok(())
@@ -127,6 +150,7 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
                         size: [width, height],
                         ratio: ratio.clamp(0.0, 1.0),
                         color: [r, g, b, 1.0],
+                        placement: DynamicUiPlacement::default(),
                     },
                 );
                 Ok(())
@@ -146,6 +170,8 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
                     position: [10.0, 10.0],
                     scale: 1.0,
                     font_size: None,
+                    align: TextAlign::Left,
+                    placement: DynamicUiPlacement::default(),
                 })
                 .visible = true;
             Ok(())
@@ -164,6 +190,8 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
                     position: [10.0, 10.0],
                     scale: 1.0,
                     font_size: None,
+                    align: TextAlign::Left,
+                    placement: DynamicUiPlacement::default(),
                 })
                 .visible = false;
             // M22：`hide` 也作用于**同 id 的动态面板**（`ui.panel` 建的矩形）。
@@ -229,6 +257,12 @@ pub fn install(lua: &Lua, table: Table, state: &Handle<UiState>) -> LuaResult<()
                     .unwrap_or(text.scale * rustlua_math::text_metrics::TEXT_BASE_PX),
             )?;
             result.set("visible", text.visible)?;
+            result.set("align", text.align.as_str())?;
+            result.set("anchor_x", text.placement.anchor[0])?;
+            result.set("anchor_y", text.placement.anchor[1])?;
+            result.set("space", text.placement.space.as_str())?;
+            result.set("layer", text.placement.layer)?;
+            result.set("order", text.placement.order)?;
             Ok(Some(result))
         })?,
     )?;

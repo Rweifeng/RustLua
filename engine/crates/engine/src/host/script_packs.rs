@@ -37,7 +37,6 @@ use rustlua_lua_api::Handle;
 use rustlua_physics::physics_state::PhysicsState;
 use rustlua_scene::typed_scene::TypedComponent;
 use rustlua_scripting::script::LuaRuntime;
-use std::path::Path;
 use std::rc::Rc;
 
 fn opaque_payload<T: Clone + std::any::Any>(component: &TypedComponent) -> Result<T, String> {
@@ -509,6 +508,7 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
             let table: rustlua_lua_api::Table = lua.globals().get("ui")?;
             rustlua_ui::ui_lua::install(lua, table.clone(), &ui_installer)?;
             rustlua_ui::ui_panel_lua::install(lua, table.clone(), &ui_installer)?;
+            rustlua_ui::ui_layout_lua::install(lua, table.clone(), &ui_installer)?;
             rustlua_ui::ui_controls_lua::install(lua, table.clone(), world)?;
             rustlua_ui::lua_nav::install(lua, &table, &nav_installer)?;
             rustlua_ui::lua_advanced::install(lua, &table, &ui_installer)?;
@@ -575,6 +575,8 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
                             position: [16.0, 48.0],
                             scale: 1.0,
                             font_size: Some(18.0),
+                            align: rustlua_ui::ui::TextAlign::Left,
+                            placement: rustlua_ui::ui::DynamicUiPlacement::default(),
                         },
                     );
                     Ok(())
@@ -707,7 +709,8 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
         .expect("spine 表安装失败：VM 已建好却装不进绑定，脚本会拿不到 spine.*");
 
     // `SpineSkeleton` 组件：`.spine` 清单 → 骨骼/图集字节 → `SpineData` → `SpinePlayer`。
-    // 清单解析与资源读取在这里完成：组合根认识工程根，`rustlua-spine` 不认识。
+    // 组合根认识工程根、并把工程根写进 `SpineState`；真正的资源加载共用
+    // `rustlua_spine::loader::load_spine_player`，与运行期 `spine.set_data` 同源（M92-10 G01）。
     // `add_component_applier` 要的是 `Fn`，所以用 RefCell 承载"只写一次"的槽。
     let spine_root_slot = std::cell::RefCell::new(Some(spine_root_writer));
     script.add_component_applier("SpineSkeleton", move |world, id, value, project_root| {
@@ -715,13 +718,13 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
             .map_err(|error| error.to_string())?;
         let root = project_root
             .ok_or_else(|| "needs a project root to load its .spine manifest".to_owned())?;
-        // 首次装配时把工程根交给 SpineState（给 `spine.snapshot` 用）。
+        // 首次装配时把工程根交给 SpineState（给 `spine.snapshot` / `spine.set_data` 用）。
         if let Some(handle) = spine_root_slot.borrow_mut().take()
             && let Ok(mut state) = handle.borrow_mut()
         {
             state.set_project_root(std::path::PathBuf::from(root));
         }
-        let player = load_spine_player(root, &component)?;
+        let player = rustlua_spine::loader::load_spine_player(root, &component)?;
         world
             .insert(id, player)
             .map_err(|error| error.to_string())?;
@@ -737,7 +740,7 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
         {
             state.set_project_root(std::path::PathBuf::from(root));
         }
-        let player = load_spine_player(root, &component)?;
+        let player = rustlua_spine::loader::load_spine_player(root, &component)?;
         world
             .insert(id, player)
             .map_err(|error| error.to_string())?;
@@ -750,6 +753,20 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
         spine_transition.with_mut(|state| state.clear_for_scene_transition());
     });
 
+    // docs/54 §4.2：`Visibility` 是纯数据、无工程根依赖的组件，其 raw/typed applier
+    // 与 remover 已内置于 `LuaRuntime::with_installers`，使 `.scene` 装配与运行期
+    // `entity.set_component` 走同一条路径（G02），独立 LuaRuntime 也不会丢该组件。
+    // 组合根只登记需要工程根或领域句柄的 applier。
+
+    // G02：`entity.remove_component` 的移除器只登记语义明确的组件；其余组件返回
+    // `api_error("component has no runtime remover: ...")`，不以"没报错"冒充支持。
+    script.add_component_remover("Camera", |world, id| {
+        let _ = world.remove::<rustlua_camera::camera::Camera>(id);
+    });
+    script.add_component_remover("SpineSkeleton", |world, id| {
+        let _ = world.remove::<rustlua_spine::SpinePlayer>(id);
+    });
+
     ScriptDomainHandles {
         camera,
         animation,
@@ -759,72 +776,4 @@ pub fn install(script: &mut LuaRuntime) -> ScriptDomainHandles {
         gameplay,
         spine,
     }
-}
-
-/// 从 `.spine` 清单装配一个 `SpinePlayer`（M84 P1）。
-///
-/// 清单（[`rustlua_spine::SpineManifest`]）引用三样东西：`.skel`/`.json` 骨骼、`.spineatlas`
-/// 图集文本、若干页 PNG。骨架与图集在这里读进内存，之后由 `SpineData` 持有不可变数据，
-/// 同一份骨架的多个实体共享它、各自持有独立骨架实例。
-fn load_spine_player(
-    root: &std::path::Path,
-    component: &rustlua_spine::SpineSkeletonComponent,
-) -> Result<rustlua_spine::SpinePlayer, String> {
-    let manifest_path = root.join(&component.data);
-    let manifest_text = read_text(&manifest_path).map_err(|error| {
-        format!(
-            "SpineSkeleton failed to read manifest {}: {error}",
-            component.data
-        )
-    })?;
-    let manifest = rustlua_spine::SpineManifest::parse(&manifest_text)
-        .map_err(|error| format!("invalid .spine manifest {}: {error}", component.data))?;
-
-    let skeleton_path = root.join(&manifest.skeleton);
-    let skeleton_bytes = rustlua_infra::vfs::read_resource(&skeleton_path).map_err(|error| {
-        format!(
-            "SpineSkeleton failed to read skeleton {}: {error}",
-            manifest.skeleton
-        )
-    })?;
-    // `.skel` 是 Spine 的二进制导出，`.json` 是文本导出；两者只有同一份清单里的
-    // `skeleton` 字段能区分，因此按扩展名判定而不是嗅探字节。
-    let binary = manifest
-        .skeleton
-        .rsplit('.')
-        .next()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("skel"));
-
-    let atlas_path = root.join(&manifest.atlas);
-    let atlas_text = read_text(&atlas_path).map_err(|error| {
-        format!(
-            "SpineSkeleton failed to read atlas {}: {error}",
-            manifest.atlas
-        )
-    })?;
-
-    // atlas 里的页名是相对 atlas 文件的，必须带上它所在目录，否则页会被当成工程根下的
-    // 同名文件（恰好存在时静默贴错图）。
-    let atlas_dir = Path::new(&manifest.atlas)
-        .parent()
-        .and_then(|parent| parent.to_str())
-        .unwrap_or("");
-    let data = rustlua_spine::SpineData::from_bytes(
-        &skeleton_bytes,
-        binary,
-        &atlas_text,
-        &manifest.spine_version,
-        atlas_dir,
-    )
-    .map_err(|error| format!("invalid spine skeleton {}: {error}", manifest.skeleton))?;
-    data.instantiate(component)
-        .map_err(|error| format!("cannot instantiate {}: {error}", component.data))
-}
-
-/// 读一份 UTF-8 文本资源；非 UTF-8 转成带路径的 IO 错误。
-fn read_text(path: &std::path::Path) -> std::io::Result<String> {
-    rustlua_infra::vfs::read_resource(path).and_then(|bytes| {
-        String::from_utf8(bytes)
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
-    })
 }

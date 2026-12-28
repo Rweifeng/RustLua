@@ -1,6 +1,7 @@
 {
   "tables": [
     {
+      "name": "animation",
       "funcs": [
         "attach",
         "clips",
@@ -15,10 +16,10 @@
         "set",
         "stop",
         "time"
-      ],
-      "name": "animation"
+      ]
     },
     {
+      "name": "animation3d",
       "funcs": [
         "add_event",
         "add_transition",
@@ -38,25 +39,25 @@
         "set_speed",
         "speed",
         "time"
-      ],
-      "name": "animation3d"
+      ]
     },
     {
+      "name": "app",
       "funcs": [
         "platform",
         "project_root",
         "quit"
-      ],
-      "name": "app"
+      ]
     },
     {
+      "name": "asset",
       "funcs": [
         "load",
         "release"
-      ],
-      "name": "asset"
+      ]
     },
     {
+      "name": "audio",
       "funcs": [
         "apply_settings",
         "bus_volume",
@@ -78,28 +79,28 @@
         "stop_music",
         "tone",
         "volume"
-      ],
-      "name": "audio"
+      ]
     },
     {
+      "name": "calendar",
       "funcs": [
         "configure",
         "now",
         "set"
-      ],
-      "name": "calendar"
+      ]
     },
     {
+      "name": "camera",
       "funcs": [
         "get",
         "get_active",
         "set",
         "set_active",
         "set_clip_plane"
-      ],
-      "name": "camera"
+      ]
     },
     {
+      "name": "camera2d",
       "funcs": [
         "follow",
         "get",
@@ -111,20 +112,20 @@
         "shake",
         "unfollow",
         "world_to_screen"
-      ],
-      "name": "camera2d"
+      ]
     },
     {
+      "name": "camera3d",
       "funcs": [
         "get",
         "mouse_ray",
         "pick_plane",
         "ray",
         "world_to_screen"
-      ],
-      "name": "camera3d"
+      ]
     },
     {
+      "name": "cells3d",
       "funcs": [
         "bounds",
         "build",
@@ -133,10 +134,10 @@
         "fill",
         "index",
         "solid_at"
-      ],
-      "name": "cells3d"
+      ]
     },
     {
+      "name": "character",
       "funcs": [
         "camera_pose",
         "events",
@@ -148,10 +149,10 @@
         "state",
         "stop",
         "teleport"
-      ],
-      "name": "character"
+      ]
     },
     {
+      "name": "clock",
       "funcs": [
         "add",
         "now",
@@ -159,73 +160,77 @@
         "set",
         "set_rate",
         "sleep_to_morning"
-      ],
-      "name": "clock"
+      ]
     },
     {
+      "name": "container",
       "funcs": [
         "close",
         "get",
         "move",
         "open"
-      ],
-      "name": "container"
+      ]
     },
     {
+      "name": "data",
       "funcs": [
         "cache_clear",
         "load",
         "reload",
         "schema"
-      ],
-      "name": "data"
+      ]
     },
     {
+      "name": "day",
       "funcs": [
         "now",
         "sleep"
-      ],
-      "name": "day"
+      ]
     },
     {
+      "name": "entity",
       "funcs": [
         "destroy",
         "find",
         "find_id",
         "is_alive",
         "persist_id",
+        "remove_component",
+        "set_active",
+        "set_component",
+        "set_visible",
         "spawn"
-      ],
-      "name": "entity"
+      ]
     },
     {
+      "name": "event",
       "funcs": [
         "emit",
         "off",
         "on",
         "subscribe",
         "unsubscribe"
-      ],
-      "name": "event"
+      ]
     },
     {
+      "name": "grid",
       "funcs": [
         "cell_to_world",
         "facing_cell",
         "in_bounds",
         "world_to_cell"
-      ],
-      "name": "grid"
+      ]
     },
     {
+      "name": "health",
       "funcs": [
         "damage",
         "get",
         "set"
-      ],
-      "name": "health"
+      ]
     },
     {
+      "name": "input",
       "funcs": [
         "action",
         "action_axis",
@@ -267,19 +272,19 @@
         "unbind",
         "virtual_key",
         "virtual_pressed"
-      ],
-      "name": "input"
+      ]
     },
     {
+      "name": "interact",
       "funcs": [
         "clear_prompt",
         "get_prompt",
         "prompt",
         "query"
-      ],
-      "name": "interact"
+      ]
     },
     {
+      "name": "inv",
       "funcs": [
         "add",
         "capacity",
@@ -296,34 +301,34 @@
         "set",
         "slot",
         "swap"
-      ],
-      "name": "inv"
+      ]
     },
     {
+      "name": "item",
       "funcs": [
         "def",
         "define"
-      ],
-      "name": "item"
+      ]
     },
     {
+      "name": "light",
       "funcs": [
         "get",
         "move",
         "set",
         "set_active"
-      ],
-      "name": "light"
+      ]
     },
     {
+      "name": "log",
       "funcs": [
         "error",
         "info",
         "warn"
-      ],
-      "name": "log"
+      ]
     },
     {
+      "name": "map",
       "funcs": [
         "current",
         "enter",
@@ -334,10 +339,10 @@
         "spawn",
         "state",
         "state_clear"
-      ],
-      "name": "map"
+      ]
     },
     {
+      "name": "mesh",
       "funcs": [
         "batch_count",
         "batch_lod",
@@ -354,10 +359,10 @@
         "set_batch_range",
         "set_material",
         "set_material_texture"
-      ],
-      "name": "mesh"
+      ]
     },
     {
+      "name": "nav",
       "funcs": [
         "agent_clear_path",
         "agent_create",
@@ -381,10 +386,10 @@
         "set_flow_goal",
         "update_flow",
         "world_walkable"
-      ],
-      "name": "nav"
+      ]
     },
     {
+      "name": "net",
       "funcs": [
         "auto_start",
         "close",
@@ -396,10 +401,10 @@
         "recv",
         "send",
         "status"
-      ],
-      "name": "net"
+      ]
     },
     {
+      "name": "particles",
       "funcs": [
         "burst",
         "burst3d",
@@ -425,10 +430,10 @@
         "wind_grid_sample",
         "wind_grid_set_temperature",
         "wind_profile"
-      ],
-      "name": "particles"
+      ]
     },
     {
+      "name": "physics",
       "funcs": [
         "debug_draw",
         "events",
@@ -440,10 +445,10 @@
         "set_ccd",
         "set_position",
         "set_velocity"
-      ],
-      "name": "physics"
+      ]
     },
     {
+      "name": "physics3d",
       "funcs": [
         "add_cells",
         "add_heightfield",
@@ -456,10 +461,10 @@
         "set_ccd",
         "set_position",
         "set_velocity"
-      ],
-      "name": "physics3d"
+      ]
     },
     {
+      "name": "prefab",
       "funcs": [
         "despawn",
         "node",
@@ -468,17 +473,17 @@
         "set_text",
         "set_visible",
         "spawn"
-      ],
-      "name": "prefab"
+      ]
     },
     {
+      "name": "quad",
       "funcs": [
         "get",
         "set"
-      ],
-      "name": "quad"
+      ]
     },
     {
+      "name": "render",
       "funcs": [
         "play_effect",
         "post_effects",
@@ -505,10 +510,10 @@
         "set_water_tint",
         "stats",
         "stop_effect"
-      ],
-      "name": "render"
+      ]
     },
     {
+      "name": "rollback",
       "funcs": [
         "accept",
         "commit",
@@ -519,10 +524,10 @@
         "rollback_to",
         "save_snapshot",
         "stats"
-      ],
-      "name": "rollback"
+      ]
     },
     {
+      "name": "save",
       "funcs": [
         "blob_read",
         "blob_write",
@@ -533,60 +538,61 @@
         "slot",
         "slot_get",
         "write"
-      ],
-      "name": "save"
+      ]
     },
     {
+      "name": "scene",
       "funcs": [
         "load",
         "reload"
-      ],
-      "name": "scene"
+      ]
     },
     {
+      "name": "shop",
       "funcs": [
         "price",
         "set_catalog"
-      ],
-      "name": "shop"
+      ]
     },
     {
+      "name": "spine",
       "funcs": [
         "bounds",
         "events",
         "get_animation",
         "list",
         "set_animation",
+        "set_data",
         "set_enabled",
         "set_skin",
         "set_speed",
         "snapshot",
         "snapshot_frames"
-      ],
-      "name": "spine"
+      ]
     },
     {
+      "name": "sprite",
       "funcs": [
         "get",
         "set",
         "set_texture"
-      ],
-      "name": "sprite"
+      ]
     },
     {
+      "name": "synth",
       "funcs": [
         "play"
-      ],
-      "name": "synth"
+      ]
     },
     {
+      "name": "tag",
       "funcs": [
         "get",
         "set"
-      ],
-      "name": "tag"
+      ]
     },
     {
+      "name": "terrain3d",
       "funcs": [
         "bounds",
         "height_at",
@@ -595,18 +601,18 @@
         "raycast",
         "slope_at",
         "splat_at"
-      ],
-      "name": "terrain3d"
+      ]
     },
     {
+      "name": "texture",
       "funcs": [
         "free",
         "from_text",
         "generate"
-      ],
-      "name": "texture"
+      ]
     },
     {
+      "name": "tilemap",
       "funcs": [
         "atlas_index",
         "autotile_mask",
@@ -625,16 +631,16 @@
         "set_texture",
         "set_tint",
         "tint"
-      ],
-      "name": "tilemap"
+      ]
     },
     {
+      "name": "time",
       "funcs": [
         "delta"
-      ],
-      "name": "time"
+      ]
     },
     {
+      "name": "transform",
       "funcs": [
         "attach",
         "get",
@@ -644,10 +650,10 @@
         "space",
         "world",
         "world_position"
-      ],
-      "name": "transform"
+      ]
     },
     {
+      "name": "transform3d",
       "funcs": [
         "attach",
         "get",
@@ -656,11 +662,12 @@
         "set",
         "world",
         "world_position"
-      ],
-      "name": "transform3d"
+      ]
     },
     {
+      "name": "ui",
       "funcs": [
+        "anchor",
         "bar",
         "circle",
         "clear",
@@ -683,6 +690,7 @@
         "hide",
         "image",
         "image_get",
+        "layer",
         "measure_text",
         "modal",
         "modal_hide",
@@ -717,31 +725,30 @@
         "view_model_clear",
         "view_model_set",
         "virtual_list"
-      ],
-      "name": "ui"
+      ]
     },
     {
+      "name": "visibility",
       "funcs": [
         "all",
         "get",
         "set"
-      ],
-      "name": "visibility"
+      ]
     },
     {
+      "name": "water3d",
       "funcs": [
         "depth_at",
         "height_at",
         "level"
-      ],
-      "name": "water3d"
+      ]
     },
     {
+      "name": "world_text",
       "funcs": [
         "attach",
         "detach"
-      ],
-      "name": "world_text"
+      ]
     }
   ]
 }

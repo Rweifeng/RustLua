@@ -623,29 +623,8 @@ impl LuaRuntime {
                 .insert(id, light)
                 .map_err(|error| LuaBridgeError::Api(error.to_string()))?;
         }
-        // docs/54 §4.2：可见层遮罩（`RenderView::visibility` 的实体侧）。缺组件 = 全可见，
-        // 因此既有场景一字不改。
-        if let Some(value) = components.get("Visibility") {
-            let visibility = match typed_opaque::<
-                crate::script::domain::render::visibility::Visibility,
-            >(typed_entity, "Visibility")
-            {
-                Some(visibility) => visibility,
-                None => {
-                    crate::script::domain::render::visibility::Visibility::from_component_str(value)
-                        .map_err(|error| {
-                            LuaBridgeError::Api(format!(
-                                "entity {name:?} has an invalid Visibility: {error}"
-                            ))
-                        })?
-                }
-            };
-            state
-                .world_mut()
-                .map_err(world_borrow)?
-                .insert(id, visibility)
-                .map_err(|error| LuaBridgeError::Api(error.to_string()))?;
-        }
+        // `Visibility` 的装配已迁到组合根（`engine::host::script_packs`），与运行期
+        // `entity.set_component` 共用同一批 applier（G02），本层不再写死该组件类型。
         // docs/54 §4.1：每实体脚本。这里只把组件写进世界；真正的加载与 `on_spawn(id)`
         // 在场景实例化的末尾统一做一次（见 `sync_entity_scripts`），因为脚本需要工程根。
         if let Some(value) =

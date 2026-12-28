@@ -113,8 +113,14 @@ fn parse_layers(raw: &str) -> Option<u32> {
 }
 
 /// 实体在这个视图遮罩下是否可见。没有 `Visibility` 组件的实体视为全可见。
+///
+/// G10：`entity.set_active(id, false)` 写下的 `Active { value: false }` 优先于任何视图遮罩，
+/// 即"不参与渲染提取"；缺 `Active` 组件的实体保持既有行为。
 #[must_use]
 pub fn entity_visible_in(world: &World, entity: EntityId, view_mask: u32) -> bool {
+    if !rustlua_ecs::active::Active::is_active(world, entity) {
+        return false;
+    }
     match world.get::<Visibility>(entity) {
         Ok(Some(visibility)) => visibility.visible_in(view_mask),
         // 组件缺失（绝大多数实体）与读取错误都按"全可见"处理：遮罩是**可选**的收窄手段，

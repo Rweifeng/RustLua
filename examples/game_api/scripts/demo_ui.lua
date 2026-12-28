@@ -59,6 +59,7 @@ local THEME_INFO_ID = "ui_theme_info"
 local SIGNAL_INFO_ID = "ui_signal_info"
 local ADV_PANEL_ID = "ui_adv_panel"
 local ADV_INFO_ID = "ui_adv_info"
+local LAYER_BADGE_ID = "ui_layer_badge"
 
 -- 面板 / 图片 / 网格 / tooltip / modal：`ui.clear` 能删。
 local DRAW_IDS = {
@@ -76,6 +77,7 @@ local TEXT_IDS = {
     "ui_input_line_2", "ui_input_line_3",
     "ui_nav_line_2", "ui_nav_line_3", "ui_nav_line_4", "ui_nav_line_5",
     "ui_control_line_2", "ui_control_line_3",
+    LAYER_BADGE_ID,
 }
 
 local GRID_COLUMNS, GRID_ROWS, GRID_CELL, GRID_GAP = 4, 3, 44, 10
@@ -430,8 +432,8 @@ local steps = {
         id = "primitives",
         title = "Panel / image / text",
         claim = "面板、圆、图片、文本、进度条各占一层，读回值就是画出来的几何",
-        api = { "ui.panel", "ui.circle", "ui.image", "ui.text", "ui.text_at", "ui.bar", "ui.get", "ui.panel_get", "ui.image_get", "ui.text_get", "ui.hide", "ui.show", "ui.clear" },
-        code = "ui.panel(id,x,y,w,h,r,g,b,a); ui.image(id,...,tex,r,g,b)",
+        api = { "ui.panel", "ui.circle", "ui.image", "ui.text", "ui.text_at", "ui.bar", "ui.get", "ui.panel_get", "ui.image_get", "ui.text_get", "ui.hide", "ui.show", "ui.clear", "ui.anchor", "ui.layer" },
+        code = "ui.panel(id,x,y,w,h,r,g,b,a); ui.anchor(id,ax,ay,dx,dy); ui.layer(id,layer)",
         enter = function()
             reset_own()
             hp = 0.75
@@ -445,6 +447,10 @@ local steps = {
             ui.hide(PROBE_ID)
             ui.bar(BAR_ID, 320, 230, 280, 16, hp, 0.86, 0.30, 0.26)
             ui.text_at(BAR_LABEL_ID, 320, 252, string.format("ui.bar ratio=%.2f (c 波动)", hp), 1.0, 12)
+            -- G04/G05/G06：右下角锚点 + 右对齐文本 + 显式 ScreenUI 子序。
+            ui.text_at(LAYER_BADGE_ID, 914, 620, "G04/G05/G06", 1.0, 12, "right")
+            ui.anchor(LAYER_BADGE_ID, 1.0, 1.0, -356, -100)
+            ui.layer(LAYER_BADGE_ID, 2)
         end,
         run = function()
             -- 条每帧重画：ratio 变了条就变；位置与尺寸在读数里核对。
@@ -482,6 +488,14 @@ local steps = {
             t:eq(ui.image_get(ICON_ID), nil, "clear removes the image")
             ui.image(ICON_ID, 332, 170, 26, 26, "assets/textures/coin.png", 1.0, 0.86, 0.35)
             t:near(hp, 0.75, 1e-6, "bar ratio is the stored model value")
+            local badge = ui.text_get(LAYER_BADGE_ID)
+            t:eq(badge.align, "right", "text_at align readback")
+            t:eq(badge.anchor_x, 1.0, "ui.anchor ax readback")
+            t:eq(badge.anchor_y, 1.0, "ui.anchor ay readback")
+            t:eq(badge.space, "canvas", "ui.anchor defaults to canvas space")
+            t:eq(badge.layer, 2, "ui.layer explicit ScreenUI sub-order")
+            t:eq(ui.layer("ui_nonexistent", 1), false, "ui.layer reports unknown id")
+            t:ok(not pcall(function() ui.anchor(LAYER_BADGE_ID, 1.5, 0) end), "ui.anchor rejects out-of-range anchor")
         end,
     },
     {

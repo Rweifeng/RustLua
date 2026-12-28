@@ -136,6 +136,52 @@ pub fn install(lua: &Lua, state: &Handle<SpineState>, world: &Handle<World>) -> 
         })?,
     )?;
 
+    // `spine.set_data(id, path)`（M92-10 G01）：运行期按出战名单换骨骼。
+    // 与 `.scene` 装配共用 `loader::load_spine_player`，沿用当前 `SpinePlayer.component()`
+    // 里的运行态（animation/skin/speed/scale/z/looped/enabled/sorting_layer/order）。
+    // 先完整加载成功、再替换 ECS 组件：资源缺失或清单非法直接抛 `api_error`，
+    // 绝不静默保留旧骨骼（G01 验收）。
+    let s = Bindings::new(world, state);
+    spine.set(
+        "set_data",
+        lua.create_function(move |_, (id, path): (i64, String)| {
+            let id = entity_from_lua(id)?;
+            require_alive(&s, id)?;
+            if path.trim().is_empty() {
+                return Err(api_error("spine.set_data: data path is empty"));
+            }
+            let root = s
+                .state
+                .borrow()?
+                .project_root()
+                .map(PathBuf::from)
+                .ok_or_else(|| api_error("spine.set_data needs a project root"))?;
+            let mut component = {
+                let world = s.world()?;
+                require_player(&world, id)?.component().clone()
+            };
+            component.data = path;
+            let mut player = crate::loader::load_spine_player(&root, &component)
+                .map_err(|error| api_error(format!("spine.set_data failed: {error}")))?;
+            // 立刻采一帧当前姿态：替换后即使编辑器不跑调度或 Play 首帧前也有有效网格，
+            // 不会出现"换骨后角色闪没一帧"或 `spine.snapshot` 无顶点可烤。
+            player.snap_pose().map_err(|error| {
+                api_error(format!("spine.set_data failed to sample pose: {error}"))
+            })?;
+            let events = player.drain_events();
+            // 先放开 world 的借用，再写事件队列（同 `set_animation` 的锁序约束）。
+            let mut world = s.world_mut()?;
+            world.insert(id, player).map_err(world_error)?;
+            drop(world);
+            if !events.is_empty() {
+                s.state
+                    .borrow_mut()?
+                    .push_events(events.into_iter().map(|event| (id, event)).collect());
+            }
+            Ok(())
+        })?,
+    )?;
+
     let s = Bindings::new(world, state);
     spine.set(
         "set_skin",

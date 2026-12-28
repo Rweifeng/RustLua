@@ -1,3 +1,4 @@
+pub mod active;
 pub mod character_controller;
 pub mod commands;
 pub mod component_schema;
@@ -12,6 +13,7 @@ pub mod hierarchy;
 pub mod particle;
 pub mod particle_wind_grid;
 pub mod property_path;
+pub mod runtime_components;
 pub mod scheduler;
 pub mod spatial_transform;
 pub mod tilemap;

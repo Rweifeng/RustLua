@@ -77,6 +77,7 @@ return {
                 "spine.set_skin",
                 "spine.set_speed",
                 "spine.set_enabled",
+                "spine.set_data",
             },
             note = "CPU 采样骨架 → 按 slot draw order 提交索引网格；不与精灵合批",
         },
@@ -341,8 +342,8 @@ return {
             title = "面板 / 文本 / 图片 / 九宫格",
             scene = "api_ui",
             step = "primitives",
-            api = { "ui.panel", "ui.text_at", "ui.image", "ui.measure_text" },
-            note = "动态 UI 四层：面板→图片→网格→条→文本；坐标是设计分辨率",
+            api = { "ui.panel", "ui.text_at", "ui.image", "ui.measure_text", "ui.anchor", "ui.layer" },
+            note = "默认五层 panel→image→grid→bar→text；ui.anchor 锚点分辨率无关，ui.text_at align 对齐，ui.layer 显式子序",
         },
         {
             id = "ui.grid_drag",
@@ -508,6 +509,15 @@ return {
             note = "运行期 id 会变，persist_id 是跨场景/存档的稳定键",
         },
         {
+            id = "core.runtime_components",
+            group = "core",
+            title = "运行期组件装配与显隐（G02/G10）",
+            scene = "api_core",
+            step = "entity_components",
+            api = { "entity.spawn", "entity.set_component", "entity.remove_component", "entity.set_active", "entity.set_visible" },
+            note = "与 .scene 装配共用同一批 applier；失败回滚不留半装配实体，未登记 remover 明确报错",
+        },
+        {
             id = "core.event_bus",
             group = "core",
             title = "事件总线（emit / on / off / subscribe）",
@@ -537,7 +547,7 @@ return {
         {
             id = "core.lua_api",
             group = "core",
-            title = "Lua API 面（51 表 / 432 函数）",
+            title = "Lua API 面（53 表 / 482 函数）",
             scene = "api_core",
             step = "asset_app",
             note = "每个函数都有真实调用点由 API 覆盖率门逐函数核对；表清单来自运行期 _G",

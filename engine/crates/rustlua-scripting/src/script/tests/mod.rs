@@ -299,6 +299,7 @@ fn install_ui_bindings(
             let table: rustlua_lua_api::Table = lua.globals().get("ui")?;
             rustlua_ui::ui_lua::install(lua, table.clone(), &ui_installer)?;
             rustlua_ui::ui_panel_lua::install(lua, table.clone(), &ui_installer)?;
+            rustlua_ui::ui_layout_lua::install(lua, table.clone(), &ui_installer)?;
             rustlua_ui::ui_controls_lua::install(lua, table.clone(), world)?;
             rustlua_ui::lua_nav::install(lua, &table, &nav_installer)?;
             rustlua_ui::lua_advanced::install(lua, &table, &ui_installer)?;
@@ -320,6 +321,8 @@ fn install_ui_bindings(
                             position: [16.0, 48.0],
                             scale: 1.0,
                             font_size: Some(18.0),
+                            align: rustlua_ui::ui::TextAlign::Left,
+                            placement: rustlua_ui::ui::DynamicUiPlacement::default(),
                         },
                     );
                     Ok(())

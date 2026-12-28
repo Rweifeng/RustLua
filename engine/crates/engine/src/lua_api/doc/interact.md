@@ -13,7 +13,7 @@
 
 ## `interact.clear_prompt()`
 
-> 绑定：`engine/crates/engine/src/host/script_packs.rs:585`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/engine/src/host/script_packs.rs:587`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -24,7 +24,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `interact.get_prompt()`
 
-> 绑定：`engine/crates/engine/src/host/script_packs.rs:594`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/engine/src/host/script_packs.rs:596`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -46,7 +46,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `interact.query(x: f32, y: f32, radius: f32)`
 
-> 绑定：`engine/crates/rustlua-ecs/src/entity_lua.rs:274`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ecs/src/entity_lua.rs:415`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 

@@ -12,6 +12,7 @@ pub mod ui_events;
 pub mod ui_interaction;
 pub mod ui_layout;
 pub mod ui_layout_cache;
+pub mod ui_layout_lua;
 pub mod ui_lua;
 pub mod ui_mask;
 pub mod ui_nav_stack;

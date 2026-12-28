@@ -234,6 +234,33 @@ pub struct UiImage {
     pub nine_slice: Option<[f32; 4]>,
 }
 
+/// 动态 UI 元素的布局与层级属性（G04 / G06）。
+///
+/// `space` + `anchor` 由 [`ui.anchor`](crate::ui_layout_lua) 写入，决定屏幕分辨率变化
+/// 时元素如何贴边/缩放；`layer` + `order` 由 `ui.layer` 写入，决定 `RenderLayer::ScreenUI`
+/// 桶内的绘制子序。默认 `Screen` + `[0,0]` + `0,0` 与历史行为逐字一致。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DynamicUiPlacement {
+    pub space: UiLayoutSpace,
+    /// 归一化视口锚点 `[ax, ay]`，`0..=1`；`[0,0]` 左上、`[1,1]` 右下。
+    pub anchor: [f32; 2],
+    /// 显式层级；数值越大越后画。默认 0。
+    pub layer: i32,
+    /// 同层级内的附加次序；默认 0。
+    pub order: i32,
+}
+
+impl Default for DynamicUiPlacement {
+    fn default() -> Self {
+        Self {
+            space: UiLayoutSpace::Screen,
+            anchor: [0.0, 0.0],
+            layer: 0,
+            order: 0,
+        }
+    }
+}
+
 /// Runtime-only screen-space textured quad created by Lua (`ui.image`).
 ///
 /// Scene `Image` components are visual-only; scene geometry comes from
@@ -249,8 +276,7 @@ pub struct DynamicUiImage {
     /// `push_image_quad` 与动态层同一份发射代码，所以这个字段挂在共用类型上）；
     /// Lua `ui.image` 这一层暂时恒为 1.0。
     pub alpha: f32,
-    pub space: UiLayoutSpace,
-    pub anchor: [f32; 2],
+    pub placement: DynamicUiPlacement,
     pub nine_slice: Option<[f32; 4]>,
     /// 目标空间边距（像素）。`None` 沿用旧口径：`nine_slice` 同时当源与目标边距。
     /// `Some` 时 `nine_slice` 只切源图，这里决定四边在目标里占多宽——皮肤原图
@@ -265,8 +291,7 @@ pub struct UiPanel {
     pub size: [f32; 2],
     pub color: [f32; 4],
     pub visible: bool,
-    pub space: UiLayoutSpace,
-    pub anchor: [f32; 2],
+    pub placement: DynamicUiPlacement,
     /// 0 = 矩形, 1 = 圆形（position/size 解释为外接圆外接矩形）。
     pub shape: u8,
 }
@@ -289,8 +314,7 @@ pub struct UiGrid {
     pub gap: f32,
     pub background: [f32; 4],
     pub cells: Vec<UiGridCell>,
-    pub space: UiLayoutSpace,
-    pub anchor: [f32; 2],
+    pub placement: DynamicUiPlacement,
 }
 
 impl UiGrid {
@@ -321,8 +345,8 @@ impl UiGrid {
         let (origin, resolved_total) = resolve_ui_rect(
             self.position,
             authored_total,
-            self.space,
-            self.anchor,
+            self.placement.space,
+            self.placement.anchor,
             viewport,
             reference,
         );

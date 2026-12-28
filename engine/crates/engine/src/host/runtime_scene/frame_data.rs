@@ -1272,11 +1272,9 @@ impl RuntimeScene {
             // （`ui_skill_card_9s.png` 主体全不透明）会整块埋掉压在它上面的 24×24 招式图标
             // ——两个宿主一起瞎，而状态层读数照样"shown"（实机 2026-10-07）。
             self.push_scene_ui_images(&mut vertices, &mut draws, width, height, &input)?;
-            self.push_ui_panels(&mut vertices, &mut draws, width, height, &input)?;
-            self.push_ui_images(&mut vertices, &mut draws, width, height, &input)?;
-            self.push_ui_grids(&mut vertices, &mut draws, width, height, &input)?;
-            self.push_ui_bars(&mut vertices, &mut draws, width, height)?;
-            self.push_ui_text(
+            // G06：动态层在 `RenderLayer::ScreenUI` 桶内按 (layer, kind_rank, order)
+            // 统一排序发射；默认全 0 时与旧五层顺序逐字一致，不新增 pass。
+            self.push_dynamic_ui(
                 &mut vertices,
                 &mut draws,
                 &mut vector_vertices,

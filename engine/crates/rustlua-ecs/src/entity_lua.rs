@@ -12,14 +12,17 @@
 //! `entity.destroy` 不再直接摘物理刚体，而是往 [`EntityState::pending_physics_removals`] 记一笔，
 //! 由宿主在推进物理前统一摘。
 
+use crate::active::Active;
 use crate::entity::EntityId;
 use crate::entity_state::EntityState;
+use crate::runtime_components::RuntimeComponentRemover;
 use crate::transform::Transform;
 use crate::world::{World, WorldError};
-use mlua::Lua;
-use mlua::Result as LuaResult;
+use mlua::{Lua, Result as LuaResult, Table, Value};
 use rustlua_lua_api::{Handle, api_error};
 use std::cell::{Ref, RefMut};
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
 /// 绑定侧的借用面：世界 + 实体账本两个能力单元。
 #[derive(Clone)]
@@ -77,13 +80,74 @@ fn require_alive(state: &Bindings, entity: EntityId) -> LuaResult<()> {
     }
 }
 
+/// `entity.spawn` 的可选第三参：`{ { name = "...", value = "..." }, ... }`。
+///
+/// 用 `BTreeMap` 收集：同名以后者为准，且键序确定——与 `.scene` 装配（`scene_spawn.rs`
+/// 的 `components` 迭代）同序，Applier 的成功/失败顺序因此可复现。
+fn parse_components(table: Table) -> LuaResult<Vec<(String, String)>> {
+    let mut map = BTreeMap::new();
+    for pair in table.pairs::<Value, Value>() {
+        let (_, entry) = pair?;
+        let Value::Table(entry) = entry else {
+            return Err(api_error(
+                "entity.spawn components must be a list of { name = ..., value = ... }",
+            ));
+        };
+        let name: String = entry
+            .get("name")
+            .map_err(|_| api_error("entity.spawn component entry needs a string `name`"))?;
+        let value: String = entry
+            .get("value")
+            .map_err(|_| api_error("entity.spawn component entry needs a string `value`"))?;
+        if name.is_empty() {
+            return Err(api_error("entity.spawn component name must not be empty"));
+        }
+        map.insert(name, value);
+    }
+    Ok(map.into_iter().collect())
+}
+
+/// 回滚 `entity.spawn` 的半装配实体：world 里的组件连同实体一起摘，名字/持久 id/账本同步清。
+fn rollback_spawn(
+    world: &mut World,
+    entities: &mut EntityState,
+    id: EntityId,
+) -> Result<(), WorldError> {
+    world.despawn(id)?;
+    entities.names.remove_entity(id);
+    entities.persist.retain(|_, value| *value != id);
+    entities.health.remove(&id);
+    entities.tags.remove(&id);
+    // 若某个 applier 已经登记了物理刚体，宿主仍需在推进物理前统一摘除。
+    entities.queue_physics_removal(id);
+    Ok(())
+}
+
 pub fn install(lua: &Lua, world: &Handle<World>, state: &Handle<EntityState>) -> LuaResult<()> {
+    // `Active` 是 ECS 自己的组件，remover 在本层默认登记；其它组件的 remover 由组合根按需登记。
+    state.borrow_mut()?.runtime_components.register_remover(
+        "Active",
+        Rc::new(|world: &mut World, id: EntityId| {
+            let _ = world.remove::<Active>(id);
+        }) as Rc<RuntimeComponentRemover>,
+    );
     let entity = lua.create_table()?;
     let s = Bindings::new(world, state);
     entity.set(
         "spawn",
         lua.create_function(
-            move |_, (name, persist_id): (Option<String>, Option<String>)| {
+            move |_,
+                  (name, persist_id, components): (
+                Option<String>,
+                Option<String>,
+                Option<Value>,
+            )| {
+                // 参数校验先行：不给半装配实体留回滚窗口。
+                let list = match components {
+                    None | Some(Value::Nil) => Vec::new(),
+                    Some(Value::Table(table)) => parse_components(table)?,
+                    Some(_) => return Err(api_error("entity.spawn components must be a table")),
+                };
                 let mut entities = s.state.borrow_mut()?;
                 // 一次借用覆盖"造实体 + 插组件 + 问持久 id 是否还活着"：世界句柄是独立的
                 // `RefCell`，这里再借一次会撞重入错（P1 ⑤-7 换借用面时踩到的第一个坑）。
@@ -102,9 +166,21 @@ pub fn install(lua: &Lua, world: &Handle<World>, state: &Handle<EntityState>) ->
                         .get(&persist)
                         .is_some_and(|existing| world.is_alive(*existing));
                     if already_alive {
+                        let _ = rollback_spawn(&mut world, &mut entities, id);
                         return Err(api_error(format!("persist_id already in use: {persist}")));
                     }
                     entities.persist.insert(persist, id);
+                }
+                for (component, value) in &list {
+                    if let Err(error) = entities
+                        .runtime_components
+                        .apply(&mut world, id, component, value, None)
+                    {
+                        let _ = rollback_spawn(&mut world, &mut entities, id);
+                        return Err(api_error(format!(
+                            "entity.spawn failed to apply {component}: {error}"
+                        )));
+                    }
                 }
                 Ok(entity_to_lua(id))
             },
@@ -182,6 +258,71 @@ pub fn install(lua: &Lua, world: &Handle<World>, state: &Handle<EntityState>) ->
             // P1 ⑤-13：物理刚体摘除改成"记账"，由宿主在推进物理前统一做——
             // ECS 绑定不该反向依赖物理域（此前这里直接 `physics.world_mut().remove_body`）。
             entities.queue_physics_removal(id);
+            Ok(true)
+        })?,
+    )?;
+    // G02：运行期装配/移除带组件的实体，与 `.scene` 装配共用同一批 applier。
+    let s = Bindings::new(world, state);
+    entity.set(
+        "set_component",
+        lua.create_function(move |_, (id, name, value): (i64, String, String)| {
+            let id = entity_from_lua(id)?;
+            if name.is_empty() {
+                return Err(api_error(
+                    "entity.set_component component name must not be empty",
+                ));
+            }
+            let entities = s.state.borrow()?;
+            require_alive(&s, id)?;
+            entities
+                .runtime_components
+                .apply(&mut *s.world_mut()?, id, &name, &value, None)
+                .map_err(|error| api_error(format!("entity.set_component {name}: {error}")))?;
+            Ok(true)
+        })?,
+    )?;
+    let s = Bindings::new(world, state);
+    entity.set(
+        "remove_component",
+        lua.create_function(move |_, (id, name): (i64, String)| {
+            let id = entity_from_lua(id)?;
+            if name.is_empty() {
+                return Err(api_error(
+                    "entity.remove_component component name must not be empty",
+                ));
+            }
+            let entities = s.state.borrow()?;
+            require_alive(&s, id)?;
+            entities
+                .runtime_components
+                .remove(&mut *s.world_mut()?, id, &name)
+                .map_err(api_error)?;
+            Ok(true)
+        })?,
+    )?;
+    // G10：显隐开关写 `Active` 组件；所有渲染视图在 `entity_visible_in` 统一消费。
+    // 两处直写而非循环：活文档生成器靠字面名 + 紧邻的 `create_function` 推断签名。
+    let s = Bindings::new(world, state);
+    entity.set(
+        "set_active",
+        lua.create_function(move |_, (id, active): (i64, bool)| {
+            let id = entity_from_lua(id)?;
+            require_alive(&s, id)?;
+            s.world_mut()?
+                .insert(id, Active::new(active))
+                .map_err(world_error)?;
+            Ok(true)
+        })?,
+    )?;
+    let s = Bindings::new(world, state);
+    entity.set(
+        "set_visible",
+        lua.create_function(move |_, (id, visible): (i64, bool)| {
+            let id = entity_from_lua(id)?;
+            require_alive(&s, id)?;
+            s.world_mut()?
+                .insert(id, Active::new(visible))
+                .map_err(world_error)?;
             Ok(true)
         })?,
     )?;

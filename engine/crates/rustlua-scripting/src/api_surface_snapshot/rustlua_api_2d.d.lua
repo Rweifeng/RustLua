@@ -4,6 +4,60 @@
 -- 签名与说明同全量 `rustlua_api.d.lua`（同一份绑定源码推断），这里只裁函数集。
 -- 装进工程：与全量定义二选一挂进 `.luarc.json` 的 `workspace.library`（两份同挂会互相覆盖）。
 
+--- ui.panel_get(id) 的返回表（不存在时返回 nil）
+---@class UiPanelRect
+---@field x number
+---@field y number
+---@field width number
+---@field height number
+---@field r number
+---@field g number
+---@field b number
+---@field a number
+---@field visible boolean
+
+--- ui.image_get(id) 的返回表（不存在时返回 nil）
+---@class UiImageRect
+---@field x number
+---@field y number
+---@field width number
+---@field height number
+---@field texture string
+---@field r number
+---@field g number
+---@field b number
+
+--- ui.text_get(id) 的返回表（不存在时返回 nil）
+---@class UiTextRect
+---@field text string
+---@field x number
+---@field y number
+---@field scale number
+---@field size number
+---@field visible boolean
+
+--- ui.measure_text(text, size) 的与渲染同口径的度量结果
+---@class UiTextMetrics
+---@field width number
+---@field height number
+---@field lines integer
+---@field glyphs integer
+---@field missing table
+---@field missing_count integer
+
+--- calendar.now() 的日期时间表
+---@class CalendarNow
+---@field absolute_day integer
+---@field day integer
+---@field season integer
+---@field year integer
+---@field minute integer
+
+--- day.now() 的日循环时间表
+---@class DayNow
+---@field day integer
+---@field minute integer
+
 --- animation：运行期 API 面基线里的 13 个函数
 animation = {}
 
@@ -191,7 +245,7 @@ calendar = {}
 ---@return any
 function calendar.configure(options) end
 
----@return any
+---@return CalendarNow
 function calendar.now() end
 
 ---@param day integer
@@ -300,14 +354,17 @@ function clock.sleep_to_morning() end
 --- container：运行期 API 面基线里的 4 个函数
 container = {}
 
+---@deprecated 把实体 ID 关联为箱子背包并与玩家背包互转；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
 ---@param entity_id integer
 ---@return any
 function container.close(entity_id) end
 
+---@deprecated 把实体 ID 关联为箱子背包并与玩家背包互转；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
 ---@param entity_id integer
 ---@return any
 function container.get(entity_id) end
 
+---@deprecated 把实体 ID 关联为箱子背包并与玩家背包互转；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
 ---@param entity_id integer
 ---@param from_index integer
 ---@param to_id string
@@ -315,6 +372,7 @@ function container.get(entity_id) end
 ---@return any
 function container.move(entity_id, from_index, to_id, to_index) end
 
+---@deprecated 把实体 ID 关联为箱子背包并与玩家背包互转；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
 ---@param entity_id integer
 ---@param capacity integer?
 ---@return any
@@ -342,13 +400,13 @@ function data.schema(path, spec) end
 --- day：运行期 API 面基线里的 2 个函数
 day = {}
 
----@return any
+---@return DayNow
 function day.now() end
 
 ---@return any
 function day.sleep() end
 
---- entity：运行期 API 面基线里的 6 个函数
+--- entity：运行期 API 面基线里的 10 个函数
 entity = {}
 
 ---@param id integer
@@ -371,10 +429,37 @@ function entity.is_alive(id) end
 ---@return any
 function entity.persist_id(id) end
 
+--- 运行期移除实体上的一个组件（G02）。只有组合根显式登记过 remover 的组件才能移除
+---@param id integer
+---@param name string
+---@return any
+function entity.remove_component(id, name) end
+
+--- 切换实体的激活/显隐状态（G10）：写入 `Active` 组件，`false` 时该实体从所有渲染视图的提取中隐藏；
+---@param id integer
+---@param active boolean
+---@return any
+function entity.set_active(id, active) end
+
+--- 运行期给已有实体装配或替换一个组件（G02），与 `.scene` 场景装配共用同一批 applier
+---@param id integer
+---@param name string
+---@param value string
+---@return any
+function entity.set_component(id, name, value) end
+
+--- `entity.set_active` 的同义别名，写入同一份 `Active` 组件，用于"隐藏多余槽位"一类直觉调用（G10）。
+---@param id integer
+---@param visible boolean
+---@return any
+function entity.set_visible(id, visible) end
+
+--- 生成一个带 `Transform` 的实体；第三参可选，用于一次性装配带组件的实体（G02），
 ---@param name string?
 ---@param persist_id string?
+---@param components any?
 ---@return any
-function entity.spawn(name, persist_id) end
+function entity.spawn(name, persist_id, components) end
 
 --- event：运行期 API 面基线里的 5 个函数
 event = {}
@@ -615,18 +700,20 @@ function input.virtual_pressed(name) end
 --- interact：运行期 API 面基线里的 4 个函数
 interact = {}
 
----@param ... any
+---@deprecated 按距离/优先级查询可交互实体与提示；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
 ---@return any
-function interact.clear_prompt(...) end
+function interact.clear_prompt() end
 
----@param ... any
+---@deprecated 按距离/优先级查询可交互实体与提示；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
 ---@return any
-function interact.get_prompt(...) end
+function interact.get_prompt() end
 
----@param ... any
+---@deprecated 按距离/优先级查询可交互实体与提示；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
+---@param text string
 ---@return any
-function interact.prompt(...) end
+function interact.prompt(text) end
 
+---@deprecated 按距离/优先级查询可交互实体与提示；出货工程 0 静态调用点（2026-10-20 审计）（移除版本 0.2）
 ---@param x number
 ---@param y number
 ---@param radius number
@@ -1155,7 +1242,7 @@ function shop.price(name, item_id) end
 function shop.set_catalog(name, spec) end
 
 --- `spine` 是 **Spine 2D 骨骼动画**的运行期接口（M84 P1）。实体上挂 `SpineSkeleton` 组件后，
---- spine：运行期 API 面基线里的 10 个函数
+--- spine：运行期 API 面基线里的 11 个函数
 spine = {}
 
 --- 取本帧骨架网格在**世界空间**的轴对齐包围盒，用于点选、裁剪或血条对齐。
@@ -1183,6 +1270,12 @@ function spine.list(id) end
 ---@param looped boolean?
 ---@return any
 function spine.set_animation(id, name, looped) end
+
+--- 运行期替换实体上的 Spine 骨骼资源（G01）：用于按出战名单给槽位换不同角色的骨骼，
+---@param id integer
+---@param path string
+---@return any
+function spine.set_data(id, path) end
 
 --- 开关这个实体的 Spine 推进与更新。
 ---@param id integer
@@ -1251,11 +1344,13 @@ function synth.play(spec) end
 --- tag：运行期 API 面基线里的 2 个函数
 tag = {}
 
+---@deprecated 给实体附加字符串标签；出货工程 0 静态调用点（2026-10-20 审计），保留给 game_api 与行为契约（移除版本 0.2）
 ---@param id integer
 ---@param key string
 ---@return any
 function tag.get(id, key) end
 
+---@deprecated 给实体附加字符串标签；出货工程 0 静态调用点（2026-10-20 审计），保留给 game_api 与行为契约（移除版本 0.2）
 ---@param id integer
 ---@param key string
 ---@param value string
@@ -1458,8 +1553,18 @@ function transform.world(id) end
 ---@return any
 function transform.world_position(id) end
 
---- ui：运行期 API 面基线里的 56 个函数
+--- ui：运行期 API 面基线里的 58 个函数
 ui = {}
+
+--- 给动态 UI 元素设置归一化视口锚点，使同一套界面在不同分辨率下贴边/居中不错位（G04）。调用后元素的坐标按锚点解释，`dx/dy` 是相对锚点的偏移；不改变已设的 `layer/order`。作用于同 id 的文本、条、面板、图片、网格。
+---@param id string
+---@param ax number
+---@param ay number
+---@param dx number?
+---@param dy number?
+---@param space string?
+---@return any
+function ui.anchor(id, ax, ay, dx, dy, space) end
 
 ---@param id string
 ---@param x number
@@ -1590,12 +1695,19 @@ function ui.hide(id) end
 function ui.image(id, x, y, width, height, texture, r, g, b, slice) end
 
 ---@param id string
----@return any
+---@return UiImageRect
 function ui.image_get(id) end
+
+--- 设置动态 UI 元素在 `RenderLayer::ScreenUI` 桶内的显式绘制子序，用于卡面「底框 → 立绘 → 描边 → 图标 → 文字」这类跨类型叠放（G06）。不新增渲染 pass、不改 `RenderPlan` 规范顺序；`layer` 越大越后画；同 `layer` 先按旧五类顺序（panel → i…
+---@param id string
+---@param layer integer
+---@param order integer?
+---@return any
+function ui.layer(id, layer, order) end
 
 ---@param text string
 ---@param size number?
----@return any
+---@return UiTextMetrics
 function ui.measure_text(text, size) end
 
 ---@param id string
@@ -1633,7 +1745,7 @@ function ui.nav_stack(command) end
 function ui.panel(id, x, y, width, height, r, g, b, a) end
 
 ---@param id string
----@return any
+---@return UiPanelRect
 function ui.panel_get(id) end
 
 --- 读写 `Progress` 组件的进度值；进度条是**只读展示型控件**，指针与键盘不会改它。
@@ -1723,17 +1835,19 @@ function ui.slider(id, value) end
 ---@return any
 function ui.text(id, text) end
 
+--- 在指定屏幕坐标绘制动态文本，第 7 参可选水平对齐（G05）：Rust 侧用与渲染同一条后端判定路径的 measure 平移字形起点，`center`/`right` 随文本长度变化自动贴合，无需脚本每帧先 `ui.measure_text` 再手算 x。
 ---@param id string
 ---@param x number
 ---@param y number
 ---@param text string
 ---@param scale number?
 ---@param font_size number?
+---@param align string?
 ---@return any
-function ui.text_at(id, x, y, text, scale, font_size) end
+function ui.text_at(id, x, y, text, scale, font_size, align) end
 
 ---@param id string
----@return any
+---@return UiTextRect
 function ui.text_get(id) end
 
 --- 文本输入状态与 IME 最小支持。光标/选区都以**字符**下标表示（不是字节），中文与 emoji

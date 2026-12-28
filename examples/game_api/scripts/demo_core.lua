@@ -260,6 +260,44 @@ local steps = {
         end,
     },
     {
+        id = "entity_components",
+        title = "Runtime Components",
+        claim = "运行期按需装配/移除带组件的实体并切换显隐，与 .scene 装配共用同一批 applier",
+        api = { "entity.spawn", "entity.set_component", "entity.remove_component", "entity.set_active", "entity.set_visible" },
+        code = "entity.spawn(nil, nil, { { name='Visibility', value='layers=0b1010' } }); entity.set_component(id, 'Visibility', 'layers=0b0011'); entity.remove_component(id, 'Visibility'); entity.set_active(id, false); entity.set_visible(id, true)",
+        enter = function()
+            ensure_ghost()
+            action = "runtime components"
+        end,
+        run = function()
+            ghost_alive_now = is_ghost_alive()
+            lab.note("spawn with components / set_component / remove_component / set_active / set_visible")
+        end,
+        read = function()
+            return {
+                handle = dash(ghost),
+                alive = tostring(ghost_alive_now),
+            }
+        end,
+        check = function(t)
+            ensure_ghost()
+            local temp = entity.spawn(nil, nil, {
+                { name = "Visibility", value = "layers=0b1010" },
+            })
+            t:ok(entity.is_alive(temp), "spawn with components returns a live handle")
+            entity.set_component(temp, "Visibility", "layers=0b0011")
+            t:eq(entity.set_visible(temp, true), true, "set_visible returns true")
+            entity.set_active(temp, false)
+            entity.remove_component(temp, "Active")
+            entity.remove_component(temp, "Visibility")
+            local ok = pcall(function()
+                entity.set_component(temp, "NoSuchComponent", "x")
+            end)
+            t:eq(ok, false, "unknown component must fail with api_error")
+            entity.destroy(temp)
+        end,
+    },
+    {
         id = "health_tag",
         title = "Health & Tag",
         claim = "血量是数值账本（damage 读改写），标签是键值袋（空串即删除）",

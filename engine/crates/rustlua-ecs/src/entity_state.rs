@@ -12,6 +12,7 @@
 //!   （脚本层的 `interact.prompt` 同时写两边）。
 
 use crate::entity::EntityId;
+use crate::runtime_components::RuntimeComponentRegistry;
 use crate::spatial_transform::SceneEntityId;
 use rustlua_infra::ids::AssetId;
 use rustlua_lua_api::Handle;
@@ -184,6 +185,9 @@ pub struct EntityState {
     pub scene_entities: BTreeMap<SceneEntityId, EntityId>,
     /// 待宿主摘除的物理刚体（`entity.destroy` 记账，物理推进前统一摘；ECS 不反向依赖物理域）。
     pub pending_physics_removals: Vec<EntityId>,
+    /// 运行期组件装配/移除回调（G02/G10）：由组合根与场景装配器同一处登记，
+    /// 切场景**刻意不清**（它是进程级能力注册，不是场景数据）。
+    pub runtime_components: RuntimeComponentRegistry,
 }
 
 impl EntityState {

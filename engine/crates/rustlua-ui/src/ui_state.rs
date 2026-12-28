@@ -9,7 +9,7 @@
 //! （前者是窗口属性、后者按名隐藏跨场景仍生效），这与此前脚本层的既有行为逐字一致。
 
 use crate::lua_nav::NavState;
-use crate::ui::{DynamicUiImage, UiGrid, UiPanel};
+use crate::ui::{DynamicUiImage, DynamicUiPlacement, TextAlign, UiGrid, UiPanel};
 use crate::ui_binding::BindingValue;
 use rustlua_lua_api::Handle;
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,6 +44,10 @@ pub struct UiText {
     pub font_size: Option<f32>,
     /// 字形缩放系数（`1.0` = SDF 字体 em 12px / 位图 5x7 字形 7px）。
     pub scale: f32,
+    /// 水平对齐（G05，`ui.text_at` 第 7 参）；渲染侧用同一份 measure 平移起点。
+    pub align: TextAlign,
+    /// 锚点、坐标系与层级子序（G04 / G06）。
+    pub placement: DynamicUiPlacement,
 }
 
 /// 屏幕空间填充条（血条之类），宿主逐帧绘制。
@@ -54,6 +58,8 @@ pub struct UiBar {
     /// 填充比例，`0..=1`。
     pub ratio: f32,
     pub color: [f32; 4],
+    /// 锚点、坐标系与层级子序（G04 / G06）。
+    pub placement: DynamicUiPlacement,
 }
 
 /// UI 域里"跨帧的脚本可见状态"。
@@ -182,6 +188,33 @@ impl UiState {
         self.reference = reference;
     }
 
+    /// 给同 id 的所有动态 UI 元素写入锚点/层级属性（`ui.anchor` / `ui.layer` 共用）。
+    /// 返回被更新的元素个数：一个 id 可能同时对应面板与 `:title` 文本之外的同名图元。
+    pub fn set_placement(&mut self, id: &str, placement: DynamicUiPlacement) -> usize {
+        let mut updated = 0;
+        if let Some(text) = self.texts.get_mut(id) {
+            text.placement = placement;
+            updated += 1;
+        }
+        if let Some(bar) = self.bars.get_mut(id) {
+            bar.placement = placement;
+            updated += 1;
+        }
+        if let Some(panel) = self.panels.get_mut(id) {
+            panel.placement = placement;
+            updated += 1;
+        }
+        if let Some(image) = self.images.get_mut(id) {
+            image.placement = placement;
+            updated += 1;
+        }
+        if let Some(grid) = self.grids.get_mut(id) {
+            grid.placement = placement;
+            updated += 1;
+        }
+        updated
+    }
+
     /// 场景切换时丢弃动态登记的 UI 元素与交互状态；`viewport`/`reference`（窗口形态）
     /// 与 `scene_text_hidden`（按名隐藏跨场景仍生效）保留。
     pub fn clear_for_scene_transition(&mut self, nav: &Handle<NavState>) {
@@ -227,6 +260,8 @@ mod tests {
                     position: [0.0, 0.0],
                     font_size: None,
                     scale: 1.0,
+                    align: TextAlign::Left,
+                    placement: DynamicUiPlacement::default(),
                 },
             );
             ui.bars_mut().insert(
@@ -236,6 +271,7 @@ mod tests {
                     size: [10.0, 2.0],
                     ratio: 1.0,
                     color: [1.0, 1.0, 1.0, 1.0],
+                    placement: DynamicUiPlacement::default(),
                 },
             );
             ui.hide_scene_text("label".into());

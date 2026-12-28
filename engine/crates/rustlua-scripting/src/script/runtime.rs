@@ -141,7 +141,7 @@ impl LuaRuntime {
         // 而 `while true do end` 会被换成一条带 `源:行` 的报错——同步宿主上这是"页面别死"的唯一护栏。
         progress::install(&lua, progress::DEFAULT_INSTRUCTION_BUDGET)
             .map_err(|error| LuaBridgeError::Init(error.to_string()))?;
-        Ok(Self {
+        let mut runtime = Self {
             lua,
             state,
             current_path: None,
@@ -160,7 +160,40 @@ impl LuaRuntime {
             vgraph_trace: std::rc::Rc::new(RefCell::new(
                 super::vgraph_trace::VgraphTrace::default(),
             )),
-        })
+        };
+        // `Visibility` 是纯数据、无工程根依赖的组件：内置于默认 applier 表，使独立
+        // `LuaRuntime`（单测、工具、脚本沙箱）的 `.scene` 装配与运行期
+        // `entity.set_component` 走同一条路径；组合根可按需覆盖同名 applier。
+        runtime.add_component_applier("Visibility", |world, id, value, _| {
+            let visibility =
+                crate::script::domain::render::visibility::Visibility::from_component_str(value)
+                    .map_err(|error| error.to_string())?;
+            world
+                .insert(id, visibility)
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        });
+        runtime.add_typed_component_applier("Visibility", |world, id, typed, _| {
+            let crate::script::domain::scene::typed_scene::TypedComponent::Opaque {
+                compiled: Some(compiled),
+                ..
+            } = typed
+            else {
+                return Err("typed Visibility payload is missing".to_owned());
+            };
+            let visibility = compiled
+                .downcast_ref::<crate::script::domain::render::visibility::Visibility>()
+                .cloned()
+                .ok_or_else(|| "typed Visibility payload has an unexpected type".to_owned())?;
+            world
+                .insert(id, visibility)
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        });
+        runtime.add_component_remover("Visibility", |world, id| {
+            let _ = world.remove::<crate::script::domain::render::visibility::Visibility>(id);
+        });
+        Ok(runtime)
     }
 
     /// 登记一个**延迟安装器**：在 VM 建好、内建模块就位之后，拿着世界与注册表装入某个领域的
@@ -213,10 +246,44 @@ impl LuaRuntime {
     where
         F: Fn(&mut World, EntityId, &str, Option<&std::path::Path>) -> Result<(), String> + 'static,
     {
-        self.state
-            .borrow_mut()
+        // G02：场景装配与 Lua 运行期（`entity.spawn` / `entity.set_component`）共用**同一个**
+        // `Rc` 闭包，错误口径与装配顺序不会分叉。运行期没有显式工程根时从当前 `ProjectRoot`
+        // 句柄补上，使 `.spine` 等资源类组件在脚本里也能解析相对路径。
+        let root = self.state.borrow().project_root.clone();
+        let shared: Rc<crate::script::domain::ecs::runtime_components::RuntimeComponentApplier> =
+            Rc::new(move |world, id, value, project_root| {
+                let root_guard = root.borrow().ok();
+                let resolved = project_root.or_else(|| root_guard.as_ref().and_then(|p| p.path()));
+                install(world, id, value, resolved)
+            });
+        let scene_applier = {
+            let shared = shared.clone();
+            move |world: &mut World, id: EntityId, value: &str, root: Option<&Path>| {
+                shared(world, id, value, root)
+            }
+        };
+        let mut state = self.state.borrow_mut();
+        state
             .component_appliers
-            .insert(component, Box::new(install));
+            .insert(component, Box::new(scene_applier));
+        state.entity_state.with_mut(|entities| {
+            entities
+                .runtime_components
+                .register_applier(component, shared)
+        });
+    }
+
+    /// 登记一个运行期可移除的组件（G02 `entity.remove_component`）。
+    /// 未登记的组件名会返回明确 `api_error`，不以"没报错"冒充支持。
+    pub fn add_component_remover<F>(&mut self, component: &'static str, remove: F)
+    where
+        F: Fn(&mut World, EntityId) + 'static,
+    {
+        self.state.borrow().entity_state.with_mut(|entities| {
+            entities
+                .runtime_components
+                .register_remover(component, Rc::new(remove))
+        });
     }
 
     /// Register the typed counterpart used by precompiled Scene/Prefab payloads.

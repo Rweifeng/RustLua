@@ -1,6 +1,6 @@
 # Lua 模块 `ui`
 
-> 运行期 API 面基线里本模块有 56 个函数。本页由 `scripts/docgen/gen-lua-api-docs.js` 生成：
+> 运行期 API 面基线里本模块有 58 个函数。本页由 `scripts/docgen/gen-lua-api-docs.js` 生成：
 > **函数清单与标题里的签名**不要手改；在每个小节里把
 > `TODO(文档桩)` 换成真实说明即可，再生成会保留已补的内容。
 
@@ -8,9 +8,20 @@
 
 > 稳定性：`stable`（每条 API 的分级见 `api_surface_snapshot/lua_api_meta.json`）
 
+## `ui.anchor(id: String, ax: f32, ay: f32, dx: Option<f32>, dy: Option<f32>, space: Option<String>)`
+
+> 绑定：`engine/crates/rustlua-ui/src/ui_layout_lua.rs:18`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+给动态 UI 元素设置归一化视口锚点，使同一套界面在不同分辨率下贴边/居中不错位（G04）。调用后元素的坐标按锚点解释，`dx/dy` 是相对锚点的偏移；不改变已设的 `layer/order`。作用于同 id 的文本、条、面板、图片、网格。
+
+- 参数：`id` 动态元素 id；`ax/ay` 归一化锚点 `0..=1`（`0,0` 左上、`1,1` 右下、`0.5,0.5` 居中）；`dx/dy` 可选设计像素偏移，缺省 `0`；`space` 可选 `"canvas"`（默认，位置与尺寸按 `viewport/reference` 缩放）或 `"screen"`（1:1 原始像素）。
+- 返回：`true` 表示至少更新了一个同 id 元素，`false` 表示 id 不存在。
+- 失败：`ax/ay` 非有限或超出 `0..=1`、`dx/dy` 非有限、`space` 非 `canvas/screen` 时抛 `api_error`。
+- 示例：`ui.panel("card", 0, 0, 360, 120, 1, 1, 1, 1); ui.anchor("card", 0.5, 1.0, 0, -20)` —— 卡片贴底居中、距底 20 设计像素。
+
 ## `ui.bar(id: String, x: f32, y: f32, width: f32, height: f32, ratio: f32, r: f32, g: f32, b: f32)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:108`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:131`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -21,7 +32,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.circle(id: String, cx: f32, cy: f32, radius: f32, r: f32, g: f32, b: f32, a: f32)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:147`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:151`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -32,7 +43,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.clear(id: String)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:479`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:487`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -43,7 +54,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.drag_active()`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:533`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:541`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -54,7 +65,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.drag_begin(id: String, index: i64)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:496`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:504`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -65,7 +76,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.drag_cancel()`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:547`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:555`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -76,7 +87,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.drag_end(id: String, index: i64)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:514`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:522`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -164,7 +175,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.get(id: String)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:196`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:224`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -175,7 +186,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.grid(id: String, x: f32, y: f32, columns: i64, rows: i64, cell_size: f32, gap: f32)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:250`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:257`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -186,7 +197,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.grid_cell(id: String, index: i64, texture: Option<String>, r: f32, g: f32, b: f32, a: f32)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:297`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:303`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -197,7 +208,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.grid_clear(id: String)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:329`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:335`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -208,7 +219,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.grid_hit(id: String, x: f32, y: f32)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:344`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:350`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -219,7 +230,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.hide(id: String)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:155`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:181`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -262,7 +273,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.image_get(id: String)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:221`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:223`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -270,6 +281,17 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 - 返回：
 - 失败：
 - 示例：
+
+## `ui.layer(id: String, layer: i64, order: Option<i64>)`
+
+> 绑定：`engine/crates/rustlua-ui/src/ui_layout_lua.rs:80`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+设置动态 UI 元素在 `RenderLayer::ScreenUI` 桶内的显式绘制子序，用于卡面「底框 → 立绘 → 描边 → 图标 → 文字」这类跨类型叠放（G06）。不新增渲染 pass、不改 `RenderPlan` 规范顺序；`layer` 越大越后画；同 `layer` 先按旧五类顺序（panel → image → grid → bar → text），再按 `order`，最后按 id 字典序。不改变已设的 `anchor/space`。
+
+- 参数：`id` 动态元素 id；`layer` 显式层级（i32 范围，默认 `0`）；`order` 同层附加次序（i32 范围，默认 `0`）。
+- 返回：`true` 表示至少更新了一个同 id 元素，`false` 表示 id 不存在。
+- 失败：`layer/order` 超出 i32 范围时抛 `api_error`。
+- 示例：`ui.panel("card", 0, 0, 200, 80, 1, 1, 1, 1); ui.text_at("card", 8, 8, "HP", 1, 14); ui.layer("card", 5)` —— 让面板整体压在别的 UI 之上。
 
 ## `ui.measure_text(text: String, size: Option<f32>)`
 
@@ -284,7 +306,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.modal(id: String, x: f32, y: f32, width: f32, height: f32, title: String)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:416`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:423`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -295,7 +317,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.modal_hide(id: String)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:465`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:473`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -306,7 +328,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.modal_show(id: String)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:451`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:459`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -336,7 +358,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.panel(id: String, x: f32, y: f32, width: f32, height: f32, r: f32, g: f32, b: f32, a: f32)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:108`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:113`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -386,7 +408,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.scene_text_visible(name: String, visible: Option<bool>)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:180`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:208`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -520,7 +542,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.show(id: String)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:137`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:161`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -544,7 +566,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.text(id: String, text: String)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:64`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:77`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -553,20 +575,20 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 - 失败：
 - 示例：
 
-## `ui.text_at(id: String, x: f32, y: f32, text: String, scale: Option<f32>, font_size: Option<f32>)`
+## `ui.text_at(id: String, x: f32, y: f32, text: String, scale: Option<f32>, font_size: Option<f32>, align: Option<String>)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:81`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:96`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
-TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
+在指定屏幕坐标绘制动态文本，第 7 参可选水平对齐（G05）：Rust 侧用与渲染同一条后端判定路径的 measure 平移字形起点，`center`/`right` 随文本长度变化自动贴合，无需脚本每帧先 `ui.measure_text` 再手算 x。
 
-- 参数：
-- 返回：
-- 失败：
-- 示例：
+- 参数：`id` 文本 id；`x/y` 起点坐标（受 `ui.anchor` 设置锚点/坐标系约束）；`text` 文本内容；`scale` 可选字形缩放（缺省 `1.0`）；`font_size` 可选像素字号（优先于 `scale`）；`align` 可选 `"left"`（默认）/ `"center"` / `"right"`。
+- 返回：无。
+- 失败：`align` 非 `left/center/right` 时抛 `api_error`，不写入文本。
+- 示例：`ui.text_at("score", 700, 20, "12345", 1.0, 18, "right")` —— 数值右对齐到 x=700。
 
 ## `ui.text_get(id: String)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:210`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:238`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -610,7 +632,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.tooltip(id: String, x: f32, y: f32, text: String, width: f32, height: f32)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:367`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:373`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -621,7 +643,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.tooltip_hide(id: String)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:402`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_panel_lua.rs:409`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -632,7 +654,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.view_model(path: String)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:251`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:285`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -643,7 +665,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.view_model_clear(path: Option<String>)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:265`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:299`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 
@@ -654,7 +676,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 ## `ui.view_model_set(path: String, value: Value)`
 
-> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:238`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+> 绑定：`engine/crates/rustlua-ui/src/ui_lua.rs:272`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
 TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它。
 

@@ -55,6 +55,31 @@ pub(super) struct UiHitData {
     pub control: bool,
 }
 
+/// `RenderLayer::ScreenUI` 桶内的一个动态 UI 条目（G06 显式子序）。
+///
+/// 按 `(layer, kind_rank, order)` 排序；`kind_rank` 保留旧版五层顺序
+/// `panel → image → grid → bar → text`，因此全部 `layer=0` 时与历史画面逐字一致。
+#[derive(Clone)]
+enum DynamicUiItem {
+    Panel(rustlua_ui::ui::UiPanel),
+    Image(DynamicUiImage),
+    Grid(rustlua_ui::ui::UiGrid),
+    Bar(rustlua_ui::ui_state::UiBar),
+    Text(rustlua_ui::ui_state::UiText),
+}
+
+/// 统一发射趟的可变输出集合。
+struct DynamicUiEmit<'a> {
+    vertices: &'a mut Vec<OverlayVertex>,
+    draws: &'a mut Vec<SceneDraw>,
+    vector_vertices: &'a mut Vec<FrameVectorTextVertex>,
+    vector_glyphs: &'a mut Vec<VectorGlyphSnapshot>,
+    vector_segments: &'a mut Vec<VectorSegmentSnapshot>,
+    width: u32,
+    height: u32,
+    input: &'a super::FrameExtractInput,
+}
+
 impl RuntimeScene {
     /// 收集当前所有可交互实体（带 `UiEvents` 或 `ButtonStates`）。
     ///
@@ -455,247 +480,9 @@ impl RuntimeScene {
         self.applied_prefab_ui_revision = revision;
     }
 
-    /// Appends Lua-created `ui.panel` quads using the white texture.
-    pub(super) fn push_ui_panels(
-        &mut self,
-        vertices: &mut Vec<OverlayVertex>,
-        draws: &mut Vec<SceneDraw>,
-        width: u32,
-        height: u32,
-        input: &super::FrameExtractInput,
-    ) -> anyhow::Result<()> {
-        let panels = self.with_dynamic_ui(|panels, _, _| panels.clone());
-        for panel in panels.values().filter(|panel| panel.visible) {
-            let (origin, size) = resolve_ui_rect(
-                panel.position,
-                panel.size,
-                panel.space,
-                panel.anchor,
-                [width.max(1) as f32, height.max(1) as f32],
-                input.ui_reference,
-            );
-            let start = vertices.len() as u32;
-            if panel.shape == 1 {
-                // 圆形（`ui.circle`）：2D 管线拓扑是 triangle list（矩形 6 顶点），圆必须同样
-                // 展开成三角列表——每段写 (圆心, 环[i], 环[i+1])。三角扇顶点序（圆心 + 一圈
-                // 环）在 triangle list 下会被切成碎三角形：一个楔形 + 沿圆周的一串细片，
-                // 画面上就是"轮廓圆 + 跨圆交叉细三角"的伪影（虚拟摇杆/按钮实测踩中）。
-                let sw = width.max(1) as f32;
-                let sh = height.max(1) as f32;
-                let cx = origin[0] + size[0] / 2.0;
-                let cy = origin[1] + size[1] / 2.0;
-                let r = size[0].min(size[1]) / 2.0;
-                let to_ndc =
-                    |x: f32, y: f32| -> [f32; 2] { [x / sw * 2.0 - 1.0, 1.0 - y / sh * 2.0] };
-                let v = |x: f32, y: f32| OverlayVertex {
-                    position: to_ndc(x, y),
-                    uv: [0.0, 0.0],
-                    color: panel.color,
-                    sdf: 0,
-                };
-                const SEGMENTS: usize = 32;
-                let center = v(cx, cy);
-                for i in 0..SEGMENTS {
-                    let a0 = i as f32 / SEGMENTS as f32 * std::f32::consts::PI * 2.0;
-                    let a1 = (i + 1) as f32 / SEGMENTS as f32 * std::f32::consts::PI * 2.0;
-                    vertices.push(center);
-                    vertices.push(v(cx + a0.cos() * r, cy + a0.sin() * r));
-                    vertices.push(v(cx + a1.cos() * r, cy + a1.sin() * r));
-                }
-            } else {
-                vertices.extend(screen_rect_ndc(
-                    origin[0],
-                    origin[1],
-                    size[0],
-                    size[1],
-                    panel.color,
-                    width,
-                    height,
-                ));
-            }
-            draws.push(SceneDraw {
-                texture: 0, // white
-                start,
-                count: vertices.len() as u32 - start,
-                sdf: false,
-                bitmap: false,
-                vector: false,
-                render_layer: RenderLayer::ScreenUI,
-            });
-        }
-        Ok(())
-    }
-
-    /// Appends Lua-created `ui.image` quads above panels.
-    pub(super) fn push_ui_images(
-        &mut self,
-        vertices: &mut Vec<OverlayVertex>,
-        draws: &mut Vec<SceneDraw>,
-        width: u32,
-        height: u32,
-        input: &super::FrameExtractInput,
-    ) -> anyhow::Result<()> {
-        let images = self.with_dynamic_ui(|_, images, _| images.clone());
-        for image in images.values() {
-            self.push_image_quad(
-                vertices,
-                draws,
-                width,
-                height,
-                image,
-                None,
-                input.ui_reference,
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Appends Lua-created `ui.grid` cells and their item icon textures.
-    pub(super) fn push_ui_grids(
-        &mut self,
-        vertices: &mut Vec<OverlayVertex>,
-        draws: &mut Vec<SceneDraw>,
-        width: u32,
-        height: u32,
-        input: &super::FrameExtractInput,
-    ) -> anyhow::Result<()> {
-        let grids = self.with_dynamic_ui(|_, _, grids| grids.clone());
-        for grid in grids.values() {
-            let (origin, total) = resolve_ui_rect(
-                grid.position,
-                grid.total_size(),
-                grid.space,
-                grid.anchor,
-                [width.max(1) as f32, height.max(1) as f32],
-                input.ui_reference,
-            );
-            let start = vertices.len() as u32;
-            vertices.extend(screen_rect_ndc(
-                origin[0],
-                origin[1],
-                total[0],
-                total[1],
-                grid.background,
-                width,
-                height,
-            ));
-            draws.push(SceneDraw {
-                texture: 0,
-                start,
-                count: vertices.len() as u32 - start,
-                sdf: false,
-                bitmap: false,
-                vector: false,
-                render_layer: RenderLayer::ScreenUI,
-            });
-            for index in 1..=grid.columns * grid.rows {
-                let Some((cell_origin, cell_size)) = grid.cell_rect(
-                    index,
-                    [width.max(1) as f32, height.max(1) as f32],
-                    input.ui_reference,
-                ) else {
-                    continue;
-                };
-                let cell = grid.cells.get(index - 1).cloned().unwrap_or_default();
-                let start = vertices.len() as u32;
-                vertices.extend(screen_rect_ndc(
-                    cell_origin[0],
-                    cell_origin[1],
-                    cell_size[0],
-                    cell_size[1],
-                    cell.color,
-                    width,
-                    height,
-                ));
-                draws.push(SceneDraw {
-                    texture: 0,
-                    start,
-                    count: vertices.len() as u32 - start,
-                    sdf: false,
-                    bitmap: false,
-                    vector: false,
-                    render_layer: RenderLayer::ScreenUI,
-                });
-                if let Some(texture) = cell.texture {
-                    let image = DynamicUiImage {
-                        texture,
-                        position: cell_origin,
-                        size: cell_size,
-                        color: [cell.color[0], cell.color[1], cell.color[2]],
-                        // 格子贴图这一层**一直**是不透明发射（`cell.color[3]` 只作用于同一格
-                        // 先推的那块底色四边形）。这批只给实体层 `Image` 补 alpha，这里保持旧
-                        // 画面，免得顺手改动背包格子的观感。
-                        alpha: 1.0,
-                        space: rustlua_ui::ui::UiLayoutSpace::Screen,
-                        anchor: [0.0, 0.0],
-                        nine_slice: None,
-                        nine_slice_dest: None,
-                    };
-                    self.push_image_quad(
-                        vertices,
-                        draws,
-                        width,
-                        height,
-                        &image,
-                        None,
-                        input.ui_reference,
-                    )?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Appends screen-space health bars (background + fill) as NDC quads using
-    /// the white texture.
-    pub(super) fn push_ui_bars(
-        &mut self,
-        vertices: &mut Vec<OverlayVertex>,
-        draws: &mut Vec<SceneDraw>,
-        width: u32,
-        height: u32,
-    ) -> anyhow::Result<()> {
-        let bars = self.with_ui(|_, bars| bars.clone());
-        for bar in bars.values() {
-            let start = vertices.len() as u32;
-            let background = [0.12, 0.12, 0.15, 0.75];
-            let fill_width = (bar.size[0] * bar.ratio).max(0.0);
-            vertices.extend_from_slice(&screen_rect_ndc(
-                bar.position[0],
-                bar.position[1],
-                bar.size[0],
-                bar.size[1],
-                background,
-                width,
-                height,
-            ));
-            vertices.extend_from_slice(&screen_rect_ndc(
-                bar.position[0],
-                bar.position[1],
-                fill_width,
-                bar.size[1],
-                bar.color,
-                width,
-                height,
-            ));
-            let count = vertices.len() as u32 - start;
-            draws.push(SceneDraw {
-                texture: 0, // white
-                start,
-                count,
-                sdf: false,
-                bitmap: false,
-                vector: false,
-                render_layer: RenderLayer::ScreenUI,
-            });
-        }
-        Ok(())
-    }
-
-    /// Appends screen-space text glyphs (SDF font atlas) as NDC quads. Shares
-    /// `layout_text` with the scene-node UI Text component.
+    /// 动态 UI 的显式层级排序趟：不新增 pass，所有 draw 仍落 `RenderLayer::ScreenUI`。
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn push_ui_text(
+    pub(super) fn push_dynamic_ui(
         &mut self,
         vertices: &mut Vec<OverlayVertex>,
         draws: &mut Vec<SceneDraw>,
@@ -706,116 +493,449 @@ impl RuntimeScene {
         height: u32,
         input: &super::FrameExtractInput,
     ) -> anyhow::Result<()> {
-        let config = input.text_config();
-        let texts = self.with_ui(|texts, _| texts.clone());
-        let visible: Vec<_> = texts
-            .values()
-            .filter(|text| text.visible)
-            .map(|text| {
-                (
-                    text.position,
-                    text.text.clone(),
-                    text.font_size.map_or(text.scale, ui_text_effective_scale),
-                )
-            })
-            .collect();
-        if visible.is_empty() {
-            return Ok(());
+        let mut items = Vec::new();
+        self.with_dynamic_ui(|panels, images, grids| {
+            items.extend(
+                panels
+                    .values()
+                    .filter(|panel| panel.visible)
+                    .cloned()
+                    .map(DynamicUiItem::Panel),
+            );
+            items.extend(images.values().cloned().map(DynamicUiItem::Image));
+            items.extend(grids.values().cloned().map(DynamicUiItem::Grid));
+        });
+        self.with_ui(|texts, bars| {
+            items.extend(bars.values().copied().map(DynamicUiItem::Bar));
+            items.extend(
+                texts
+                    .values()
+                    .filter(|text| text.visible)
+                    .cloned()
+                    .map(DynamicUiItem::Text),
+            );
+        });
+        // `sort_by_key` 稳定：同 key 沿用 BTreeMap 的 id 字典序，兼容旧画面。
+        items.sort_by_key(|item| {
+            let (layer, order) = match item {
+                DynamicUiItem::Panel(v) => (v.placement.layer, v.placement.order),
+                DynamicUiItem::Image(v) => (v.placement.layer, v.placement.order),
+                DynamicUiItem::Grid(v) => (v.placement.layer, v.placement.order),
+                DynamicUiItem::Bar(v) => (v.placement.layer, v.placement.order),
+                DynamicUiItem::Text(v) => (v.placement.layer, v.placement.order),
+            };
+            let kind_rank = match item {
+                DynamicUiItem::Panel(_) => 0,
+                DynamicUiItem::Image(_) => 1,
+                DynamicUiItem::Grid(_) => 2,
+                DynamicUiItem::Bar(_) => 3,
+                DynamicUiItem::Text(_) => 4,
+            };
+            (layer, kind_rank, order)
+        });
+        let mut emit = DynamicUiEmit {
+            vertices,
+            draws,
+            vector_vertices,
+            vector_glyphs,
+            vector_segments,
+            width,
+            height,
+            input,
+        };
+        for item in items {
+            self.emit_dynamic_ui_item(item, &mut emit)?;
         }
-        for (position, text, scale) in visible {
-            let use_hinted = self.should_render_hinted(config, None);
-            if use_hinted {
-                let style = rustlua_render::text::TextStyle {
-                    scale,
-                    color: [1.0, 1.0, 1.0, 1.0],
-                    ..Default::default()
-                };
-                match self.push_hinted_text_run_styled(
-                    config,
-                    vertices,
-                    draws,
-                    &text,
-                    position,
-                    style,
-                    None,
-                    width,
-                    height,
-                    RenderLayer::ScreenUI,
-                ) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(error) => {
-                        tracing::warn!(
-                            target: "render",
-                            text = %text,
-                            error = %error,
-                            "[runtime] overlay hinted text layout failed, falling back"
-                        );
-                    }
-                }
-            }
-            let use_vector = self.should_render_vector(config, None, scale, text.chars().count());
-            // 路径判定为 false 时**不能**调用 push_vector_text_run：顶点只要进了
-            // vector_vertices 就会被矢量通道画出来，于是像素字体在同一帧里被点阵档
-            // 与轮廓档各画一遍（双层字形互相错位），而日志一个字都没有。
-            let vector_ok = use_vector
-                && match self.push_vector_text_run(
-                    vector_vertices,
-                    vector_glyphs,
-                    vector_segments,
-                    &text,
-                    position,
-                    scale,
-                    [1.0, 1.0, 1.0],
-                    None,
-                    width,
-                    height,
-                    1.0,
-                ) {
-                    Ok(ok) => ok,
-                    Err(error) => {
-                        tracing::warn!(
-                            target: "render",
-                            text = %text,
-                            error = %error,
-                            "[runtime] overlay text vector run error, falling back"
-                        );
-                        false
-                    }
-                };
-            if !use_vector || !vector_ok {
-                let (mesh, is_sdf) =
-                    match self.layout_text(&text, position, scale, [1.0, 1.0, 1.0], 1.0) {
-                        Ok(result) => result,
-                        Err(error) => {
-                            tracing::warn!(
-                                target: "render",
-                                text = %text,
-                                error = %error,
-                                "[runtime] overlay text layout failed, skipping"
-                            );
-                            continue;
-                        }
-                    };
-                let is_bitmap = mesh.bitmap;
-                let text_vertices = text_to_ndc(mesh, is_sdf, width, height);
-                let font_key = if is_sdf {
-                    FONT_ATLAS_TEXTURE_PATH.to_owned()
-                } else {
-                    ATLAS_TEXTURE_PATH.to_owned()
-                };
-                self.push_text_run(
-                    vertices,
-                    draws,
-                    text_vertices,
-                    text::TextRunKind {
-                        sdf: is_sdf,
-                        bitmap: is_bitmap,
-                        font_key: &font_key,
-                    },
-                    RenderLayer::ScreenUI,
+        Ok(())
+    }
+
+    fn emit_dynamic_ui_item(
+        &mut self,
+        item: DynamicUiItem,
+        emit: &mut DynamicUiEmit<'_>,
+    ) -> anyhow::Result<()> {
+        match item {
+            DynamicUiItem::Panel(panel) => {
+                self.emit_ui_panel(
+                    &panel,
+                    emit.vertices,
+                    emit.draws,
+                    emit.width,
+                    emit.height,
+                    emit.input,
                 );
             }
+            DynamicUiItem::Image(image) => {
+                self.emit_ui_image(&image, emit)?;
+            }
+            DynamicUiItem::Grid(grid) => {
+                self.emit_ui_grid(&grid, emit)?;
+            }
+            DynamicUiItem::Bar(bar) => {
+                self.emit_ui_bar(
+                    &bar,
+                    emit.vertices,
+                    emit.draws,
+                    emit.width,
+                    emit.height,
+                    emit.input.ui_reference,
+                );
+            }
+            DynamicUiItem::Text(text) => {
+                self.emit_ui_text(&text, emit)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Appends Lua-created `ui.panel` quads using the white texture（单测兼容入口）。
+    #[cfg(test)]
+    pub(super) fn push_ui_panels(
+        &mut self,
+        vertices: &mut Vec<OverlayVertex>,
+        draws: &mut Vec<SceneDraw>,
+        width: u32,
+        height: u32,
+        input: &super::FrameExtractInput,
+    ) -> anyhow::Result<()> {
+        let panels = self.with_dynamic_ui(|panels, _, _| panels.clone());
+        for panel in panels.values().filter(|panel| panel.visible) {
+            self.emit_ui_panel(panel, vertices, draws, width, height, input);
+        }
+        Ok(())
+    }
+
+    fn emit_ui_panel(
+        &self,
+        panel: &rustlua_ui::ui::UiPanel,
+        vertices: &mut Vec<OverlayVertex>,
+        draws: &mut Vec<SceneDraw>,
+        width: u32,
+        height: u32,
+        input: &super::FrameExtractInput,
+    ) {
+        let (origin, size) = resolve_ui_rect(
+            panel.position,
+            panel.size,
+            panel.placement.space,
+            panel.placement.anchor,
+            [width.max(1) as f32, height.max(1) as f32],
+            input.ui_reference,
+        );
+        let start = vertices.len() as u32;
+        if panel.shape == 1 {
+            // 圆形（`ui.circle`）：2D 管线拓扑是 triangle list（矩形 6 顶点），圆必须同样
+            // 展开成三角列表——每段写 (圆心, 环[i], 环[i+1])。三角扇顶点序（圆心 + 一圈
+            // 环）在 triangle list 下会被切成碎三角形：一个楔形 + 沿圆周的一串细片，
+            // 画面上就是"轮廓圆 + 跨圆交叉细三角"的伪影（虚拟摇杆/按钮实测踩中）。
+            let sw = width.max(1) as f32;
+            let sh = height.max(1) as f32;
+            let cx = origin[0] + size[0] / 2.0;
+            let cy = origin[1] + size[1] / 2.0;
+            let r = size[0].min(size[1]) / 2.0;
+            let to_ndc = |x: f32, y: f32| -> [f32; 2] { [x / sw * 2.0 - 1.0, 1.0 - y / sh * 2.0] };
+            let v = |x: f32, y: f32| OverlayVertex {
+                position: to_ndc(x, y),
+                uv: [0.0, 0.0],
+                color: panel.color,
+                sdf: 0,
+            };
+            const SEGMENTS: usize = 32;
+            let center = v(cx, cy);
+            for i in 0..SEGMENTS {
+                let a0 = i as f32 / SEGMENTS as f32 * std::f32::consts::PI * 2.0;
+                let a1 = (i + 1) as f32 / SEGMENTS as f32 * std::f32::consts::PI * 2.0;
+                vertices.push(center);
+                vertices.push(v(cx + a0.cos() * r, cy + a0.sin() * r));
+                vertices.push(v(cx + a1.cos() * r, cy + a1.sin() * r));
+            }
+        } else {
+            vertices.extend(screen_rect_ndc(
+                origin[0],
+                origin[1],
+                size[0],
+                size[1],
+                panel.color,
+                width,
+                height,
+            ));
+        }
+        draws.push(SceneDraw {
+            texture: 0, // white
+            start,
+            count: vertices.len() as u32 - start,
+            sdf: false,
+            bitmap: false,
+            vector: false,
+            render_layer: RenderLayer::ScreenUI,
+        });
+    }
+
+    fn emit_ui_image(
+        &mut self,
+        image: &DynamicUiImage,
+        emit: &mut DynamicUiEmit<'_>,
+    ) -> anyhow::Result<()> {
+        self.push_image_quad(
+            emit.vertices,
+            emit.draws,
+            emit.width,
+            emit.height,
+            image,
+            None,
+            emit.input.ui_reference,
+        )
+    }
+
+    /// Appends Lua-created `ui.grid` cells and their item icon textures.
+    fn emit_ui_grid(
+        &mut self,
+        grid: &rustlua_ui::ui::UiGrid,
+        emit: &mut DynamicUiEmit<'_>,
+    ) -> anyhow::Result<()> {
+        let (origin, total) = resolve_ui_rect(
+            grid.position,
+            grid.total_size(),
+            grid.placement.space,
+            grid.placement.anchor,
+            [emit.width.max(1) as f32, emit.height.max(1) as f32],
+            emit.input.ui_reference,
+        );
+        let start = emit.vertices.len() as u32;
+        emit.vertices.extend(screen_rect_ndc(
+            origin[0],
+            origin[1],
+            total[0],
+            total[1],
+            grid.background,
+            emit.width,
+            emit.height,
+        ));
+        emit.draws.push(SceneDraw {
+            texture: 0,
+            start,
+            count: emit.vertices.len() as u32 - start,
+            sdf: false,
+            bitmap: false,
+            vector: false,
+            render_layer: RenderLayer::ScreenUI,
+        });
+        for index in 1..=grid.columns * grid.rows {
+            let Some((cell_origin, cell_size)) = grid.cell_rect(
+                index,
+                [emit.width.max(1) as f32, emit.height.max(1) as f32],
+                emit.input.ui_reference,
+            ) else {
+                continue;
+            };
+            let cell = grid.cells.get(index - 1).cloned().unwrap_or_default();
+            let start = emit.vertices.len() as u32;
+            emit.vertices.extend(screen_rect_ndc(
+                cell_origin[0],
+                cell_origin[1],
+                cell_size[0],
+                cell_size[1],
+                cell.color,
+                emit.width,
+                emit.height,
+            ));
+            emit.draws.push(SceneDraw {
+                texture: 0,
+                start,
+                count: emit.vertices.len() as u32 - start,
+                sdf: false,
+                bitmap: false,
+                vector: false,
+                render_layer: RenderLayer::ScreenUI,
+            });
+            if let Some(texture) = cell.texture {
+                let image = DynamicUiImage {
+                    texture,
+                    position: cell_origin,
+                    size: cell_size,
+                    color: [cell.color[0], cell.color[1], cell.color[2]],
+                    // 格子贴图这一层**一直**是不透明发射（`cell.color[3]` 只作用于同一格
+                    // 先推的那块底色四边形）。这批只给实体层 `Image` 补 alpha，这里保持旧
+                    // 画面，免得顺手改动背包格子的观感。
+                    alpha: 1.0,
+                    placement: rustlua_ui::ui::DynamicUiPlacement::default(),
+                    nine_slice: None,
+                    nine_slice_dest: None,
+                };
+                self.push_image_quad(
+                    emit.vertices,
+                    emit.draws,
+                    emit.width,
+                    emit.height,
+                    &image,
+                    None,
+                    emit.input.ui_reference,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_ui_bar(
+        &self,
+        bar: &rustlua_ui::ui_state::UiBar,
+        vertices: &mut Vec<OverlayVertex>,
+        draws: &mut Vec<SceneDraw>,
+        width: u32,
+        height: u32,
+        ui_reference: [f32; 2],
+    ) {
+        let (origin, size) = resolve_ui_rect(
+            bar.position,
+            bar.size,
+            bar.placement.space,
+            bar.placement.anchor,
+            [width.max(1) as f32, height.max(1) as f32],
+            ui_reference,
+        );
+        let start = vertices.len() as u32;
+        let background = [0.12, 0.12, 0.15, 0.75];
+        let fill_width = (size[0] * bar.ratio).max(0.0);
+        vertices.extend_from_slice(&screen_rect_ndc(
+            origin[0], origin[1], size[0], size[1], background, width, height,
+        ));
+        vertices.extend_from_slice(&screen_rect_ndc(
+            origin[0], origin[1], fill_width, size[1], bar.color, width, height,
+        ));
+        let count = vertices.len() as u32 - start;
+        draws.push(SceneDraw {
+            texture: 0, // white
+            start,
+            count,
+            sdf: false,
+            bitmap: false,
+            vector: false,
+            render_layer: RenderLayer::ScreenUI,
+        });
+    }
+
+    /// Appends screen-space text glyphs (SDF font atlas) as NDC quads. Shares
+    /// `layout_text` with the scene-node UI Text component.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_ui_text(
+        &mut self,
+        text: &rustlua_ui::ui_state::UiText,
+        emit: &mut DynamicUiEmit<'_>,
+    ) -> anyhow::Result<()> {
+        let config = emit.input.text_config();
+        let scale = text.font_size.map_or(text.scale, ui_text_effective_scale);
+        let (mut position, _) = resolve_ui_rect(
+            text.position,
+            [0.0, 0.0],
+            text.placement.space,
+            text.placement.anchor,
+            [emit.width.max(1) as f32, emit.height.max(1) as f32],
+            emit.input.ui_reference,
+        );
+        // G05：用与渲染同一条后端判定顺序的 measure 平移起点；三条文字通道
+        // （hinted / vector / SDF-位图）共享这一个 position，落点完全一致。
+        let align_factor = match text.align {
+            rustlua_ui::ui::TextAlign::Left => 0.0,
+            rustlua_ui::ui::TextAlign::Center => 0.5,
+            rustlua_ui::ui::TextAlign::Right => 1.0,
+        };
+        if align_factor > 0.0 {
+            let width = self.measure_dynamic_ui_text(config, &text.text, scale);
+            position[0] -= width * align_factor;
+        }
+        let content = text.text.clone();
+        let use_hinted = self.should_render_hinted(config, None);
+        if use_hinted {
+            let style = rustlua_render::text::TextStyle {
+                scale,
+                color: [1.0, 1.0, 1.0, 1.0],
+                ..Default::default()
+            };
+            match self.push_hinted_text_run_styled(
+                config,
+                emit.vertices,
+                emit.draws,
+                &content,
+                position,
+                style,
+                None,
+                emit.width,
+                emit.height,
+                RenderLayer::ScreenUI,
+            ) {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        target: "render",
+                        text = %content,
+                        error = %error,
+                        "[runtime] overlay hinted text layout failed, falling back"
+                    );
+                }
+            }
+        }
+        let use_vector = self.should_render_vector(config, None, scale, content.chars().count());
+        // 路径判定为 false 时**不能**调用 push_vector_text_run：顶点只要进了
+        // vector_vertices 就会被矢量通道画出来，于是像素字体在同一帧里被点阵档
+        // 与轮廓档各画一遍（双层字形互相错位），而日志一个字都没有。
+        let vector_ok = use_vector
+            && match self.push_vector_text_run(
+                emit.vector_vertices,
+                emit.vector_glyphs,
+                emit.vector_segments,
+                &content,
+                position,
+                scale,
+                [1.0, 1.0, 1.0],
+                None,
+                emit.width,
+                emit.height,
+                1.0,
+            ) {
+                Ok(ok) => ok,
+                Err(error) => {
+                    tracing::warn!(
+                        target: "render",
+                        text = %content,
+                        error = %error,
+                        "[runtime] overlay text vector run error, falling back"
+                    );
+                    false
+                }
+            };
+        if !use_vector || !vector_ok {
+            let (mesh, is_sdf) =
+                match self.layout_text(&content, position, scale, [1.0, 1.0, 1.0], 1.0) {
+                    Ok(result) => result,
+                    Err(error) => {
+                        tracing::warn!(
+                            target: "render",
+                            text = %content,
+                            error = %error,
+                            "[runtime] overlay text layout failed, skipping"
+                        );
+                        return Ok(());
+                    }
+                };
+            let is_bitmap = mesh.bitmap;
+            let text_vertices = text_to_ndc(mesh, is_sdf, emit.width, emit.height);
+            let font_key = if is_sdf {
+                FONT_ATLAS_TEXTURE_PATH.to_owned()
+            } else {
+                ATLAS_TEXTURE_PATH.to_owned()
+            };
+            self.push_text_run(
+                emit.vertices,
+                emit.draws,
+                text_vertices,
+                text::TextRunKind {
+                    sdf: is_sdf,
+                    bitmap: is_bitmap,
+                    font_key: &font_key,
+                },
+                RenderLayer::ScreenUI,
+            );
         }
         Ok(())
     }
@@ -900,8 +1020,7 @@ impl RuntimeScene {
                     size: [rect.w, rect.h],
                     color: [tinted[0], tinted[1], tinted[2]],
                     alpha: tinted[3] * group_alpha,
-                    space: rustlua_ui::ui::UiLayoutSpace::Screen,
-                    anchor: [0.0, 0.0],
+                    placement: rustlua_ui::ui::DynamicUiPlacement::default(),
                     nine_slice: image.nine_slice,
                     nine_slice_dest: None,
                 };
@@ -1162,8 +1281,8 @@ impl RuntimeScene {
         let (origin, size) = resolve_ui_rect(
             image.position,
             image.size,
-            image.space,
-            image.anchor,
+            image.placement.space,
+            image.placement.anchor,
             [sw, sh],
             ui_reference,
         );
