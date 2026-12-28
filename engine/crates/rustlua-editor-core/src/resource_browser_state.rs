@@ -242,6 +242,8 @@ impl ResourceBrowserState {
         found.sort_by(|a, b| a.0.cmp(&b.0));
 
         let mut database = ResourceDatabase::open(project_root)?;
+        // 导入器版本只取决于 kind，整个扫描共用一份注册表（不必每文件重建）。
+        let importer_registry = rustlua_assets_import::full_registry();
         let mut disk_assets = Vec::with_capacity(found.len());
         // 已注册到数据库的条目延迟到 reconcile+传播后再重建，确保 UI 展示的
         // 状态反映最新数据库（依赖断链标 Invalid、文件删除标 Missing 等）。
@@ -285,7 +287,7 @@ impl ResourceBrowserState {
 
             // 统一从 ImporterRegistry 取版本：assetc 与编辑器同源，避免版本漂移。
             // core 拆分后 builtin() 不含 Scene/Prefab 导入器，必须用完整注册表。
-            let importer_version = rustlua_assets_import::full_registry()
+            let importer_version = importer_registry
                 .get(kind)
                 .map(rustlua_assets::importer::Importer::version)
                 .unwrap_or(kind.token());
@@ -443,18 +445,20 @@ fn collect_files(
         if file_type.is_dir() {
             collect_files(&path, output)?;
         } else if file_type.is_file() {
-            let modified = modified_nanos(&path)?;
+            // 用 DirEntry::metadata() 复用目录枚举已取得的元数据，避免每文件再 stat 一次。
+            let modified = modified_nanos(&child)?;
             output.push((path, modified));
         }
     }
     Ok(())
 }
 
-fn modified_nanos(path: &Path) -> Result<u64, ResourceBrowserError> {
-    let modified = fs::metadata(path)
+fn modified_nanos(entry: &fs::DirEntry) -> Result<u64, ResourceBrowserError> {
+    let modified = entry
+        .metadata()
         .and_then(|metadata| metadata.modified())
         .map_err(|error| ResourceBrowserError::Io {
-            path: path.to_path_buf(),
+            path: entry.path(),
             message: error.to_string(),
         })?;
     Ok(modified

@@ -921,10 +921,13 @@ mod tests {
             .unwrap();
         let first = cache.import_file(id, &path, importer).unwrap();
         let artifact = root.join(&first.cache_path);
+        // G07 起 Texture 导入产物是清理透明区 RGB 后重编码的 PNG，不再逐字节等于源图；
+        // 自愈的判据是恢复到首次导入的确定性产物字节。
+        let first_bytes = fs::read(&artifact).unwrap();
         fs::write(&artifact, b"corrupted").unwrap();
         let healed = cache.import_file(id, &path, importer).unwrap();
         assert!(!healed.reused, "产物指纹不符必须重导");
-        assert_eq!(fs::read(&artifact).unwrap(), red_png());
+        assert_eq!(fs::read(&artifact).unwrap(), first_bytes);
         assert!(cache.import_file(id, &path, importer).unwrap().reused);
         let _ = fs::remove_dir_all(root);
     }

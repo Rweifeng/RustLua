@@ -431,18 +431,214 @@ fn pma_spine_frame_matches_straight_alpha_and_executes_world_sprite_pass() {
         "纯 Spine 帧应提交一个索引 draw"
     );
 
-    // PMA + Additive 需要 One/One 的独立变体；当前明确拒绝，不能静默套 Normal PMA。
+    // G08：PMA + Additive 已有独立的 One / One 变体，不再明确拒绝。
     mesh.spines.draws[0].blend = rustlua_render::spine_mesh::SpineBlendMode::Additive;
     renderer.render_into_texture(&mesh, None, &view, size, size, true);
     assert_eq!(
         renderer.last_frame_metrics().dropped_draws,
-        1,
-        "PMA + Additive 必须计入 dropped_draws"
+        0,
+        "PMA + Additive 不得计入 dropped_draws"
     );
     assert_eq!(
         renderer.last_frame_metrics().draw_calls,
-        0,
-        "PMA + Additive 不应提交错误混合方程的 draw"
+        1,
+        "PMA + Additive 必须提交索引 draw"
+    );
+}
+
+/// G08：Spine 四种混合方程 × PMA 变体的像素方向性 golden。
+///
+/// 同一帧先铺一层不透明灰底，再在中央叠红色半透明三角形；逐模式读回中心像素，
+/// 断言 Normal / Additive / Multiply / Screen 的结果可区分、都不进 `dropped_draws`，
+/// 且 PMA Additive 与 straight Additive 等价、PMA Multiply/Screen 沿用 Spine 官方方程并保持方向性。
+#[test]
+fn spine_all_blend_modes_and_pma_variants_have_distinct_pixel_equations() {
+    use rustlua_render::spine_mesh::{SpineBlendMode as B, SpineDraw, SpineVertex};
+
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+    let Some(adapter) =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: true,
+        }))
+        .ok()
+    else {
+        return gpu_skipped("request_adapter");
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+        label: Some("rustlua-spine-blend-device"),
+        required_features: wgpu::Features::empty(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        required_limits: wgpu::Limits::default(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::Off,
+    }))
+    .expect("request test device");
+    let mut renderer = Renderer::new_offscreen(device.clone(), queue, None, false, false)
+        .expect("offscreen renderer");
+    let size = 64u32;
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("rustlua-spine-blend-target"),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut mesh = rustlua_render::frame::SceneMesh {
+        spines: rustlua_render::spine_mesh::SpineMesh {
+            vertices: vec![
+                // 0..3：覆盖全屏的不透明灰底。
+                SpineVertex {
+                    position: [-1.0, -1.0, 0.0],
+                    uv: [0.0, 1.0],
+                    color: [0.25, 0.25, 0.25, 1.0],
+                },
+                SpineVertex {
+                    position: [3.0, -1.0, 0.0],
+                    uv: [1.0, 1.0],
+                    color: [0.25, 0.25, 0.25, 1.0],
+                },
+                SpineVertex {
+                    position: [-1.0, 3.0, 0.0],
+                    uv: [0.5, 0.0],
+                    color: [0.25, 0.25, 0.25, 1.0],
+                },
+                // 3..6：中央半透明红色三角形（顶点色由闭包按 straight / PMA 切换）。
+                SpineVertex {
+                    position: [-0.5, -0.5, 0.0],
+                    uv: [0.0, 1.0],
+                    color: [1.0; 4],
+                },
+                SpineVertex {
+                    position: [0.5, -0.5, 0.0],
+                    uv: [1.0, 1.0],
+                    color: [1.0; 4],
+                },
+                SpineVertex {
+                    position: [0.0, 0.5, 0.0],
+                    uv: [0.5, 0.0],
+                    color: [1.0; 4],
+                },
+            ],
+            indices: vec![0, 1, 2, 3, 4, 5],
+            draws: vec![
+                SpineDraw {
+                    texture: 0,
+                    first_index: 0,
+                    index_count: 3,
+                    blend: B::Normal,
+                    premultiplied_alpha: false,
+                    z: 0.0,
+                },
+                SpineDraw {
+                    texture: 0,
+                    first_index: 3,
+                    index_count: 3,
+                    blend: B::Normal,
+                    premultiplied_alpha: false,
+                    z: 0.0,
+                },
+            ],
+        },
+        vertices: Vec::new(),
+        draws: Vec::new(),
+        world_sprites: Vec::new(),
+        world_sprite_draws: Vec::new(),
+        paths: vec![rustlua_render::frame::WHITE_TEXTURE_PATH.to_owned()],
+        path_handles: Vec::new(),
+        font_atlas: None,
+        custom_font_atlases: Vec::new(),
+        vector_vertices: Vec::new(),
+        vector_glyphs: Vec::new(),
+        vector_segments: Vec::new(),
+    };
+    let center = ((size / 2 * size + size / 2) * 4) as usize;
+    let corner = ((4 * size + 4) * 4) as usize;
+    let mut sample = |blend: B, pma: bool| -> (Vec<u8>, Vec<u8>) {
+        mesh.spines.draws[1].blend = blend;
+        mesh.spines.draws[1].premultiplied_alpha = pma;
+        let color = if pma {
+            [0.5, 0.0, 0.0, 0.5]
+        } else {
+            [1.0, 0.0, 0.0, 0.5]
+        };
+        for vertex in &mut mesh.spines.vertices[3..6] {
+            vertex.color = color;
+        }
+        let outcome = renderer.render_into_texture(&mesh, None, &view, size, size, true);
+        assert!(matches!(outcome, RenderOutcome::Presented));
+        assert_eq!(
+            renderer.last_frame_metrics().dropped_draws,
+            0,
+            "blend={} pma={pma} 不得丢弃 draw",
+            blend.as_str()
+        );
+        assert_eq!(
+            renderer.last_frame_metrics().draw_calls,
+            2,
+            "blend={} pma={pma} 必须提交背景与前景两个 draw",
+            blend.as_str()
+        );
+        let pixels = renderer
+            .copy_texture_to_cpu(&target, size, size)
+            .expect("Spine 像素读回");
+        (
+            pixels[center..center + 4].to_vec(),
+            pixels[corner..corner + 4].to_vec(),
+        )
+    };
+
+    let (normal, background) = sample(B::Normal, false);
+    let (additive, _) = sample(B::Additive, false);
+    let (pma_additive, _) = sample(B::Additive, true);
+    let (multiply, _) = sample(B::Multiply, false);
+    let (pma_multiply, _) = sample(B::Multiply, true);
+    let (screen, _) = sample(B::Screen, false);
+    let (pma_screen, _) = sample(B::Screen, true);
+
+    assert!(
+        normal[0] > background[0] && normal[1] < background[1],
+        "Normal 应提亮红通道、压暗灰底: bg={background:?}, normal={normal:?}"
+    );
+    assert!(
+        additive[0] > normal[0].saturating_add(16),
+        "Additive 应比 Normal 更亮: normal={normal:?}, additive={additive:?}"
+    );
+    for (a, b) in additive.iter().zip(&pma_additive) {
+        assert!(
+            a.abs_diff(*b) <= 2,
+            "PMA Additive 应与 straight Additive 等价: {additive:?} vs {pma_additive:?}"
+        );
+    }
+    assert!(
+        multiply[1].saturating_add(16) < background[1] && multiply[0] > background[0],
+        "Multiply 应压暗非红通道并提亮红通道: bg={background:?}, multiply={multiply:?}"
+    );
+    // PMA 的 Multiply/Screen 沿用 Spine 官方方程（不额外反预乘）：因 PMA 输入 RGB 已含
+    // alpha，结果与 straight 输入不等价，但必须保持 Multiply/Screen 的方向性，
+    // 而不是误套 Normal PMA 的 One / OneMinusSrcAlpha。
+    assert!(
+        pma_multiply[1].saturating_add(16) < background[1]
+            && pma_multiply[0] >= background[0].saturating_sub(2),
+        "PMA Multiply 应压暗非红通道且不提亮红通道: bg={background:?}, pma_multiply={pma_multiply:?}"
+    );
+    assert!(
+        screen[0] > normal[0].saturating_add(16) && screen[1] >= background[1].saturating_sub(2),
+        "Screen 应饱和红通道且不压暗非红通道: bg={background:?}, normal={normal:?}, screen={screen:?}"
+    );
+    assert!(
+        pma_screen[0] >= background[0].saturating_add(16)
+            && pma_screen[1] >= background[1].saturating_sub(2),
+        "PMA Screen 应提亮红通道且不压暗非红通道: bg={background:?}, pma_screen={pma_screen:?}"
     );
 }
 

@@ -16,12 +16,17 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use image::ImageEncoder;
 use rustlua_animation::anim_asset::AnimClip;
+use rustlua_assets::alpha::clear_transparent_rgb;
 use rustlua_assets::atlas_format::AtlasDefinition;
 use rustlua_assets::env_asset::EnvironmentAsset;
 use rustlua_assets::gltf_asset::GltfAsset;
-use rustlua_assets::importer::{Importer, ImporterRegistry, reject_bom, reject_empty};
+use rustlua_assets::importer::{
+    ImportArtifact, Importer, ImporterRegistry, reject_bom, reject_empty,
+};
 use rustlua_assets::mat_asset::MaterialAsset;
+use rustlua_assets::resource_db::AssetId;
 use rustlua_assets::resource_kind::ResourceKind;
 use rustlua_visual_script::shader_graph::ShaderGraph;
 
@@ -39,7 +44,8 @@ struct SpineImporter;
 
 impl Importer for TextureImporter {
     fn version(&self) -> &'static str {
-        "texture-1"
+        // G07：从 texture-1 升级，强制已有工程的 PNG 缓存重导并清理透明区 RGB。
+        "texture-2"
     }
     fn kind(&self) -> ResourceKind {
         ResourceKind::Texture
@@ -52,6 +58,36 @@ impl Importer for TextureImporter {
         image::load_from_memory(bytes)
             .map_err(|error| format!("{}: 图像解码失败: {error}", source.display()))?;
         Ok(())
+    }
+    fn produce(
+        &self,
+        bytes: &[u8],
+        id: AssetId,
+        hash: &str,
+    ) -> Result<Vec<ImportArtifact>, String> {
+        let path = PathBuf::from(rustlua_infra::PROJECT_WORK_DIR)
+            .join("cache")
+            .join(format!("{id}-{hash}.bin"));
+        // PNG 按 magic 判定（produce 收不到源路径）；JPEG 无 alpha，原样复制。
+        let produced = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+                .map_err(|error| format!("PNG 解码失败: {error}"))?
+                .to_rgba8();
+            let (width, height) = decoded.dimensions();
+            let mut pixels = decoded.into_raw();
+            clear_transparent_rgb(&mut pixels);
+            let mut out = Vec::with_capacity(bytes.len());
+            image::codecs::png::PngEncoder::new(&mut out)
+                .write_image(&pixels, width, height, image::ExtendedColorType::Rgba8)
+                .map_err(|error| format!("PNG 重编码失败: {error}"))?;
+            out
+        } else {
+            bytes.to_vec()
+        };
+        Ok(vec![ImportArtifact {
+            path,
+            bytes: produced,
+        }])
     }
 }
 

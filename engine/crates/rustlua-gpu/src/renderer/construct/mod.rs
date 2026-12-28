@@ -115,6 +115,8 @@ pub(super) mod texture;
 pub(super) mod variant_compile;
 pub(super) mod world_sprite;
 
+pub(super) use world_sprite::{SpineBlendPipelines, build_spine_blend_pipelines};
+
 use super::{
     DepthPass, FrameDraw, GpuPassReport, GpuTimestampState, RenderFrameMetrics, Renderer,
     compute::ComputeState, depth_stencil_state,
@@ -552,12 +554,9 @@ impl Renderer {
         let world_sprite_camera_bind_group = ws.camera_bind_group;
         let world_sprite_pipeline = ws.pipeline;
         let world_sprite_opaque_pipeline = ws.opaque_pipeline;
-        let world_sprite_additive_pipeline = ws.additive_pipeline;
+        let spine_blends = ws.spine_blends;
         let hdr_world_sprite_pipeline = ws.hdr_pipeline;
         let hdr_world_sprite_opaque_pipeline = ws.hdr_opaque_pipeline;
-        let hdr_world_sprite_additive_pipeline = ws.hdr_additive_pipeline;
-        let world_sprite_pma_pipeline = ws.pma_pipeline;
-        let hdr_world_sprite_pma_pipeline = ws.hdr_pma_pipeline;
         let world_sprite_buffer = ws.vertex_buffer;
         // GPU 粒子布局：拆分批 8 搬到 `construct/gpu_particles.rs`。
         // 它引用批次 7 的 world_sprite_camera_layout，所以只能在批次 7 之后做。
@@ -843,8 +842,7 @@ impl Renderer {
             frame_views: FrameViews::new(),
             world_sprite_pipeline,
             world_sprite_opaque_pipeline,
-            world_sprite_additive_pipeline,
-            world_sprite_pma_pipeline,
+            spine_blends,
             world_sprite_camera_buffer,
             world_sprite_camera_bind_group,
             world_sprite_buffer,
@@ -885,8 +883,6 @@ impl Renderer {
             hdr_scene_size: (0, 0),
             hdr_world_sprite_pipeline,
             hdr_world_sprite_opaque_pipeline,
-            hdr_world_sprite_additive_pipeline,
-            hdr_world_sprite_pma_pipeline,
             tonemap_pipeline,
             tonemap_params,
             section_height_white,
@@ -1511,6 +1507,62 @@ pub(super) fn premultiplied_alpha_blend_state() -> wgpu::BlendState {
         alpha: wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::One,
             dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+    }
+}
+
+/// Spine PMA + Additive：源 RGB 已含 alpha，因此 `dst = src + dst`（`One / One`），
+/// 不再乘一次源 alpha；这条方程独立于 PMA Normal 的 `One / OneMinusSrcAlpha`。
+#[must_use]
+pub(super) fn premultiplied_additive_blend_state() -> wgpu::BlendState {
+    wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        },
+    }
+}
+
+/// Spine Multiply：`dst = src*dst + dst*(1-src_alpha)`，与 Spine GL 官方的
+/// `(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA)` 同口径（wgpu 的 `Dst` / `OneMinusSrcAlpha`，
+/// RGB 与 alpha 分量一致）。
+#[must_use]
+pub(super) fn multiply_blend_state() -> wgpu::BlendState {
+    wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Dst,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Dst,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+    }
+}
+
+/// Spine Screen：`dst = src + dst*(1-src_color)`，与 Spine GL 官方的
+/// `(GL_ONE, GL_ONE_MINUS_SRC_COLOR)` 同口径（wgpu 的 `One` / `OneMinusSrc`，
+/// RGB 与 alpha 分量一致）。
+#[must_use]
+pub(super) fn screen_blend_state() -> wgpu::BlendState {
+    wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrc,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrc,
             operation: wgpu::BlendOperation::Add,
         },
     }

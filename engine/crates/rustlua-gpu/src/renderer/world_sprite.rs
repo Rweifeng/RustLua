@@ -321,51 +321,23 @@ impl Renderer {
                     "[runtime] spine draw dropped: geometry buffers unavailable"
                 );
             }
-            // M84 P2-③：按 blend 切管线。Normal 用半透明主管线，Additive 用 additive 变体。
-            // 管线切换只在"混合模式变了"时发生——同一实体的 draw 通常同 blend，因此
-            // 一份骨架一般只切一次。
-            let mut current_blend: Option<SpineBlendMode> = None;
+            // G08：按 (premultiplied_alpha, blend) 选管线，四种 Spine 混合模式与 PMA
+            // 变体全部支持；同一键连续 draw 不重复 set_pipeline（一份骨架通常只切一次）。
+            let mut current_spine_key: Option<(bool, SpineBlendMode)> = None;
             let mut spine_pipeline_failed = false;
             for draw in &spines.draws {
-                let blend = match draw.blend {
-                    SpineBlendMode::Normal => SpineBlendMode::Normal,
-                    SpineBlendMode::Additive => SpineBlendMode::Additive,
-                    other => {
-                        // Multiply / Screen 需要不同的混合方程；P2-③ 先只做 additive。
-                        record_dropped_draw(metrics);
-                        tracing::warn!(
-                            target: "render",
-                            blend = other.as_str(),
-                            "[runtime] spine draw skipped: only Normal and Additive are implemented"
-                        );
-                        continue;
-                    }
-                };
-                if draw.premultiplied_alpha && blend == SpineBlendMode::Additive {
-                    // PMA 的 Normal 管线使用 One / OneMinusSrcAlpha；Additive 需要独立的
-                    // One / One 语义。当前没有该变体，明确拒绝比静默画错更安全。
-                    record_dropped_draw(metrics);
-                    tracing::warn!(
-                        target: "render",
-                        "[runtime] spine draw skipped: premultiplied Additive is not implemented"
-                    );
-                    continue;
-                }
-                if draw.premultiplied_alpha {
-                    let Some(pipeline) = self.spine_pma_pipeline_for(hdr) else {
-                        record_dropped_draw(metrics);
-                        continue;
-                    };
-                    pass.set_pipeline(pipeline);
-                    current_blend = None;
-                } else if current_blend != Some(blend) {
-                    let Some(pipeline) = self.spine_pipeline_for(blend, hdr) else {
+                let key = (draw.premultiplied_alpha, draw.blend);
+                if current_spine_key != Some(key) {
+                    let Some(pipeline) =
+                        self.spine_pipeline_for(draw.blend, draw.premultiplied_alpha, hdr)
+                    else {
                         record_dropped_draw(metrics);
                         if !spine_pipeline_failed {
                             spine_pipeline_failed = true;
                             tracing::warn!(
                                 target: "render",
-                                blend = blend.as_str(),
+                                blend = draw.blend.as_str(),
+                                pma = draw.premultiplied_alpha,
                                 hdr,
                                 "[runtime] spine draw dropped: no pipeline for blend"
                             );
@@ -373,7 +345,7 @@ impl Renderer {
                         continue;
                     };
                     pass.set_pipeline(pipeline);
-                    current_blend = Some(blend);
+                    current_spine_key = Some(key);
                 }
                 let texture = draw.texture + 1;
                 let Some(bind) = self.bind_group_for(texture, paths, handles) else {
@@ -396,31 +368,38 @@ impl Renderer {
         }
     }
 
-    fn spine_pma_pipeline_for(&self, hdr: bool) -> Option<&wgpu::RenderPipeline> {
-        if hdr {
-            self.hdr_world_sprite_pma_pipeline.as_ref()
-        } else {
-            Some(&self.world_sprite_pma_pipeline)
-        }
-    }
-
-    /// 按 blend 与是否 HDR 选 Spine 用的管线（M84 P2-③）。
+    /// 按 `blend` 与 `premultiplied_alpha` 选 Spine 管线（G08）。
     ///
-    /// 返回 `None` 表示这条变体没建出来——HDR 变体只在 `capabilities.hdr_usable()` 时存在，
+    /// PMA 的 Normal/Additive 走 `One / ...` 源因子；PMA 的 Multiply/Screen 与 straight
+    /// 共用方程（与 Spine 官方混合表一致）。返回 `None` 仅表示 HDR 变体未建出，
     /// 此时调用方按 dropped 计数，不静默空转。
     fn spine_pipeline_for(
         &self,
         blend: SpineBlendMode,
+        premultiplied_alpha: bool,
         hdr: bool,
     ) -> Option<&wgpu::RenderPipeline> {
-        match (hdr, blend) {
-            (true, SpineBlendMode::Normal) => self.hdr_world_sprite_pipeline.as_ref(),
-            (true, SpineBlendMode::Additive) => self.hdr_world_sprite_additive_pipeline.as_ref(),
-            // Multiply/Screen 在绘制循环里已被拦下，不会走到这里；落到 None 也算 dropped。
-            (true, _) => None,
-            (false, SpineBlendMode::Normal) => Some(&self.world_sprite_pipeline),
-            (false, SpineBlendMode::Additive) => Some(&self.world_sprite_additive_pipeline),
-            (false, _) => None,
+        let blends = &self.spine_blends;
+        let idx = match blend {
+            SpineBlendMode::Normal => 0,
+            SpineBlendMode::Additive => 1,
+            SpineBlendMode::Multiply => 2,
+            SpineBlendMode::Screen => 3,
+        };
+        let pma_variant = match blend {
+            SpineBlendMode::Normal => Some((&blends.pma_normal, blends.hdr_pma_normal.as_ref())),
+            SpineBlendMode::Additive => {
+                Some((&blends.pma_additive, blends.hdr_pma_additive.as_ref()))
+            }
+            SpineBlendMode::Multiply | SpineBlendMode::Screen => None,
+        };
+        if premultiplied_alpha && let Some((sdr, hdr_pipe)) = pma_variant {
+            return if hdr { hdr_pipe } else { Some(sdr) };
+        }
+        if hdr {
+            blends.hdr_straight.as_ref().map(|s| &s[idx])
+        } else {
+            Some(&blends.straight[idx])
         }
     }
 

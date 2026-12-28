@@ -219,6 +219,13 @@ pub fn compose_page_rgba(
                 reason: error.to_string(),
             })?
             .to_rgba8();
+        // G07：与 TextureImporter::produce / TextureAsset::from_rgba8 同口径清理透明区 RGB，
+        // 让 .rltex 与 .png 两条图集输出都没有线性过滤色框。
+        let (width, height) = decoded.dimensions();
+        let mut pixels = decoded.into_raw();
+        rustlua_assets::alpha::clear_transparent_rgb(&mut pixels);
+        let decoded = image::RgbaImage::from_raw(width, height, pixels)
+            .expect("RGBA8 尺寸与像素长度必须一致");
         for y in 0..rect.height {
             for x in 0..rect.width {
                 canvas.put_pixel(rect.x + x, rect.y + y, *decoded.get_pixel(x, y));

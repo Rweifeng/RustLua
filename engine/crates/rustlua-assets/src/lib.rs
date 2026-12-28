@@ -1,3 +1,4 @@
+pub mod alpha;
 pub mod asset_handle;
 pub mod atlas_format;
 pub mod dependency;

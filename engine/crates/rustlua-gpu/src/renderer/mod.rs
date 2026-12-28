@@ -1354,10 +1354,8 @@ pub struct Renderer {
     /// [`DepthPass::WorldSpriteOpaque`] 的遮挡契约。
     world_sprite_pipeline: wgpu::RenderPipeline,
     world_sprite_opaque_pipeline: wgpu::RenderPipeline,
-    /// M84 P2-③：Spine additive 混合变体（深度策略同半透明主管线，只有混合方程不同）。
-    world_sprite_additive_pipeline: wgpu::RenderPipeline,
-    /// Spine PMA 预乘 alpha 变体：颜色已预乘，不再静默丢弃该 draw。
-    world_sprite_pma_pipeline: wgpu::RenderPipeline,
+    /// G08：Spine 4 种混合模式 × PMA 变体（含 HDR 档），构造期与热重载共用同一张表。
+    spine_blends: construct::SpineBlendPipelines,
     world_sprite_camera_buffer: wgpu::Buffer,
     world_sprite_camera_bind_group: wgpu::BindGroup,
     world_sprite_buffer: wgpu::Buffer,
@@ -1396,8 +1394,6 @@ pub struct Renderer {
     hdr_scene_size: (u32, u32),
     hdr_world_sprite_pipeline: Option<wgpu::RenderPipeline>,
     hdr_world_sprite_opaque_pipeline: Option<wgpu::RenderPipeline>,
-    hdr_world_sprite_additive_pipeline: Option<wgpu::RenderPipeline>,
-    hdr_world_sprite_pma_pipeline: Option<wgpu::RenderPipeline>,
     /// Tonemap 全屏管线（输入 HDR 场景、输出 LDR 目标）。能力不足时为 `None`。
     tonemap_pipeline: Option<wgpu::RenderPipeline>,
     tonemap_params: wgpu::Buffer,

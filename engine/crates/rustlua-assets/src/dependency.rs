@@ -111,11 +111,13 @@ pub fn resolve_refs(
 /// Recomputes dependency edges for every container asset (Scene/Prefab/Atlas/Material/LuaScript/Spine),
 /// overwriting the previous edges each time so the operation is idempotent.
 /// `read_source` reads a project-relative source file; returning `None` means
-/// the file is gone and yields no edges. Unresolved references are returned so
-/// callers can surface them as broken links.
+/// the file is gone and yields no edges. It must be `Sync`: source reads are dispatched
+/// in parallel across bounded worker chunks, with results collected in container order
+/// so edge resolution and unresolved references stay deterministic.
+/// Unresolved references are returned so callers can surface them as broken links.
 pub fn recompute_edges(
     db: &mut ResourceDatabase,
-    read_source: &dyn Fn(&Path) -> Option<String>,
+    read_source: &(dyn Fn(&Path) -> Option<String> + Sync),
 ) -> Vec<UnresolvedRef> {
     let spine_json_skeletons: HashSet<String> = db
         .iter()
@@ -179,15 +181,39 @@ pub fn recompute_edges(
         })
         .map(|record| (record.id, record.kind, record.source_path.clone()))
         .collect();
-    let refs_per_id: Vec<(AssetId, Vec<DependencyRef>)> = containers
-        .into_iter()
-        .map(|(id, kind, path)| {
-            let refs = read_source(&path)
-                .map(|text| extract_refs(&text, kind))
-                .unwrap_or_default();
-            (id, refs)
-        })
-        .collect();
+    // 并行读源：每个 worker 拿互不重叠的连续切片，结果按 containers 原序回填，
+    // 因此 resolve_refs / set_dependencies 与串行版逐字节一致（无锁、无顺序竞争）。
+    let refs_per_id: Vec<(AssetId, Vec<DependencyRef>)> = {
+        let count = containers.len();
+        let mut slots: Vec<Option<Vec<DependencyRef>>> = (0..count).map(|_| None).collect();
+        if count > 0 {
+            let workers = std::thread::available_parallelism()
+                .map(|value| value.get())
+                .unwrap_or(1)
+                .min(4)
+                .min(count);
+            let chunk_size = count.div_ceil(workers);
+            std::thread::scope(|scope| {
+                for (container_chunk, slot_chunk) in containers
+                    .chunks(chunk_size)
+                    .zip(slots.chunks_mut(chunk_size))
+                {
+                    scope.spawn(move || {
+                        for ((_, kind, path), slot) in
+                            container_chunk.iter().zip(slot_chunk.iter_mut())
+                        {
+                            *slot = read_source(path).map(|text| extract_refs(&text, *kind));
+                        }
+                    });
+                }
+            });
+        }
+        containers
+            .iter()
+            .zip(slots)
+            .map(|((id, _, _), refs)| (*id, refs.unwrap_or_default()))
+            .collect()
+    };
     let mut unresolved = Vec::new();
     // resolve 用不可变借用，collect 完成后借用结束，再应用可变 set_dependencies。
     let resolved: Vec<(AssetId, Vec<AssetId>, Vec<UnresolvedRef>)> = refs_per_id

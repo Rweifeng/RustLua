@@ -106,19 +106,14 @@ impl TextureAsset {
                 expected,
             });
         }
-        Ok(Self {
-            width,
-            height,
-            pixels,
-            color_space,
-        })
+        Self::from_rgba8(width, height, pixels, color_space)
     }
 
     /// Creates an RGBA8 texture asset from already-decoded pixels.
     pub fn from_rgba8(
         width: u32,
         height: u32,
-        pixels: Vec<u8>,
+        mut pixels: Vec<u8>,
         color_space: TextureColorSpace,
     ) -> Result<Self, TextureError> {
         let expected = width
@@ -133,6 +128,9 @@ impl TextureAsset {
                 expected,
             });
         }
+        // G07：所有纹理构造入口（PNG / .rltex / 内存 RGBA8）共用同一份透明区清理，
+        // 覆盖打包进容器的源 PNG 与编辑器内直接加载，零每帧成本。
+        rustlua_assets::alpha::clear_transparent_rgb(&mut pixels);
         Ok(Self {
             width,
             height,
@@ -308,6 +306,8 @@ pub enum TextureError {
 
 #[cfg(test)]
 mod tests {
+    use image::ImageEncoder;
+
     use super::{TextureAsset, TextureColorSpace, TextureError, mip_chain_rgba8, save_png_rgba8};
 
     #[test]
@@ -361,6 +361,36 @@ mod tests {
         assert_eq!(texture.pixels(), &[255, 0, 0, 255]);
         assert_eq!(texture.bytes_per_row(), 4);
         assert_eq!(texture.color_space(), TextureColorSpace::Srgb);
+    }
+
+    #[test]
+    fn clears_transparent_rgb_on_png_and_rltex_decode() {
+        let dirty = [
+            0u8, 180, 0, 255, //
+            255, 128, 0, 0, //
+            0, 180, 0, 255, //
+            255, 128, 0, 128, //
+        ];
+        let expected = [
+            0u8, 180, 0, 255, //
+            0, 0, 0, 0, //
+            0, 180, 0, 255, //
+            255, 128, 0, 128, // 半透明像素保留原色
+        ];
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(&dirty, 2, 2, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        let from_png = TextureAsset::from_png_bytes(&png, TextureColorSpace::Srgb).unwrap();
+        assert_eq!(from_png.pixels(), expected.as_slice());
+
+        let rltex = rustlua_assets::rltex::encode(2, 2, &dirty).unwrap();
+        let from_rltex = TextureAsset::from_rltex_bytes(&rltex, TextureColorSpace::Srgb).unwrap();
+        assert_eq!(from_rltex.pixels(), expected.as_slice());
+
+        let from_raw =
+            TextureAsset::from_rgba8(2, 2, dirty.to_vec(), TextureColorSpace::Linear).unwrap();
+        assert_eq!(from_raw.pixels(), expected.as_slice());
     }
 
     #[test]
