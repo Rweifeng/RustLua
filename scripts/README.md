@@ -158,6 +158,8 @@
 | `install-git-hooks.ps1` | 安装/体检/卸载本地 pre-commit 门（`-Status`、`-Clippy`、`-Uninstall`） |
 | `tag-release.ps1` | 校验版本/工作树/tag 后打 annotated tag；默认 dry-run，`-Apply` 打本地 tag，`-Push` 推送触发 `release.yml` |
 | `fork-sync-report.mjs` | 读 `FORKS.json` + `Cargo.lock` + registry 源码，产出 fork 上游同步 Markdown/JSON；`--check` 判结构/漂移；`--fetch-missing` 给干净 CARGO_HOME 补上游 `.crate`（只供 diff） |
+| `rg-search.ps1` | 全仓 ripgrep 检索入口（PowerShell）：固定从仓库根跑，默认尊重 `.gitignore`，自动跳过 `engine/target`；支持 `-Files`/`-Count`/`-Glob`/`-Type`/`-Fixed`/`-Path`/`-NoIgnore`，其余参数原样透传 rg；退出码透传 rg（0 命中 / 1 无命中 / 2 错误）；`-SelfTest` 三例自测（已挂进 `verify.ps1` 预检自动跑，缺 rg 时显式跳过不写成通过）、`-PrintCommand` 只打印命令行 |
+| `rg-search.sh` | 同上口径的 bash 入口：自动 `cd` 到仓库根，默认 `-n`，`-SelfTest` 三例自测，其余参数原样透传 rg，耗时写 stderr |
 
 ## lib/ —— 跨类别公共件
 
@@ -212,4 +214,8 @@ powershell -NoProfile -File scripts/repo/tag-release.ps1
 
 # 安装本地 pre-commit 门
 powershell -NoProfile -File scripts/repo/install-git-hooks.ps1
+
+# 全仓检索（自动用 rg，默认尊重 .gitignore）
+powershell -NoProfile -File scripts/repo/rg-search.ps1 "push_dynamic_ui" -Glob "*.rs"
+# 或 bash 侧：scripts/repo/rg-search.sh "push_dynamic_ui" -g '*.rs'
 ```

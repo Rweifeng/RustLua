@@ -55,6 +55,24 @@ if (Test-Path $docsScript) {
     }
 }
 
+# 全仓检索入口自测（rg-search.ps1 -SelfTest）：全仓/跨目录检索一律走 rg，默认尊重 .gitignore 跳过
+# engine/target；自测退化会让检索重新变慢或误判，所以每次跑预检（含 -Quick / -MvpOnly）都自动执行。
+# CI 若没有 rg 则显式跳过并注明未验证，绝不把跳过写成通过。
+Write-Step "Repo search helper self-test"
+$rgSearchScript = Join-Path $projectRoot "scripts/repo/rg-search.ps1"
+if (-not (Test-Path -LiteralPath $rgSearchScript)) {
+    throw "rg-search.ps1 missing: $rgSearchScript"
+}
+$searchSelfOutput = & powershell -NoProfile -ExecutionPolicy Bypass -File $rgSearchScript -SelfTest 2>&1
+$searchSelfExit = $LASTEXITCODE
+$searchSelfOutput | ForEach-Object { Write-Host $_ }
+if ($searchSelfExit -eq 2 -and ($searchSelfOutput -join "`n") -match "not found") {
+    Write-Host "repo_search_selftest_skipped reason=rg_missing (NOT verified)" -ForegroundColor Yellow
+}
+elseif ($searchSelfExit -ne 0) {
+    throw "rg-search.ps1 -SelfTest failed (exit code $searchSelfExit)"
+}
+
 # 文档声明数字门：README/docs 里人写的「42 个模块表 / 313 个 Lua 函数」「29 个运行时组件」
 # 必须等于机器事实（API 快照 + `ComponentId::ALL`）。`check-docs.ps1` 只查链接/编号/H1，
 # 查不出摘要数字过期；`gen-lua-api-docs.js --check` 只查文档桩清单，同样不覆盖摘要。
