@@ -1,0 +1,8 @@
+[project]
+name = "match3"
+version = "0.1.0"
+engine = "RustLua"
+main_script = "scripts/main.lua"
+startup_scene = "scenes/match3.scene"
+window_width = 1280
+window_height = 720

@@ -836,6 +836,12 @@ struct EditorApp {
     /// M75：写动作确认策略。默认 T1 也排队等人在编辑器内放行。
     #[cfg(feature = "ai-bridge")]
     ai_policy: rustlua_editor_ai::GatePolicy,
+    /// 无人值守显式授权（工作区级白名单 + 审计日志）。默认 `None`。
+    #[cfg(feature = "ai-bridge")]
+    ai_grant: Option<rustlua_editor_ai::UnattendedGrant>,
+    /// 授权文件存在但校验失败时的原因：MCP stdio 启动前必须显式报错，不得静默退化。
+    #[cfg(feature = "ai-bridge")]
+    ai_grant_error: Option<String>,
 }
 
 #[derive(Clone)]
@@ -1318,6 +1324,12 @@ impl EditorApp {
         let publish = crate::publish::PublishState::new(&project.root);
         #[cfg(feature = "ai-bridge")]
         let assistant = crate::panels::assistant::AssistantState::default();
+        #[cfg(feature = "ai-bridge")]
+        let (ai_grant, ai_grant_error) =
+            match rustlua_editor_ai::UnattendedGrant::load(&project.root) {
+                Ok(grant) => (grant, None),
+                Err(error) => (None, Some(error)),
+            };
         let layout = editor::EditorLayout::default();
         Self {
             document: ProjectDocument::open(project.clone()),
@@ -1600,6 +1612,10 @@ impl EditorApp {
             ai_policy: rustlua_editor_ai::GatePolicy::interactive(
                 std::env::var("RUSTLUA_EDITOR_AI_AUTO_T1").is_ok_and(|value| value == "1"),
             ),
+            #[cfg(feature = "ai-bridge")]
+            ai_grant,
+            #[cfg(feature = "ai-bridge")]
+            ai_grant_error,
         }
     }
 

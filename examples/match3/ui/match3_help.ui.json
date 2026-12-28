@@ -1,0 +1,149 @@
+{
+  "spec_version": 1,
+  "document": {
+    "kind": "widget",
+    "name": "match3_help",
+    "canvas": {
+      "reference": [
+        1280.0,
+        720.0
+      ],
+      "scale_mode": "fit_both",
+      "safe_area": true
+    }
+  },
+  "tokens": {
+    "color.accent": "#f0b53c",
+    "color.ink": "#f2ead6",
+    "color.surface": "#141c2e"
+  },
+  "styles": {
+    "body": {
+      "base": {
+        "color": "@color.ink",
+        "font_size": 18
+      },
+      "states": {}
+    },
+    "button": {
+      "base": {
+        "bg": "@color.accent",
+        "padding": [
+          8,
+          16,
+          8,
+          16
+        ],
+        "radius": 8
+      },
+      "states": {}
+    },
+    "panel": {
+      "base": {
+        "bg": "@color.surface",
+        "padding": [
+          20,
+          20,
+          20,
+          20
+        ],
+        "radius": 12
+      },
+      "states": {}
+    },
+    "title": {
+      "base": {
+        "color": "@color.accent",
+        "font_size": 28
+      },
+      "states": {}
+    }
+  },
+  "root": {
+    "key": "root",
+    "type": "panel",
+    "layout": {
+      "anchor": "center",
+      "size": [
+        560.0,
+        300.0
+      ]
+    },
+    "style": "panel",
+    "children": [
+      {
+        "key": "title",
+        "type": "text",
+        "text": "STAR CANDY MATCH3",
+        "rich_text": false,
+        "layout": {
+          "anchor": "top_center",
+          "size": [
+            420.0,
+            40.0
+          ],
+          "position": [
+            0.0,
+            24.0
+          ]
+        },
+        "style": "title"
+      },
+      {
+        "key": "rules",
+        "type": "text",
+        "text": "Click two adjacent gems to swap. Match 3 or more to score.",
+        "rich_text": false,
+        "layout": {
+          "anchor": "top_center",
+          "size": [
+            500.0,
+            56.0
+          ],
+          "position": [
+            0.0,
+            82.0
+          ]
+        },
+        "style": "body"
+      },
+      {
+        "key": "goal",
+        "type": "text",
+        "text": "Reach 1000 points before time runs out. Press R to restart.",
+        "rich_text": false,
+        "layout": {
+          "anchor": "top_center",
+          "size": [
+            500.0,
+            56.0
+          ],
+          "position": [
+            0.0,
+            140.0
+          ]
+        },
+        "style": "body"
+      },
+      {
+        "key": "ok",
+        "type": "button",
+        "text": "OK",
+        "layout": {
+          "anchor": "bottom_center",
+          "size": [
+            160.0,
+            44.0
+          ],
+          "position": [
+            0.0,
+            -20.0
+          ]
+        },
+        "style": "button"
+      }
+    ]
+  },
+  "assets": [],
+  "bindings": []
+}

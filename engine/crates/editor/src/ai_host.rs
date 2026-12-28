@@ -1108,15 +1108,21 @@ impl EditorApp {
         &mut self,
         context: &eframe::egui::Context,
     ) -> Result<(), String> {
+        if let Some(error) = &self.ai_grant_error {
+            return Err(format!("无人值守授权校验失败：{error}"));
+        }
         let context = context.clone();
         self.ai = AiBridge::start_stdio(move || context.request_repaint())
             .map_err(|error| format!("启动 MCP server 失败：{error}"))?;
         eprintln!(
-            "[mcp] stdio server 已启动（tool 面见 rustlua://lua-api/surface）· gate auto_t1={} allow_t2={} allow_t3={} queue={}",
+            "[mcp] stdio server 已启动（tool 面见 rustlua://lua-api/surface）· gate auto_t1={} allow_t2={} allow_t3={} queue={} grant={}",
             self.ai_policy.auto_t1,
             self.ai_policy.allow_t2,
             self.ai_policy.allow_t3,
-            self.ai_policy.queue_unconfirmed
+            self.ai_policy.queue_unconfirmed,
+            self.ai_grant
+                .as_ref()
+                .map_or("off".to_owned(), |grant| grant.purpose.clone())
         );
         Ok(())
     }
@@ -1124,10 +1130,11 @@ impl EditorApp {
     /// 主线程泵：协议线程的 tool 调用在这里落到 `EditorCommand`。
     pub(crate) fn pump_ai(&mut self, context: &eframe::egui::Context) {
         let policy = self.ai_policy;
+        let grant = self.ai_grant.clone();
         let mut bridge = std::mem::replace(&mut self.ai, AiBridge::detached());
         {
             let mut host = EditorAiHost { app: self };
-            bridge.pump(&mut host, policy);
+            bridge.pump_with_grant(&mut host, policy, grant.as_ref());
         }
         let has_pending = bridge.has_pending();
         self.ai = bridge;
@@ -2177,5 +2184,403 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// M92-09 主线二首个探针：从空工程起步，**仅经 MCP 协议**（JSON-RPC `tools/call`
+    /// 与 `resources/read`）完成 0→1 内容生产闭环，并验证确认网关、API 面校验、
+    /// 落盘重开往返、撤销重做与无 GPU Play 的诚实边界。
+    ///
+    /// 不直接写 `.scene` 或 Lua 工程文件；`project.toml` 是工程初始骨架，不是 AI 产物。
+    #[test]
+    fn mcp_zero_to_one_content_pipeline() {
+        let root = temp_root("mcp-0to1");
+        std::fs::write(
+            root.join("project.toml"),
+            "[project]\nname = \"ai-zero-to-one\"\nversion = \"0.1.0\"\n",
+        )
+        .expect("project skeleton");
+
+        let mut app = EditorApp::new(
+            ProjectInfo {
+                root: root.clone(),
+                version: "test".to_owned(),
+                directories: Vec::new(),
+            },
+            None,
+            LogSink::new(64),
+        );
+        app.project_loaded = true;
+        assert!(app.document.current_scene.is_none(), "必须从空工程起步");
+
+        let mut calls = 0usize;
+        let mut call = |app: &mut EditorApp,
+                        policy: GatePolicy,
+                        name: &str,
+                        args: Value|
+         -> Result<Value, Value> {
+            calls += 1;
+            mcp_tool_call(app, policy, name, args)
+        };
+        let read_resource = |app: &mut EditorApp, uri: &str| -> String {
+            let mut host = EditorAiHost { app };
+            let response = rustlua_editor_ai::mcp::handle_message(
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "resources/read",
+                    "params": {"uri": uri}
+                }),
+                &mut |host_call| match host_call {
+                    rustlua_editor_ai::HostCall::Resource { uri } => {
+                        host.read_resource(&uri).map(Value::String)
+                    }
+                    rustlua_editor_ai::HostCall::Tool { name, .. } => {
+                        Err(ToolError::UnknownTool(name))
+                    }
+                },
+            )
+            .expect("resources/read 必须回包");
+            response["result"]["contents"][0]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+
+        // ① 读契约：AI 先靠 resources 与只读工具摸清可用能力，而不是猜签名。
+        for uri in [
+            "rustlua://scene/schema",
+            "rustlua://lua-api/surface",
+            "rustlua://components",
+            "rustlua://ui/guide",
+        ] {
+            assert!(
+                read_resource(&mut app, uri).len() > 100,
+                "资源 {uri} 必须提供可用契约"
+            );
+        }
+        let config = call(
+            &mut app,
+            GatePolicy::HEADLESS,
+            "get_project_config",
+            json!({}),
+        )
+        .expect("get_project_config");
+        assert!(
+            config["project_toml"]
+                .as_str()
+                .unwrap()
+                .contains("ai-zero-to-one")
+        );
+        let catalog = call(&mut app, GatePolicy::HEADLESS, "list_components", json!({}))
+            .expect("list_components");
+        let available = catalog["names"].as_array().expect("组件名单");
+        for required in ["Transform", "Text", "Sprite"] {
+            assert!(
+                available.iter().any(|name| name == required),
+                "缺少组件 {required}"
+            );
+        }
+        let transform_schema = call(
+            &mut app,
+            GatePolicy::HEADLESS,
+            "get_inspector_schema",
+            json!({"component": "Transform"}),
+        )
+        .expect("get_inspector_schema");
+        assert_eq!(
+            transform_schema["components"][0]["fields"][0]["name"], "position",
+            "AI 必须能从 schema 读出真实字段名"
+        );
+        let surface =
+            call(&mut app, GatePolicy::HEADLESS, "list_lua_api", json!({})).expect("list_lua_api");
+        assert!(
+            surface["tables"]
+                .as_array()
+                .is_some_and(|tables| tables.iter().any(|table| table["name"] == "entity")),
+            "Lua API 面缺少 entity 模块"
+        );
+        let api_doc = call(
+            &mut app,
+            GatePolicy::HEADLESS,
+            "get_lua_api",
+            json!({"module": "entity", "function": "set_active"}),
+        )
+        .expect("get_lua_api");
+        assert!(!api_doc["docs"].as_str().unwrap_or_default().is_empty());
+        let eval = call(
+            &mut app,
+            GatePolicy::HEADLESS,
+            "eval_lua_readonly",
+            json!({"expression": "1 + 2"}),
+        )
+        .expect("eval_lua_readonly");
+        assert_eq!(eval, 3);
+
+        // ② 确认网关：未授权 T3 不能偷偷建场景，也不能留副作用。
+        let denied = call(
+            &mut app,
+            GatePolicy::HEADLESS,
+            "new_scene",
+            json!({"name": "ai_stage"}),
+        )
+        .expect_err("未授权 T3 必须被拒绝");
+        assert_eq!(denied["NeedsConfirmation"]["tier"], "T3");
+        assert!(app.document.current_scene.is_none(), "拒绝后文档不得改动");
+
+        // ③ 显式授权 T2/T3（模拟编辑器内人工批准提案），开始 0→1 生产。
+        let policy = GatePolicy {
+            allow_t2: true,
+            allow_t3: true,
+            ..GatePolicy::HEADLESS
+        };
+        call(&mut app, policy, "new_scene", json!({"name": "ai_stage"})).expect("new_scene");
+        let stage = call(&mut app, policy, "create_entity", json!({"name": "Stage"}))
+            .expect("create Stage")["new_entities"][0]
+            .as_u64()
+            .unwrap();
+        let player = call(
+            &mut app,
+            policy,
+            "create_entity",
+            json!({"name": "Player", "parent": stage}),
+        )
+        .expect("create Player")["new_entities"][0]
+            .as_u64()
+            .unwrap();
+        let goal = call(
+            &mut app,
+            policy,
+            "create_entity",
+            json!({"name": "Goal", "parent": stage}),
+        )
+        .expect("create Goal")["new_entities"][0]
+            .as_u64()
+            .unwrap();
+
+        for id in [stage, player, goal] {
+            call(
+                &mut app,
+                policy,
+                "add_component",
+                json!({"entity": id, "component": "Transform"}),
+            )
+            .expect("add Transform");
+        }
+        for (id, position) in [(player, "1,2,0"), (goal, "9,2,0")] {
+            call(
+                &mut app,
+                policy,
+                "set_component_fields",
+                json!({
+                    "entities": [id],
+                    "component": "Transform",
+                    "fields": {"position": position}
+                }),
+            )
+            .expect("set Transform position");
+        }
+        call(
+            &mut app,
+            policy,
+            "add_component",
+            json!({"entity": goal, "component": "Text"}),
+        )
+        .expect("add Text");
+        call(
+            &mut app,
+            policy,
+            "set_component_fields",
+            json!({"entities": [goal], "component": "Text", "fields": {"text": "EXIT"}}),
+        )
+        .expect("set Text");
+        call(
+            &mut app,
+            policy,
+            "reparent_entity",
+            json!({"entity": goal, "target": player, "position": "child"}),
+        )
+        .expect("reparent under Player");
+        call(
+            &mut app,
+            policy,
+            "reparent_entity",
+            json!({"entity": goal, "target": stage, "position": "child"}),
+        )
+        .expect("reparent back to Stage");
+        call(&mut app, policy, "select_entity", json!({"id": player})).expect("select");
+        call(
+            &mut app,
+            policy,
+            "rename_entity",
+            json!({"entity": player, "name": "Hero"}),
+        )
+        .expect("rename");
+        let tree = call(&mut app, policy, "get_scene_tree", json!({})).expect("get_scene_tree");
+        assert_eq!(tree["scene"], "ai_stage");
+        assert_eq!(tree["entities"].as_array().unwrap().len(), 1, "单根 Stage");
+        assert_eq!(tree["entities"][0]["name"], "Stage");
+
+        // ④ 玩法脚本：真实 API 通过校验；幻觉 API 被拒且不留脏文件。
+        let lua_code = "local M = {}\nfunction M.on_spawn(id)\n  local hero = entity.find('Hero')\n  if hero then entity.set_active(hero, true) end\n  return id\nend\nreturn M\n";
+        let written = call(
+            &mut app,
+            policy,
+            "write_lua_script",
+            json!({"path": "scripts/ai_stage.lua", "code": lua_code}),
+        )
+        .expect("write_lua_script");
+        assert_eq!(written["result"], "written");
+        let rejected = call(
+            &mut app,
+            policy,
+            "write_lua_script",
+            json!({
+                "path": "scripts/hallucinated.lua",
+                "code": "entity.fly_to_moon(1)\n"
+            }),
+        )
+        .expect_err("幻觉 API 必须被拒绝");
+        assert!(
+            rejected["Rejected"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Lua API 校验失败"),
+            "{rejected}"
+        );
+        assert!(!root.join("scripts/hallucinated.lua").exists(), "不得写盘");
+
+        // ⑤ UI 内容：按 ui/guide 契约校验、预览并落盘预设。
+        let spec = ui_spec_json();
+        call(&mut app, policy, "ui_validate_spec", json!({"spec": spec}))
+            .expect("ui_validate_spec");
+        call(
+            &mut app,
+            policy,
+            "ui_preview_spec",
+            json!({"spec": spec, "width": 64, "height": 32}),
+        )
+        .expect("ui_preview_spec");
+        let preset = call(
+            &mut app,
+            policy,
+            "ui_create_preset",
+            json!({
+                "document": "ui/ai_hud.ui.json",
+                "spec": spec,
+                "preview": true,
+                "width": 160,
+                "height": 90
+            }),
+        )
+        .expect("ui_create_preset");
+        assert!(root.join("ui/ai_hud.ui.json").is_file());
+        assert!(
+            preset["revision"]
+                .as_u64()
+                .is_some_and(|revision| revision > 0),
+            "UI 预设必须带可比较的修订号：{preset}"
+        );
+
+        // ⑥ 落盘 + 全新编辑器实例重开：产物必须与人工编辑同构、逐字段保真。
+        call(
+            &mut app,
+            policy,
+            "save_scene_as",
+            json!({"path": "scenes/ai_stage.scene"}),
+        )
+        .expect("save_scene_as");
+        let scene_path = root.join("scenes/ai_stage.scene");
+        assert!(scene_path.is_file(), "场景必须落盘");
+        let saved_text = std::fs::read_to_string(&scene_path).unwrap();
+        assert!(saved_text.contains("Hero") && saved_text.contains("EXIT"));
+
+        let mut reopened = EditorApp::new(
+            ProjectInfo {
+                root: root.clone(),
+                version: "test".to_owned(),
+                directories: Vec::new(),
+            },
+            None,
+            LogSink::new(64),
+        );
+        reopened.project_loaded = true;
+        call(
+            &mut reopened,
+            policy,
+            "open_scene",
+            json!({"path": "scenes/ai_stage.scene"}),
+        )
+        .expect("open_scene");
+        let reopened_tree =
+            call(&mut reopened, policy, "get_scene_tree", json!({})).expect("reopened tree");
+        assert_eq!(reopened_tree["scene"], tree["scene"]);
+        assert_eq!(reopened_tree["path"], "scenes/ai_stage.scene");
+        assert_eq!(reopened_tree["dirty"], false);
+        assert_eq!(
+            reopened_tree["entities"], tree["entities"],
+            "重开后实体树、层级与组件字段必须逐字段一致"
+        );
+        let readback = call(
+            &mut reopened,
+            policy,
+            "get_inspector_schema",
+            json!({"entity": goal, "component": "Transform"}),
+        )
+        .expect("readback schema");
+        let goal_position = readback["entity"]["current"]["Transform"][0]["value"]
+            .as_str()
+            .expect("Transform position");
+        let coords: Vec<f32> = goal_position
+            .split(',')
+            .map(|value| value.trim().parse().expect("数值坐标"))
+            .collect();
+        assert_eq!(coords, vec![9.0, 2.0, 0.0], "Goal 位置必须保真");
+        assert_eq!(
+            std::fs::read_to_string(root.join("scripts/ai_stage.lua")).unwrap(),
+            lua_code,
+            "Lua 脚本字节必须保真"
+        );
+
+        // ⑦ Undo / Redo 往返仍可用于继续人工编辑。
+        let before_undo =
+            call(&mut reopened, policy, "get_scene_tree", json!({})).expect("before undo");
+        let extra = call(
+            &mut reopened,
+            policy,
+            "create_entity",
+            json!({"name": "Extra"}),
+        )
+        .expect("create Extra")["new_entities"][0]
+            .as_u64()
+            .unwrap();
+        call(&mut reopened, policy, "undo", json!({})).expect("undo");
+        assert!(
+            !call(&mut reopened, policy, "get_scene_tree", json!({}))
+                .expect("after undo")
+                .to_string()
+                .contains("Extra")
+        );
+        call(&mut reopened, policy, "redo", json!({})).expect("redo");
+        let after_redo =
+            call(&mut reopened, policy, "get_scene_tree", json!({})).expect("after redo");
+        assert!(after_redo.to_string().contains("Extra"));
+        assert_eq!(before_undo["entities"].as_array().unwrap().len(), 1);
+        call(&mut reopened, policy, "select_entity", json!({"id": extra}))
+            .expect("select Extra 确认 id 有效");
+
+        // ⑧ Play 诚实边界：无 GPU 环境明确拒绝，不伪造「已通过」。
+        let play = call(
+            &mut reopened,
+            policy,
+            "set_play_state",
+            json!({"action": "start"}),
+        );
+        assert!(play.is_err(), "无 GPU 下 Play 必须拒绝");
+        assert_eq!(reopened.play_state(), editor::PlayState::StartFailed);
+
+        assert!(
+            calls >= 25,
+            "闭环应经足够多次真实 JSON-RPC 工具调用，实际 {calls}"
+        );
     }
 }

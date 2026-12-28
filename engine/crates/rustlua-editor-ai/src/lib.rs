@@ -14,11 +14,12 @@ pub mod replay;
 pub mod surface;
 pub mod ui_provider;
 pub mod ui_tools;
+pub mod unattended;
 pub mod vision_provider;
 
 pub use bridge::{
     AiBridge, GatePolicy, HostRequest, PendingToolCall, ToolError, ToolHost, execute_tool,
-    tier_label,
+    execute_tool_with_grant, tier_label,
 };
 pub use image_provider::{
     IMAGE_KEY_ENV, LocalImageProvider, RemoteImageConfig, RemoteImageProvider,
@@ -47,6 +48,7 @@ pub use ui_tools::{
     ListAssetsRequest, PreviewSpecRequest, PromoteAssetRequest, UiToolError, UiToolErrorCode,
     UiToolRegistry, UiToolResult, ValidateSpecRequest, ValidateSpecResponse,
 };
+pub use unattended::{ALL_TOOLS, AUDIT_RELATIVE, GRANT_ENV, UnattendedGrant, audit_path};
 pub use vision_provider::{
     RemoteVisionConfig, RemoteVisionProvider, VISION_KEY_ENV, VISION_LIVE_ENV,
 };

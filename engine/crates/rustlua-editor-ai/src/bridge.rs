@@ -7,9 +7,11 @@
 
 use crate::mcp;
 use crate::surface::{ToolTier, tool_by_name};
+use crate::unattended::UnattendedGrant;
 use serde_json::Value;
 use std::io::{BufRead, Write};
 use std::panic::AssertUnwindSafe;
+use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
@@ -179,6 +181,33 @@ fn allowed_by_policy_or_allowlist(
     policy.allows(tier) || (tier == ToolTier::T1 && auto_tool_listed(name, allowlist))
 }
 
+/// 无人值守授权下的写动作统一前置：路径范围校验 + 审计落盘。
+/// 审计写失败直接拒绝执行，不产生「无审计的写」。
+fn authorize_granted_write(
+    grant: &UnattendedGrant,
+    name: &str,
+    tier: ToolTier,
+    args: &Value,
+) -> Result<(), ToolError> {
+    let root = Path::new(&grant.workspace_root);
+    if let Err(error) = grant.check_args(args, root) {
+        let _ = grant.audit(root, name, tier, args, "deny");
+        return Err(error);
+    }
+    grant.audit(root, name, tier, args, "allow")
+}
+
+fn audit_unconfirmed_write(
+    grant: Option<&UnattendedGrant>,
+    name: &str,
+    tier: ToolTier,
+    args: &Value,
+) {
+    if let Some(grant) = grant {
+        let _ = grant.audit(Path::new(&grant.workspace_root), name, tier, args, "deny");
+    }
+}
+
 /// 直接执行一次 tool（不经传输层）：内置面板、agent 与回放门共用。
 pub fn execute_tool(
     host: &mut dyn ToolHost,
@@ -186,15 +215,33 @@ pub fn execute_tool(
     name: &str,
     args: &Value,
 ) -> Result<Value, ToolError> {
+    execute_tool_with_grant(host, policy, name, args, None)
+}
+
+/// 带无人值守显式授权的执行入口；`grant` 为 `None` 时与 [`execute_tool`] 完全等价。
+pub fn execute_tool_with_grant(
+    host: &mut dyn ToolHost,
+    policy: GatePolicy,
+    name: &str,
+    args: &Value,
+    grant: Option<&UnattendedGrant>,
+) -> Result<Value, ToolError> {
     let spec = tool_by_name(name).ok_or_else(|| ToolError::UnknownTool(name.to_owned()))?;
     let allowlist = auto_tools_allowlist();
-    if spec.tier.is_write()
-        && !allowed_by_policy_or_allowlist(policy, spec.tier, name, allowlist.as_deref())
-    {
+    let policy_allows =
+        allowed_by_policy_or_allowlist(policy, spec.tier, name, allowlist.as_deref());
+    let grant_allows = grant.is_some_and(|grant| grant.allows(name, spec.tier));
+    if spec.tier.is_write() && !policy_allows && !grant_allows {
+        audit_unconfirmed_write(grant, name, spec.tier, args);
         return Err(ToolError::NeedsConfirmation {
             tool: name.to_owned(),
             tier: tier_label(spec.tier),
         });
+    }
+    if spec.tier.is_write()
+        && let Some(grant) = grant
+    {
+        authorize_granted_write(grant, name, spec.tier, args)?;
     }
     call_host(host, name, args)
 }
@@ -379,6 +426,16 @@ impl AiBridge {
     ///
     /// 写请求在策略不允许时进入 `pending`；`queue_unconfirmed=false` 时立即拒绝。
     pub fn pump(&mut self, host: &mut dyn ToolHost, policy: GatePolicy) -> usize {
+        self.pump_with_grant(host, policy, None)
+    }
+
+    /// 带无人值守显式授权的每帧泵；`grant` 为 `None` 时与 [`Self::pump`] 完全等价。
+    pub fn pump_with_grant(
+        &mut self,
+        host: &mut dyn ToolHost,
+        policy: GatePolicy,
+        grant: Option<&UnattendedGrant>,
+    ) -> usize {
         let mut handled = 0;
         while let Ok(request) = self.requests.try_recv() {
             match request {
@@ -391,13 +448,15 @@ impl AiBridge {
                     // T1 工具级白名单与 `execute_tool` 走同一判定；否则 MCP 通道
                     // 会先在这里排队，白名单永远到不了执行体。
                     let allowlist = auto_tools_allowlist();
-                    let allowed = allowed_by_policy_or_allowlist(
+                    let policy_allows = allowed_by_policy_or_allowlist(
                         policy,
                         spec.tier,
                         &name,
                         allowlist.as_deref(),
                     );
-                    if spec.tier.is_write() && !allowed {
+                    let grant_allows = grant.is_some_and(|grant| grant.allows(&name, spec.tier));
+                    if spec.tier.is_write() && !policy_allows && !grant_allows {
+                        audit_unconfirmed_write(grant, &name, spec.tier, &args);
                         if policy.queue_unconfirmed {
                             self.pending.push(PendingToolCall {
                                 name,
@@ -411,6 +470,14 @@ impl AiBridge {
                                 tier: tier_label(spec.tier),
                             }));
                         }
+                        handled += 1;
+                        continue;
+                    }
+                    if spec.tier.is_write()
+                        && let Some(grant) = grant
+                        && let Err(error) = authorize_granted_write(grant, &name, spec.tier, &args)
+                    {
+                        let _ = reply.send(Err(error));
                         handled += 1;
                         continue;
                     }
@@ -654,6 +721,67 @@ mod tests {
         let result = execute_tool(&mut host, GatePolicy::HEADLESS, "nope", &json!({}));
         assert!(matches!(result, Err(ToolError::UnknownTool(_))));
         assert!(host.calls.is_empty());
+    }
+
+    #[test]
+    fn unattended_grant_allows_only_whitelisted_writes_and_audits_every_decision() {
+        let root = std::env::temp_dir().join(format!(
+            "rustlua-grant-bridge-{}-{}",
+            std::process::id(),
+            "case"
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let grant = crate::unattended::UnattendedGrant {
+            version: 1,
+            workspace_root: root.to_string_lossy().into_owned(),
+            purpose: "match3-0to1".to_owned(),
+            allowed_tools: vec!["new_scene".to_owned(), "write_lua_script".to_owned()],
+            expires_at: None,
+        };
+        let mut host = FakeHost::default();
+        // 白名单内 T3：放行并审计。
+        assert!(
+            execute_tool_with_grant(
+                &mut host,
+                GatePolicy::interactive(false),
+                "new_scene",
+                &json!({"name": "match3"}),
+                Some(&grant),
+            )
+            .is_ok()
+        );
+        // 白名单内 T2 但路径越界：拒绝，不触达宿主。
+        let escaped = execute_tool_with_grant(
+            &mut host,
+            GatePolicy::interactive(false),
+            "write_lua_script",
+            &json!({"path": "../escape.lua", "code": "return 1"}),
+            Some(&grant),
+        );
+        assert!(matches!(escaped, Err(ToolError::Rejected(_))));
+        // 白名单外 T2：依然 NeedsConfirmation。
+        assert!(matches!(
+            execute_tool_with_grant(
+                &mut host,
+                GatePolicy::interactive(false),
+                "delete_entity",
+                &json!({"entities": [1]}),
+                Some(&grant),
+            ),
+            Err(ToolError::NeedsConfirmation { tier: "T2", .. })
+        ));
+        assert_eq!(host.calls.len(), 1, "只有白名单内且路径合法的写触达宿主");
+        let audit = std::fs::read_to_string(crate::unattended::audit_path(&root)).unwrap();
+        assert!(audit.contains("\"decision\":\"allow\""));
+        assert_eq!(
+            audit
+                .lines()
+                .filter(|line| line.contains("\"decision\":\"deny\""))
+                .count(),
+            2
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     struct PanicHost;

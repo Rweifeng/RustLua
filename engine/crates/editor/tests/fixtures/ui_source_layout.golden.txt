@@ -43,3 +43,9 @@ game_api/scenes/unified.scene|1080x1920|nodes=13|ui=2|diags=0|rects=7ba30c2a8dd9
 game_slice/scenes/title.scene|1280x720|nodes=16|ui=11|diags=0|rects=89b62f21de2a58fa|diag=cbf29ce484222325
 game_slice/scenes/title.scene|1920x1080|nodes=16|ui=11|diags=0|rects=68438d021e7d1b66|diag=cbf29ce484222325
 game_slice/scenes/title.scene|1080x1920|nodes=16|ui=11|diags=0|rects=332cde58df6f40c3|diag=cbf29ce484222325
+match3/scenes/match3.scene|1280x720|nodes=12|ui=4|diags=0|rects=8e042c1cb89ffc9c|diag=cbf29ce484222325
+match3/scenes/match3.scene|1920x1080|nodes=12|ui=4|diags=0|rects=8e042c1cb89ffc9c|diag=cbf29ce484222325
+match3/scenes/match3.scene|1080x1920|nodes=12|ui=4|diags=0|rects=8e042c1cb89ffc9c|diag=cbf29ce484222325
+match3-full-access/scenes/match3.scene|1280x720|nodes=12|ui=4|diags=0|rects=8e042c1cb89ffc9c|diag=cbf29ce484222325
+match3-full-access/scenes/match3.scene|1920x1080|nodes=12|ui=4|diags=0|rects=8e042c1cb89ffc9c|diag=cbf29ce484222325
+match3-full-access/scenes/match3.scene|1080x1920|nodes=12|ui=4|diags=0|rects=8e042c1cb89ffc9c|diag=cbf29ce484222325
