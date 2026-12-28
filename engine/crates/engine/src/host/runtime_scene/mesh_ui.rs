@@ -17,7 +17,7 @@ use rustlua_render::layer::RenderLayer;
 use rustlua_render::sprite::Sprite;
 use rustlua_render::text::TextMesh;
 use rustlua_ui::ui::{
-    DynamicUiImage, UiImage, UiText, nine_slice_cells_with_dest, resolve_ui_rect,
+    DynamicUiImage, UiImage, UiRenderLayer, UiText, nine_slice_cells_with_dest, resolve_ui_rect,
     ui_text_effective_scale,
 };
 use rustlua_ui::ui_events::{UiClickTarget, UiEvents};
@@ -480,7 +480,8 @@ impl RuntimeScene {
         self.applied_prefab_ui_revision = revision;
     }
 
-    /// 动态 UI 的显式层级排序趟：不新增 pass，所有 draw 仍落 `RenderLayer::ScreenUI`。
+    /// 动态 UI 的显式层级排序趟：不新增 pass，draw 按 `ui.render_layer` 落
+    /// `RenderLayer::{WorldUI, ScreenUI}`，桶内子序由 `(layer, kind_rank, order)` 决定。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn push_dynamic_ui(
         &mut self,
@@ -544,7 +545,25 @@ impl RuntimeScene {
             input,
         };
         for item in items {
+            let ui_layer = match &item {
+                DynamicUiItem::Panel(v) => v.placement.render_layer,
+                DynamicUiItem::Image(v) => v.placement.render_layer,
+                DynamicUiItem::Grid(v) => v.placement.render_layer,
+                DynamicUiItem::Bar(v) => v.placement.render_layer,
+                DynamicUiItem::Text(v) => v.placement.render_layer,
+            };
+            let layer = match ui_layer {
+                UiRenderLayer::WorldUI => RenderLayer::WorldUI,
+                UiRenderLayer::ScreenUI => RenderLayer::ScreenUI,
+            };
+            // G09：一个 item 可能产生多条 draw（九宫格 / 网格图标 / SDF 文本），统一在
+            // 发射后回填层，保证同 item 同层，且不必把层参数穿进每个 emit_* 函数。
+            // 桶间顺序由渲染器按 `RenderLayer` 分桶保证，桶内仍是上面的排序结果。
+            let before = emit.draws.len();
             self.emit_dynamic_ui_item(item, &mut emit)?;
+            for draw in &mut emit.draws[before..] {
+                draw.render_layer = layer;
+            }
         }
         Ok(())
     }

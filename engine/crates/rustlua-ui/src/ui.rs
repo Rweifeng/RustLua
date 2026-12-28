@@ -234,11 +234,37 @@ pub struct UiImage {
     pub nine_slice: Option<[f32; 4]>,
 }
 
-/// 动态 UI 元素的布局与层级属性（G04 / G06）。
+/// G09：动态 UI 落在哪个 2D 叠加桶。
+///
+/// `WorldUI` 画在世界内容之后、叠加调试/HUD 与屏幕 UI 之前；`ScreenUI` 是历史默认（最顶层）。
+/// 两者共用同一条 2D 管线与顶点缓冲、都不参与深度测试，所以 `WorldUI` **不等于**"能被 3D
+/// 世界精灵按深度遮挡"——那需要带深度附件的通道，见 docs/82 G12。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum UiRenderLayer {
+    /// 世界 UI：世界内容之后、叠加 / 屏幕 UI 之前（G09）。
+    WorldUI,
+    /// 屏幕 UI：最顶层（历史默认，旧脚本零改动）。
+    #[default]
+    ScreenUI,
+}
+
+impl UiRenderLayer {
+    /// 稳定短名（Lua 参数与诊断用）。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::WorldUI => "world_ui",
+            Self::ScreenUI => "screen_ui",
+        }
+    }
+}
+
+/// 动态 UI 元素的布局与层级属性（G04 / G06 / G09）。
 ///
 /// `space` + `anchor` 由 [`ui.anchor`](crate::ui_layout_lua) 写入，决定屏幕分辨率变化
-/// 时元素如何贴边/缩放；`layer` + `order` 由 `ui.layer` 写入，决定 `RenderLayer::ScreenUI`
-/// 桶内的绘制子序。默认 `Screen` + `[0,0]` + `0,0` 与历史行为逐字一致。
+/// 时元素如何贴边/缩放；`layer` + `order` 由 `ui.layer` 写入，决定桶内的绘制子序；
+/// `render_layer` 由 `ui.render_layer` 写入，决定落进哪个 `RenderLayer` 桶。
+/// 默认 `Screen` + `[0,0]` + `0,0` + `ScreenUI` 与历史行为逐字一致。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DynamicUiPlacement {
     pub space: UiLayoutSpace,
@@ -248,6 +274,8 @@ pub struct DynamicUiPlacement {
     pub layer: i32,
     /// 同层级内的附加次序；默认 0。
     pub order: i32,
+    /// G09：落在 `WorldUI` 还是 `ScreenUI` 桶。默认 `ScreenUI`。
+    pub render_layer: UiRenderLayer,
 }
 
 impl Default for DynamicUiPlacement {
@@ -257,6 +285,7 @@ impl Default for DynamicUiPlacement {
             anchor: [0.0, 0.0],
             layer: 0,
             order: 0,
+            render_layer: UiRenderLayer::ScreenUI,
         }
     }
 }

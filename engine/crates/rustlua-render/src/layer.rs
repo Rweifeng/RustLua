@@ -16,6 +16,13 @@ pub enum RenderLayer {
     /// 世界内容：精灵、瓦片、世界文字。跟随世界相机、可参与深度测试。
     #[default]
     World2D,
+    /// G09：世界 UI（跟随角色的血条 / 名字牌 / 伤害数字等动态 UI）。
+    ///
+    /// 画在世界内容之后、叠加调试与屏幕 UI 之前，因此 HUD 与调试绘制可以盖住它。
+    /// **仍是 2D 叠加通道里的屏幕空间顶点**：与 `Overlay2D`/`ScreenUI` 共用一次
+    /// `begin_render_pass` 且 `depth_stencil_attachment: None`，所以它不参与深度测试，
+    /// 也不能被 `RenderPass::WorldSprite` 的 3D 世界精灵按深度遮挡（见 docs/82 G12）。
+    WorldUI,
     /// 世界之上的叠加内容：HUD、调试绘制、性能浮层。屏幕空间、不参与深度。
     Overlay2D,
     /// 屏幕空间 UI：Text/Image/Button 等按设计分辨率布局的界面元素。**不受世界相机影响**。
@@ -40,6 +47,7 @@ impl RenderLayer {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::World2D => "world2d",
+            Self::WorldUI => "world_ui",
             Self::Overlay2D => "overlay2d",
             Self::ScreenUI => "screen_ui",
         }
@@ -52,16 +60,18 @@ impl fmt::Display for RenderLayer {
     }
 }
 
-/// 2D 叠加通道的**绘制顺序**：世界内容 → 叠加内容 → 屏幕 UI。
+/// 2D 叠加通道的**绘制顺序**：世界内容 → 世界 UI → 叠加内容 → 屏幕 UI。
 ///
 /// 为什么要有这个常量：`RenderLayer` 只是类型，如果渲染器照顶点缓冲的先后画，层的次序仍然
 /// 由**调用点排版**决定——某次不小心把 ScreenUI 推到 Overlay2D 之前，HUD 就会被调试线盖住，
 /// 而类型检查不会报错。渲染器现在按这个顺序分桶（[`layered_indices`]），层因此是契约而不是注释。
 ///
 /// 宿主本来就按这个顺序产出顶点（世界通道 → 调试绘制/世界文字 → 屏幕 UI），因此分桶不改变任何
-/// 现有画面的像素；它挡住的是"以后悄悄错序"这一类改动。
-pub const OVERLAY_DRAW_ORDER: [RenderLayer; 3] = [
+/// 现有画面的像素；它挡住的是"以后悄悄错序"这一类改动。G09 的 `WorldUI` 插在 `World2D` 与
+/// `Overlay2D` 之间：默认没有任何 draw 落进这个桶，因此既有画面逐字不变。
+pub const OVERLAY_DRAW_ORDER: [RenderLayer; 4] = [
     RenderLayer::World2D,
+    RenderLayer::WorldUI,
     RenderLayer::Overlay2D,
     RenderLayer::ScreenUI,
 ];
@@ -106,30 +116,35 @@ mod tests {
     fn world_and_screen_space_partition_the_layers() {
         assert!(RenderLayer::World2D.is_world());
         assert!(!RenderLayer::World2D.is_screen_space());
-        for layer in [RenderLayer::Overlay2D, RenderLayer::ScreenUI] {
+        for layer in [
+            RenderLayer::WorldUI,
+            RenderLayer::Overlay2D,
+            RenderLayer::ScreenUI,
+        ] {
             assert!(layer.is_screen_space(), "{layer} 应属于屏幕空间");
             assert!(!layer.is_world(), "{layer} 不应被当作世界内容");
         }
         assert_eq!(RenderLayer::default(), RenderLayer::World2D);
+        assert_eq!(RenderLayer::WorldUI.as_str(), "world_ui");
         assert_eq!(RenderLayer::ScreenUI.as_str(), "screen_ui");
     }
 
     /// 分桶的两条硬性质：**桶内原序** + **桶间按既定层次**。
     #[test]
     fn layered_indices_keep_within_layer_order_and_apply_canonical_layer_order() {
-        use RenderLayer::{Overlay2D, ScreenUI, World2D};
+        use RenderLayer::{Overlay2D, ScreenUI, World2D, WorldUI};
         // 已经排好的输入 → 恒等（宿主当前就是这样产出的，因此像素不该变）。
-        let canonical = [World2D, World2D, Overlay2D, ScreenUI, ScreenUI];
+        let canonical = [World2D, WorldUI, Overlay2D, ScreenUI, ScreenUI];
         assert_eq!(
             layered_indices(&canonical, |layer| *layer),
             vec![0, 1, 2, 3, 4]
         );
 
         // 错序输入 → 按层次重排，桶内先后不变（同层两个元素的相对顺序保留）。
-        let scrambled = [ScreenUI, Overlay2D, ScreenUI, World2D, Overlay2D];
+        let scrambled = [ScreenUI, Overlay2D, WorldUI, World2D, ScreenUI];
         assert_eq!(
             layered_indices(&scrambled, |layer| *layer),
-            vec![3, 1, 4, 0, 2]
+            vec![3, 2, 1, 0, 4]
         );
 
         // 空输入不产生 draw。
@@ -143,11 +158,22 @@ mod tests {
         seen.sort_by_key(|layer| layer.as_str());
         let mut expected = [
             RenderLayer::World2D,
+            RenderLayer::WorldUI,
             RenderLayer::Overlay2D,
             RenderLayer::ScreenUI,
         ];
         expected.sort_by_key(|layer| layer.as_str());
         assert_eq!(seen, expected);
-        assert_eq!(OVERLAY_DRAW_ORDER.len(), 3, "层数变化必须同步改渲染器分桶");
+        assert_eq!(OVERLAY_DRAW_ORDER.len(), 4, "层数变化必须同步改渲染器分桶");
+        assert_eq!(
+            OVERLAY_DRAW_ORDER,
+            [
+                RenderLayer::World2D,
+                RenderLayer::WorldUI,
+                RenderLayer::Overlay2D,
+                RenderLayer::ScreenUI,
+            ],
+            "G09：世界 UI 必须夹在世界内容与屏幕 UI 之间"
+        );
     }
 }

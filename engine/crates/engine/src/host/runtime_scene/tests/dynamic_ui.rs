@@ -1,10 +1,12 @@
-//! M92-11：动态 UI 三件套（G04 锚点 / G05 文本对齐 / G06 显式层级）的像素/顶点 golden。
+//! M92-11 / M92-15：动态 UI 三件套（G04 锚点 / G05 文本对齐 / G06 显式层级）与
+//! G09 世界 UI 桶的像素/顶点 golden。
 //!
 //! 全部走无项目根 `from_scene_edit(None, _)`：内置 5×7 点阵字体、SDF/矢量档均不可用，
 //! 顶点坐标是确定量（ASCII 每字符 advance=6+1=7px，字号 12 ⇒ scale=1）。
 
 use super::*;
-use rustlua_render::render_plan::{FrameFacts, RenderPlan};
+use rustlua_render::layer::{OVERLAY_DRAW_ORDER, layered_indices};
+use rustlua_render::render_plan::{FrameFacts, RenderPass, RenderPlan};
 use rustlua_scene::scene::Scene;
 
 fn pixel_bounds(vertices: &[OverlayVertex], width: u32, height: u32) -> [f32; 4] {
@@ -231,5 +233,80 @@ fn explicit_layer_reorders_screen_ui_without_new_pass() {
         mesh.draws
             .iter()
             .all(|draw| draw.render_layer == RenderLayer::ScreenUI)
+    );
+}
+
+/// G09：`ui.render_layer` 把动态 UI 拆进 `WorldUI` / `ScreenUI` 两个桶；
+/// 渲染器分桶后世界 UI 必先于屏幕 UI，且不新增渲染通道。
+#[test]
+fn render_layer_splits_dynamic_ui_into_world_and_screen_buckets() {
+    let mut runtime =
+        RuntimeScene::from_scene_edit(None, Scene::new("g09_world_ui")).expect("runtime");
+    runtime
+        .with_script(|lua| {
+            lua.execute_console(
+                r#"
+                ui.panel("nameplate", 0, 0, 80, 20, 1, 0, 0, 1)
+                ui.panel("hud", 0, 0, 80, 20, 0, 1, 0, 1)
+                ui.text_at("hp_text", 0, 0, "AB", 1.0, 12)
+                assert(ui.render_layer("nameplate", "world_ui") == true)
+                assert(ui.render_layer("hp_text", "world_ui") == true)
+                assert(ui.render_layer("hud", "screen_ui") == true)
+                assert(ui.render_layer("ghost", "world_ui") == false)
+                assert(not pcall(function() ui.render_layer("hud", "overlay") end))
+                "#,
+            )
+        })
+        .expect("g09 script");
+
+    let draws = dynamic_draws(&mut runtime, 320, 180);
+    assert_eq!(draws.len(), 3, "两个面板 + 一条文本");
+    let world: Vec<usize> = draws
+        .iter()
+        .enumerate()
+        .filter(|(_, (layer, _, _))| *layer == RenderLayer::WorldUI)
+        .map(|(i, _)| i)
+        .collect();
+    let screen: Vec<usize> = draws
+        .iter()
+        .enumerate()
+        .filter(|(_, (layer, _, _))| *layer == RenderLayer::ScreenUI)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(world.len(), 2, "nameplate 与 hp_text 落 WorldUI：{draws:?}");
+    assert_eq!(screen.len(), 1, "hud 保持默认 ScreenUI：{draws:?}");
+
+    // 渲染器按 OVERLAY_DRAW_ORDER 分桶：WorldUI 桶的 draw 全部先于 ScreenUI 桶。
+    let order = layered_indices(&draws, |item| item.0);
+    assert_eq!(order.len(), draws.len());
+    let screen_pos = order
+        .iter()
+        .position(|index| screen.contains(index))
+        .expect("ScreenUI draw 必须出现在分桶结果里");
+    for index in &order[..screen_pos] {
+        assert_eq!(draws[*index].0, RenderLayer::WorldUI, "WorldUI 必须先画");
+    }
+    assert_eq!(draws[*order.last().unwrap()].0, RenderLayer::ScreenUI);
+    assert!(OVERLAY_DRAW_ORDER.contains(&RenderLayer::WorldUI));
+
+    // 计划层：只有这两种桶时仍是 Legacy2DOverlay + ScreenUI 两条通道，ALL 不变。
+    let plan = RenderPlan::for_frame(FrameFacts {
+        world_ui_draws: 2,
+        screen_ui_draws: 1,
+        ..FrameFacts::default()
+    });
+    assert_eq!(
+        plan.passes(),
+        [RenderPass::Legacy2DOverlay, RenderPass::ScreenUI]
+    );
+    assert!(plan.is_canonical());
+    assert_eq!(RenderPass::ALL.len(), 12, "G09 不得新增渲染通道");
+
+    // 整帧提取同样把层带到 SceneMesh，供 GPU 侧 count_layer_draws 消费。
+    let mesh = runtime.vertices(320, 180).expect("vertices");
+    assert!(
+        mesh.draws
+            .iter()
+            .any(|draw| draw.render_layer == RenderLayer::WorldUI)
     );
 }

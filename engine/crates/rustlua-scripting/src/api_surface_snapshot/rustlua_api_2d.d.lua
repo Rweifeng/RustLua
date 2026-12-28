@@ -1553,7 +1553,7 @@ function transform.world(id) end
 ---@return any
 function transform.world_position(id) end
 
---- ui：运行期 API 面基线里的 58 个函数
+--- ui：运行期 API 面基线里的 59 个函数
 ui = {}
 
 --- 给动态 UI 元素设置归一化视口锚点，使同一套界面在不同分辨率下贴边/居中不错位（G04）。调用后元素的坐标按锚点解释，`dx/dy` 是相对锚点的偏移；不改变已设的 `layer/order`。作用于同 id 的文本、条、面板、图片、网格。
@@ -1698,7 +1698,7 @@ function ui.image(id, x, y, width, height, texture, r, g, b, slice) end
 ---@return UiImageRect
 function ui.image_get(id) end
 
---- 设置动态 UI 元素在 `RenderLayer::ScreenUI` 桶内的显式绘制子序，用于卡面「底框 → 立绘 → 描边 → 图标 → 文字」这类跨类型叠放（G06）。不新增渲染 pass、不改 `RenderPlan` 规范顺序；`layer` 越大越后画；同 `layer` 先按旧五类顺序（panel → i…
+--- 设置动态 UI 元素在其 `RenderLayer` 桶（`ScreenUI` 或 G09 的 `WorldUI`）内的显式绘制子序，用于卡面「底框 → 立绘 → 描边 → 图标 → 文字」这类跨类型叠放（G06）。不新增渲染 pass、不改 `RenderPlan` 规范顺序；`layer` 越大越后画；同 `lay…
 ---@param id string
 ---@param layer integer
 ---@param order integer?
@@ -1753,6 +1753,12 @@ function ui.panel_get(id) end
 ---@param value number?
 ---@return any
 function ui.progress(id, value) end
+
+--- 把动态 UI 元素放进指定的 2D 叠加桶：`"screen_ui"`（默认，最顶层）或 `"world_ui"`（世界内容之后、叠加调试/HUD 与屏幕 UI 之前），用于跟随角色的血条 / 名字牌 / 伤害数字（G09）。只改 `render_layer`，不改 `space/anchor/layer/order`…
+---@param id string
+---@param layer string
+---@return any
+function ui.render_layer(id, layer) end
 
 --- 解析受限富文本。只认 `<b>`、`<color=#rrggbb>`、`<icon=name>`、`<br/>` 四种标签；
 ---@param text string

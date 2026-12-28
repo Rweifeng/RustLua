@@ -446,6 +446,138 @@ fn pma_spine_frame_matches_straight_alpha_and_executes_world_sprite_pass() {
     );
 }
 
+/// G09：`WorldUI` 桶真的被 `Legacy2DOverlay` 消费，且必先于 `ScreenUI`。
+///
+/// 三块全屏 quad 分别是蓝（World2D）/ 红（WorldUI）/ 绿（ScreenUI）。第二帧把 `draws`
+/// 的发射顺序整体倒过来：只有渲染器按 `OVERLAY_DRAW_ORDER` 分桶，中心像素才会两帧都是
+/// 绿；若照 `draws` 顺序画，第二帧会变成蓝——这条断言能证伪"层只是注释"。
+#[test]
+fn world_ui_bucket_is_drawn_before_screen_ui_regardless_of_emit_order() {
+    use rustlua_render::frame::{OverlayVertex, SceneDraw, SceneMesh};
+    use rustlua_render::layer::RenderLayer;
+
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+    let Some(adapter) =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: true,
+        }))
+        .ok()
+    else {
+        return gpu_skipped("request_adapter");
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+        label: Some("rustlua-world-ui-device"),
+        required_features: wgpu::Features::empty(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        required_limits: wgpu::Limits::default(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::Off,
+    }))
+    .expect("request test device");
+    let mut renderer = Renderer::new_offscreen(device.clone(), queue, None, false, false)
+        .expect("offscreen renderer");
+    let size = 64u32;
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("rustlua-world-ui-target"),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let quad = |color: [f32; 4]| -> Vec<OverlayVertex> {
+        let at = |x: f32, y: f32| OverlayVertex {
+            position: [x, y],
+            uv: [0.0, 0.0],
+            color,
+            sdf: 0,
+        };
+        vec![
+            at(-1.0, -1.0),
+            at(1.0, -1.0),
+            at(-1.0, 1.0),
+            at(1.0, -1.0),
+            at(1.0, 1.0),
+            at(-1.0, 1.0),
+        ]
+    };
+    let mut vertices = Vec::new();
+    vertices.extend(quad([0.0, 0.0, 1.0, 1.0])); // 0..6  蓝：World2D
+    vertices.extend(quad([1.0, 0.0, 0.0, 1.0])); // 6..12 红：WorldUI
+    vertices.extend(quad([0.0, 1.0, 0.0, 1.0])); // 12..18 绿：ScreenUI
+    let make_draws = || {
+        vec![
+            SceneDraw::world(0, 0, 6),
+            SceneDraw::world_ui(0, 6, 6),
+            SceneDraw::screen_ui(0, 12, 6),
+        ]
+    };
+    let mut mesh = SceneMesh {
+        spines: rustlua_render::spine_mesh::SpineMesh::default(),
+        vertices,
+        draws: make_draws(),
+        world_sprites: Vec::new(),
+        world_sprite_draws: Vec::new(),
+        paths: Vec::new(),
+        path_handles: Vec::new(),
+        font_atlas: None,
+        custom_font_atlases: Vec::new(),
+        vector_vertices: Vec::new(),
+        vector_glyphs: Vec::new(),
+        vector_segments: Vec::new(),
+    };
+    let center = ((size / 2 * size + size / 2) * 4) as usize;
+    let mut sample = |draws: Vec<SceneDraw>| -> [u8; 4] {
+        mesh.draws = draws;
+        let outcome = renderer.render_into_texture(&mesh, None, &view, size, size, true);
+        assert!(matches!(outcome, RenderOutcome::Presented));
+        assert_eq!(
+            renderer.last_frame_plan().passes(),
+            [
+                RenderPass::Clear,
+                RenderPass::Legacy2DOverlay,
+                RenderPass::ScreenUI
+            ],
+            "未声明视图 ⇒ 回滚档清屏；G09 不新增通道：WorldUI 并入 Legacy2DOverlay"
+        );
+        assert_eq!(
+            renderer.last_frame_passes(),
+            renderer.last_frame_plan().passes(),
+            "执行必须与计划逐条一致"
+        );
+        assert_eq!(renderer.last_frame_metrics().dropped_draws, 0);
+        let pixels = renderer
+            .copy_texture_to_cpu(&target, size, size)
+            .expect("WorldUI 像素读回");
+        pixels[center..center + 4].try_into().expect("RGBA8")
+    };
+
+    let in_order = sample(make_draws());
+    assert!(
+        in_order[1] > 200 && in_order[0] < 32 && in_order[2] < 32,
+        "规范发射顺序下中心应是 ScreenUI 绿，实际 {in_order:?}"
+    );
+    // 发射顺序倒过来：分桶保证仍是绿；不分桶则最后画的是蓝。
+    let mut scrambled = make_draws();
+    scrambled.reverse();
+    assert_eq!(scrambled[0].render_layer, RenderLayer::ScreenUI);
+    let out_of_order = sample(scrambled);
+    assert_eq!(
+        out_of_order, in_order,
+        "层必须由渲染器分桶保证，不能依赖调用点排版：{out_of_order:?} vs {in_order:?}"
+    );
+}
+
 /// G08：Spine 四种混合方程 × PMA 变体的像素方向性 golden。
 ///
 /// 同一帧先铺一层不透明灰底，再在中央叠红色半透明三角形；逐模式读回中心像素，

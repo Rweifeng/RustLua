@@ -1,6 +1,6 @@
 # Lua 模块 `ui`
 
-> 运行期 API 面基线里本模块有 58 个函数。本页由 `scripts/docgen/gen-lua-api-docs.js` 生成：
+> 运行期 API 面基线里本模块有 59 个函数。本页由 `scripts/docgen/gen-lua-api-docs.js` 生成：
 > **函数清单与标题里的签名**不要手改；在每个小节里把
 > `TODO(文档桩)` 换成真实说明即可，再生成会保留已补的内容。
 
@@ -286,7 +286,7 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 
 > 绑定：`engine/crates/rustlua-ui/src/ui_layout_lua.rs:80`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
 
-设置动态 UI 元素在 `RenderLayer::ScreenUI` 桶内的显式绘制子序，用于卡面「底框 → 立绘 → 描边 → 图标 → 文字」这类跨类型叠放（G06）。不新增渲染 pass、不改 `RenderPlan` 规范顺序；`layer` 越大越后画；同 `layer` 先按旧五类顺序（panel → image → grid → bar → text），再按 `order`，最后按 id 字典序。不改变已设的 `anchor/space`。
+设置动态 UI 元素在其 `RenderLayer` 桶（`ScreenUI` 或 G09 的 `WorldUI`）内的显式绘制子序，用于卡面「底框 → 立绘 → 描边 → 图标 → 文字」这类跨类型叠放（G06）。不新增渲染 pass、不改 `RenderPlan` 规范顺序；`layer` 越大越后画；同 `layer` 先按旧五类顺序（panel → image → grid → bar → text），再按 `order`，最后按 id 字典序。不改变已设的 `anchor/space`。
 
 - 参数：`id` 动态元素 id；`layer` 显式层级（i32 范围，默认 `0`）；`order` 同层附加次序（i32 范围，默认 `0`）。
 - 返回：`true` 表示至少更新了一个同 id 元素，`false` 表示 id 不存在。
@@ -391,6 +391,17 @@ TODO(文档桩)：一句话说明这个函数做什么、什么时候该用它�
 - 失败：`id` 非法或实体已销毁；给没有 `Progress` 的实体写值；`value` 不是有限数。
 - 示例：`local bar = entity.find("HealthBar")`、
   `ui.progress(bar, 0.5)` → `0.5`、`ui.progress(bar)` → `0.5`
+
+## `ui.render_layer(id: String, layer: String)`
+
+> 绑定：`engine/crates/rustlua-ui/src/ui_layout_lua.rs:124`（直写）；签名由 `scripts/docgen/gen-lua-api-docs.js` 从绑定源码推断，需人工核对。
+
+把动态 UI 元素放进指定的 2D 叠加桶：`"screen_ui"`（默认，最顶层）或 `"world_ui"`（世界内容之后、叠加调试/HUD 与屏幕 UI 之前），用于跟随角色的血条 / 名字牌 / 伤害数字（G09）。只改 `render_layer`，不改 `space/anchor/layer/order`；不新增渲染 pass，两个桶共用同一条 2D 管线与顶点缓冲，**都不参与深度测试**，所以 `world_ui` 不等于能被 3D 世界精灵按深度遮挡（见 docs/82 G12）。作用于同 id 的文本、条、面板、图片、网格。
+
+- 参数：`id` 动态元素 id；`layer` 只能是 `"world_ui"` 或 `"screen_ui"`。
+- 返回：`true` 表示至少更新了一个同 id 元素，`false` 表示 id 不存在。
+- 失败：`layer` 不是上述两个值时抛 `api_error`。
+- 示例：`ui.bar("hp", 0, 0, 64, 8, 1, 1, 0, 0); ui.render_layer("hp", "world_ui")` —— 血条不再整层压在 HUD 之上，HUD 可以盖住它。
 
 ## `ui.rich_text(text: String)`
 

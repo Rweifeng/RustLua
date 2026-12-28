@@ -143,6 +143,18 @@ impl SceneDraw {
         }
     }
 
+    /// G09：世界 UI（跟随角色的动态 UI），落 `RenderLayer::WorldUI` 桶。
+    ///
+    /// 与世界内容、叠加内容、屏幕 UI 共用同一条 2D 管线与顶点缓冲；层只决定绘制先后，
+    /// 不引入新通道、不参与深度（见 `layer.rs` 的 `WorldUI` 说明）。
+    #[must_use]
+    pub const fn world_ui(texture: u32, start: u32, count: u32) -> Self {
+        Self {
+            render_layer: RenderLayer::WorldUI,
+            ..Self::world(texture, start, count)
+        }
+    }
+
     /// 世界之上的叠加内容（HUD、调试绘制、性能浮层）。
     #[must_use]
     pub const fn overlay(texture: u32, start: u32, count: u32) -> Self {

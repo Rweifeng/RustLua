@@ -432,8 +432,8 @@ local steps = {
         id = "primitives",
         title = "Panel / image / text",
         claim = "面板、圆、图片、文本、进度条各占一层，读回值就是画出来的几何",
-        api = { "ui.panel", "ui.circle", "ui.image", "ui.text", "ui.text_at", "ui.bar", "ui.get", "ui.panel_get", "ui.image_get", "ui.text_get", "ui.hide", "ui.show", "ui.clear", "ui.anchor", "ui.layer" },
-        code = "ui.panel(id,x,y,w,h,r,g,b,a); ui.anchor(id,ax,ay,dx,dy); ui.layer(id,layer)",
+        api = { "ui.panel", "ui.circle", "ui.image", "ui.text", "ui.text_at", "ui.bar", "ui.get", "ui.panel_get", "ui.image_get", "ui.text_get", "ui.hide", "ui.show", "ui.clear", "ui.anchor", "ui.layer", "ui.render_layer" },
+        code = "ui.panel(id,x,y,w,h,r,g,b,a); ui.anchor(id,ax,ay,dx,dy); ui.layer(id,layer); ui.render_layer(id,space)",
         enter = function()
             reset_own()
             hp = 0.75
@@ -451,6 +451,9 @@ local steps = {
             ui.text_at(LAYER_BADGE_ID, 914, 620, "G04/G05/G06", 1.0, 12, "right")
             ui.anchor(LAYER_BADGE_ID, 1.0, 1.0, -356, -100)
             ui.layer(LAYER_BADGE_ID, 2)
+            -- G09：世界 UI / 屏幕 UI 两档真实往返，随后回到默认档，画面逐字不变。
+            ui.render_layer(LAYER_BADGE_ID, "world_ui")
+            ui.render_layer(LAYER_BADGE_ID, "screen_ui")
         end,
         run = function()
             -- 条每帧重画：ratio 变了条就变；位置与尺寸在读数里核对。
@@ -495,6 +498,8 @@ local steps = {
             t:eq(badge.space, "canvas", "ui.anchor defaults to canvas space")
             t:eq(badge.layer, 2, "ui.layer explicit ScreenUI sub-order")
             t:eq(ui.layer("ui_nonexistent", 1), false, "ui.layer reports unknown id")
+            t:eq(ui.render_layer("ui_nonexistent", "world_ui"), false, "ui.render_layer reports unknown id")
+            t:ok(not pcall(function() ui.render_layer(LAYER_BADGE_ID, "overlay") end), "ui.render_layer rejects unknown layer")
             t:ok(not pcall(function() ui.anchor(LAYER_BADGE_ID, 1.5, 0) end), "ui.anchor rejects out-of-range anchor")
         end,
     },

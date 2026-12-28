@@ -69,8 +69,11 @@ pub enum RenderPass {
     /// 再走一遍 ACES 会把 HUD 的白色压成灰色（P3-R01 的最大风险项）。只有 HDR 真正启用时
     /// 这条通道才出现。
     Tonemap,
-    /// 旧 2D 叠加顶点，覆盖 `RenderLayer::{World2D, Overlay2D}` 两个桶（同一批顶点、同一条管线，
-    /// 桶间按 [`crate::layer::OVERLAY_DRAW_ORDER`] 排序）。
+    /// 旧 2D 叠加顶点，覆盖 `RenderLayer::{World2D, WorldUI, Overlay2D}` 三个桶（G09 起；
+    /// 同一批顶点、同一条管线，桶间按 [`crate::layer::OVERLAY_DRAW_ORDER`] 排序）。
+    ///
+    /// `WorldUI` 不新增通道：它与世界内容、叠加内容共用这一次 `begin_render_pass`，
+    /// 因此 `RenderPass::ALL` 仍是 12 条、`is_canonical` 的语义不变。
     Legacy2DOverlay,
     /// 屏幕空间 UI 桶（`RenderLayer::ScreenUI`）。与 [`Self::Legacy2DOverlay`] 共用一次
     /// `begin_render_pass`，但它是**独立的通道**：蓝图把它单列，且"HUD 是否被其它内容盖住"
@@ -123,7 +126,11 @@ impl RenderPass {
     #[must_use]
     pub const fn overlay_layers(self) -> &'static [RenderLayer] {
         match self {
-            Self::Legacy2DOverlay => &[RenderLayer::World2D, RenderLayer::Overlay2D],
+            Self::Legacy2DOverlay => &[
+                RenderLayer::World2D,
+                RenderLayer::WorldUI,
+                RenderLayer::Overlay2D,
+            ],
             Self::ScreenUI => &[RenderLayer::ScreenUI],
             _ => &[],
         }
@@ -160,6 +167,8 @@ pub struct FrameFacts {
     pub planar_reflection: bool,
     /// `RenderLayer::World2D` 桶的 draw 数。
     pub world_2d_draws: usize,
+    /// `RenderLayer::WorldUI` 桶的 draw 数（G09 动态 UI 世界层）。
+    pub world_ui_draws: usize,
     /// `RenderLayer::Overlay2D` 桶的 draw 数。
     pub overlay_2d_draws: usize,
     /// `RenderLayer::ScreenUI` 桶的 draw 数。
@@ -219,7 +228,7 @@ impl RenderPlan {
         if facts.tonemap {
             passes.push(RenderPass::Tonemap);
         }
-        if facts.world_2d_draws + facts.overlay_2d_draws > 0 {
+        if facts.world_2d_draws + facts.world_ui_draws + facts.overlay_2d_draws > 0 {
             passes.push(RenderPass::Legacy2DOverlay);
         }
         if facts.screen_ui_draws > 0 {
@@ -315,6 +324,7 @@ mod tests {
             tonemap: true,
             planar_reflection: true,
             world_2d_draws: 2,
+            world_ui_draws: 1,
             overlay_2d_draws: 1,
             screen_ui_draws: 3,
             vector_text: true,
@@ -504,19 +514,33 @@ mod tests {
         assert_eq!(ui_only.passes(), [RenderPass::ScreenUI]);
         assert_eq!(
             RenderPass::Legacy2DOverlay.overlay_layers(),
-            [RenderLayer::World2D, RenderLayer::Overlay2D]
+            [
+                RenderLayer::World2D,
+                RenderLayer::WorldUI,
+                RenderLayer::Overlay2D
+            ]
         );
         assert_eq!(
             RenderPass::ScreenUI.overlay_layers(),
             [RenderLayer::ScreenUI]
         );
         assert!(RenderPass::Shadow.overlay_layers().is_empty());
+
+        // ④ G09：只有 WorldUI 桶也必须跑 Legacy2DOverlay（不新增通道），
+        //    且通道数仍是 12 条、计划恒为规范顺序。
+        let world_ui_only = RenderPlan::for_frame(FrameFacts {
+            world_ui_draws: 1,
+            ..FrameFacts::default()
+        });
+        assert_eq!(world_ui_only.passes(), [RenderPass::Legacy2DOverlay]);
+        assert!(world_ui_only.is_canonical());
+        assert_eq!(RenderPass::ALL.len(), 12, "G09 不得新增渲染通道");
     }
 
     /// 计划恒为规范顺序：把 bool 事实穷举一遍，`is_canonical` 必须无例外成立。
     #[test]
     fn every_fact_combination_yields_a_canonical_plan() {
-        for bits in 0u32..(1 << 10) {
+        for bits in 0u32..(1 << 11) {
             let facts = FrameFacts {
                 clear: bits & 1 != 0,
                 has_3d_draws: bits & 2 != 0,
@@ -524,6 +548,7 @@ mod tests {
                 world_sprite_opaque_segment: bits & 8 != 0,
                 world_sprite_shared_depth: bits & 16 != 0,
                 world_2d_draws: usize::from(bits & 32 != 0),
+                world_ui_draws: usize::from(bits & 1024 != 0),
                 overlay_2d_draws: 0,
                 screen_ui_draws: 0,
                 vector_text: false,

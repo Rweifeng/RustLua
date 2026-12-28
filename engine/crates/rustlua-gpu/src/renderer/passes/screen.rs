@@ -70,11 +70,11 @@ impl Renderer {
             }
         }
         // docs/54 §8-⑤：2D 叠加通道按 `RenderLayer` **分桶**后绘制
-        // （World2D → Overlay2D → ScreenUI）。宿主本来就按这个顺序产出顶点，因此像素与
-        // "照缓冲顺序画"逐字节一致；但层的先后从此由渲染器保证——HUD 不会再被一段插到它
-        // 后面的调试线盖住，而这类错序类型检查抓不到。
+        // （World2D → WorldUI → Overlay2D → ScreenUI；G09 起为四层）。宿主本来就按这个顺序
+        // 产出顶点，因此像素与"照缓冲顺序画"逐字节一致；但层的先后从此由渲染器保证——HUD
+        // 不会再被一段插到它后面的调试线盖住，而这类错序类型检查抓不到。
         //
-        // docs/54 §4.3：`Legacy2DOverlay`（World2D + Overlay2D 两个桶）与 `ScreenUI` 是计划里
+        // docs/54 §4.3：`Legacy2DOverlay`（World2D + WorldUI + Overlay2D 三个桶）与 `ScreenUI` 是计划里
         // 两条**独立通道**，因此这里按通道分桶；两者共用一次 `begin_render_pass`（同一条管线，
         // 拆成两个 pass 只多 CPU 开销、不写像素）。
         //

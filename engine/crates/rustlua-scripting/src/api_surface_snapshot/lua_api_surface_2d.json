@@ -507,6 +507,7 @@
         "panel",
         "panel_get",
         "progress",
+        "render_layer",
         "rich_text",
         "scene_text_visible",
         "scroll_by",

@@ -70,6 +70,9 @@ fn main() {
         for draw in &mesh.draws {
             match draw.render_layer {
                 rustlua_render::layer::RenderLayer::World2D => counts.0 += 1,
+                // G09：WorldUI 与 Overlay2D 同属 Legacy2DOverlay 通道，计入叠加档；
+                // 默认没有 draw 落进这个桶，因此既有读数不变。
+                rustlua_render::layer::RenderLayer::WorldUI => counts.1 += 1,
                 rustlua_render::layer::RenderLayer::Overlay2D => counts.1 += 1,
                 rustlua_render::layer::RenderLayer::ScreenUI => counts.2 += 1,
             }

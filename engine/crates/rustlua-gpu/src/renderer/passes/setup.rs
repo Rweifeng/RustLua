@@ -312,6 +312,7 @@ impl Renderer {
             world_sprite_shared_depth: world_view.is_some_and(|world| world.shared_depth),
             gpu_particles: particles_active && world_view.is_some(),
             world_2d_draws: count_layer_draws(mesh, RenderLayer::World2D),
+            world_ui_draws: count_layer_draws(mesh, RenderLayer::WorldUI),
             overlay_2d_draws: count_layer_draws(mesh, RenderLayer::Overlay2D),
             screen_ui_draws: count_layer_draws(mesh, RenderLayer::ScreenUI),
             vector_text: !mesh.vector_vertices.is_empty() && self.storage_capable,
