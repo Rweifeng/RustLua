@@ -1,5 +1,7 @@
 # RustLua
 
+> **项目定位**：AI 驱动开发的游戏引擎——① AI 驱动完善引擎底座；② 编辑器中由 AI 驱动实现从 0 到 1 的游戏内容生产。两条主线以可证伪探针与确定性质量门闭环，详见 [docs/92](docs/92-AI驱动开发定位与两条主线.md)。
+
 Rust 写的游戏引擎 + Lua 玩法脚本运行时，配套一个可视化编辑器、一个资源打包器（assetc）、
 一个 Windows 桌面 / Android 游戏运行器，以及引擎 API 活文档（`examples/game_api`）。
 
@@ -139,7 +141,7 @@ advisory DB，默认不进全量门；用 `verify.ps1 -Security` 或 CI 的 `sec
   补丁历史原型把 1000 次字段编辑的保留内存从约 398 MB 降到 216 KB（比值 0.054%，且撤销/重做等价）。
 - **示例工程 `game_api` 重建**（[docs/59](docs/59-示例工程game_api与API覆盖率门.md)、
   [docs/74](docs/74-game_api演示工程2.0.md) → [docs/81](docs/81-game_api-3.0-能力图谱.md)）：
-**53 个模块表 / 478 个 Lua 函数**（这个数由 `scripts/docgen/gen-lua-api-docs.js --check`、
+**53 个模块表 / 485 个 Lua 函数**（这个数由 `scripts/docgen/gen-lua-api-docs.js --check`、
   `scripts/verify/check-doc-claims.mjs` 与覆盖率门自动守，不靠人记；1.3 版核对时把 README 里过期的
   40/270 改正，2026-10-27 又把 283 校正为 313，2026-10-28 随 `nav` 模块校正为 319，
   2026-10-29 随 `net.now()` 校正为 328）/ 38 个运行时组件全部有演示；引擎新增一个

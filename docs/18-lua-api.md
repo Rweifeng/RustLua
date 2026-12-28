@@ -108,9 +108,12 @@ end
 | `map` | `go(name,x,y)` / `enter(name,x,y)` / `current` / `spawn` / `set_spawn` / `schema(name,spec)` / `state(name[,value])` / `state_clear([name])` | 带出生点切图、当前图查询、分地图 blob 持久化；`schema` 注册分地图状态的轻量结构校验器，`schema(name,nil)` 清除；`state(name,value)` 写入前校验，错误定位到地图名与字段；`state_clear(name)` 删除单张地图状态、`state_clear()` 删除全部 `__mapstate:*`，均返回删除条数（开新游戏用） | 服务（持久化） |
 | `shop` | `set_catalog` / `price` | 商店目录与价格服务（M16-10）。`set_catalog(name,spec)` 注册目录（`{item_id:{buy,sell}}`），`price(name,item_id)` 返回 `{buy,sell}` 或 nil；买卖交易与资金在 Lua 玩法层完成 | 规则（体裁默认目录） |
 | `ui` | `panel/image/grid/grid_cell/grid_clear/grid_hit/tooltip/modal/modal_show/modal_hide/clear/drag_begin/drag_end/drag_active/drag_cancel` | 运行时动态面板、图片、背包网格、tooltip、模态层与拖拽回调 | 表现层 |
-| `ui` | `panel_get(id)` | 读回 `ui.panel` 建的动态面板：`{x,y,width,height,r,g,b,a,visible}`；不存在返回 `nil`（M22，UI 动画/可见性的 headless 断言用） | 表现层 |
-| `ui` | `image_get(id)` | 读回 `ui.image` 建的动态图片：`{x,y,width,height,texture,r,g,b}`；不存在返回 `nil`（M29，与 `panel_get` 同构——让"画出来的东西"可以被 headless 直接断言，例如资源条宽度 = 真实数值比例、天气图标是晴还是雨） | 表现层 |
-| `ui` | `text_get(id)` | 读回 `ui.text_at` 建的动态文本：`{text,x,y,scale,size,visible}`；不存在返回 `nil`。`size` 是**渲染用的像素字号**（`ui.text_at` 给了 `font_size` 就是它，否则按 `scale × 12` 折算，与渲染口径一致）。用途：headless 验收读回"真正画出来的那串字"（M30 的排版审计就是逐条量它的宽度） | 表现层 |
+| `ui` | `anchor(id, ax, ay [, dx [, dy [, space]]])` | 给同 id 动态 UI 元素设置归一化视口锚点（`0..=1`）与偏移，使界面随分辨率缩放仍贴边/居中不错位（G04，[M92-11](../tasks/plan/M92-11-动态UI三件套探针.md)）；`space` 默认 `"canvas"`（位置/尺寸按 `viewport/reference` 缩放），也可 `"screen"`；返回是否找到元素，非法参数报 `api_error` | 表现层 |
+| `ui` | `layer(id, layer [, order])` | 给同 id 动态 UI 元素设置 `RenderLayer::ScreenUI` 桶内的显式绘制子序（G06，[M92-11](../tasks/plan/M92-11-动态UI三件套探针.md)）；`layer` 越大越后画，同层先按旧五类顺序（panel → image → grid → bar → text）再按 `order`、id 字典序；不新增 pass、不改 `RenderPlan` 规范顺序；返回是否找到元素 | 表现层 |
+| `ui` | `text_at(id, x, y, text [, scale [, font_size [, align]]])` | 第 7 参可选 `"left"`（默认）/ `"center"` / `"right"`（G05）：Rust 侧用与渲染同一条后端判定路径的 measure 平移字形起点，数值右对齐/标题居中无需脚本每帧手算 x；非法 `align` 报 `api_error` | 表现层 |
+| `ui` | `panel_get(id)` | 读回 `ui.panel` 建的动态面板：`{x,y,width,height,r,g,b,a,visible,anchor_x,anchor_y,space,layer,order}`；不存在返回 `nil`（M22，UI 动画/可见性的 headless 断言用） | 表现层 |
+| `ui` | `image_get(id)` | 读回 `ui.image` 建的动态图片：`{x,y,width,height,texture,r,g,b,nine_slice,anchor_x,anchor_y,space,layer,order}`；不存在返回 `nil`（M29，与 `panel_get` 同构——让"画出来的东西"可以被 headless 直接断言，例如资源条宽度 = 真实数值比例、天气图标是晴还是雨） | 表现层 |
+| `ui` | `text_get(id)` | 读回 `ui.text_at` 建的动态文本：`{text,x,y,scale,size,visible,align,anchor_x,anchor_y,space,layer,order}`；不存在返回 `nil`。`size` 是**渲染用的像素字号**（`ui.text_at` 给了 `font_size` 就是它，否则按 `scale × 12` 折算，与渲染口径一致）。用途：headless 验收读回"真正画出来的那串字"（M30 的排版审计就是逐条量它的宽度） | 表现层 |
 | `ui` | `measure_text(text, size)` | **与渲染同口径**的文字度量：`{width, height, lines, glyphs, missing, missing_count}`。同一个工程字体、同一套 advance 与字间距（`TextStyle::default().spacing = 1.0`，即每个字符后加 1px），只做度量不做光栅化，因此 headless 也能用、且很便宜。`missing` 是字体**没有字形**的字符（例如 emoji），直接用于"缺字/豆腐块"检查；`size` 必须为正数，否则报 Lua 错误。用途：中文排版按真实字宽裁剪/换行，而不是按字数估宽（`examples/game_jhyt` 的 `ui/text_fit.lua` + `ui/ui_text.lua`，验收 `jhyt_m30_cjk_text`） | 表现层 |
 
 | `render` | `set_fog/.../set_exposure/set_ripple` | 运行期雾/云/闪电/水体/画质/地面积雪湿润/曝光/涟漪/剖切封口深度：`set_exposure(-4..=4)`、`set_ripple(x,z)`、`set_post_fx(vignette,grain)`、`set_clip_cap(depth 米，0..=128，0 = 关档)`（P3-R210，配合会话裁剪平面 `camera.set_clip_plane`）、`set_clip_cap_both_sides(bool)`（P3-R211：让封口也吃到单面网格，只在真挂了裁剪平面的帧生效，非布尔值返回 `(false, 原因)`，不调就用宿主启动档）、`stats()`；其余同前，宿主每帧应用，非法值返回 `(false, 原因)`。 |
@@ -326,6 +329,7 @@ enabled=true;sorting_layer=default;order=0`。`.spine` 清单引用 `.skel` 骨�
 
 | 调用 | 说明 |
 | --- | --- |
+| `spine.set_data(id, path)` | 运行期替换骨骼资源（G01）：`path` 是相对工程根的 `.spine` 清单；与 `.scene` 装配同源，保留 `animation/skin/speed/scale/z/looped/enabled/sorting_layer/order`，失败抛 `api_error` 且不改动旧骨骼 |
 | `spine.set_animation(id, name [, looped])` | 切动画；`loop` 缺省 `true`，空串停播。动画名不存在**报错**，不静默回退 |
 | `spine.get_animation(id)` | 当前动画名（未设置过为空串） |
 | `spine.list(id)` | 骨架里全部动画名（由 `.skel` 决定） |
@@ -337,8 +341,9 @@ enabled=true;sorting_layer=default;order=0`。`.spine` 清单引用 `.skel` 骨�
 | `spine.snapshot(id, w, h, path)` | 把当前姿态**软栅格化**成一张 PNG（CPU，不走 GPU），返回写出的绝对路径。给动态 UI 当普通图片用（头像/卡面/界面里的角色），适合离线烘焙与低频刷新 |
 | `spine.snapshot_frames(id, w, h, dir, frames, dt, prefix)` | 逐帧 `advance(dt)` 后各烤一张，返回路径数组；**会推进实体的动画时间**。用于把一段动作烤成序列帧 |
 
-> 烘焙接口（`snapshot*`）是"角色进 UI"的出口：动态 UI 整层画在世界 Sprite 之上、运行期又换不了
-> 骨骼，烤成贴图后角色才能自由叠在任意 UI 层（生产缺口 G03/G09/G10，登记见 `tasks/done/M85-04`）。
+> 烘焙接口（`snapshot*`）是"角色进 UI"的出口：动态 UI 整层画在世界 Sprite 之上，烤成贴图后
+> 角色才能自由叠在任意 UI 层（生产缺口 G03/G09/G10，登记见 `tasks/done/M85-04`）；
+> 运行期换骨骼已由 `spine.set_data` 关闭（G01，见 [M92-10](../tasks/plan/M92-10-G01-spine-set-data探针.md)）。
 > 边界：clipping 在导入期已被拒绝；图集页需能从工程根读盘；每帧一次全量 CPU 光栅化，**不适合 60fps 实时**。
 
 事件项形状：`{ entity, kind, name, animation }`。P1 只产 `kind == "start"`（切换动画时，
