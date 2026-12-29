@@ -30,6 +30,7 @@ mod cutaway_cap;
 mod depth_and_frame_views;
 mod depth_sort;
 mod effect_overlay;
+mod g12_depth_ui_probe;
 mod gpu_pass_timings;
 mod hdr;
 mod ibl;
