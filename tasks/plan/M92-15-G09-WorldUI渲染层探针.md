@@ -41,7 +41,17 @@ G06「不新增 pass」的纪律；代价只是 `FrameFacts` 多一个事实字�
   （包含发射顺序倒序的反向对照）、Lua 层参数校验与三入口组合、示例工程覆盖门与能力图谱门。
 - **未覆盖**：`WorldUI` 与 3D 世界 Sprite 的深度遮挡（G12）；矢量文字走独立 `VectorText`
   通道，`ui.render_layer` 不作用于它；HDR / 后处理 / Web 目标下的 WorldUI 像素 golden
-  （层分桶与颜色目标无关，本轮未单独取读数）；完整总门 `verify.ps1` 未在本探针内重跑。
+  （层分桶与颜色目标无关，本轮未单独取读数）。
+- **完整总门（2026-12-29 重跑）**：`verify.ps1 -TreeQuietSeconds 0` 在 HEAD `650a1069` 上收口为
+  `verify_result verdict=pass exit=0 mode=full steps=53 quick_skipped=0 blocked_lines=2 duration_s=7464`
+  （日志 [verify-20261229-150347.log](../../artifacts/logs/quality/verify-20261229-150347.log)；
+  `blocked_lines=2` 为既有 Android 硬件证据登记与 `git_hooks_skipped reason=missing_sh`）。
+  首轮在 `Crate public Rust surface` 判红：`engine items=3387 baseline=3386 added=1`，新增项正是本探针的
+  `method|engine::host::SceneDraw::world_ui`（与既有 `screen_ui()` / `overlay()` 同模式的公开构造器，
+  属有意新增公开 API），系基线（12-24 生成）早于 G09 漏登。按脚本提示 `--update` 重生成本地基线
+  （`engine 3386→3387`，`rustlua_gpu` 维持 1610，因 `baselines/` 不入库仅本地生效），复跑两项
+  `pub_surface_ok`；同轮 `gpu_suite_ok mode=single-thread require_gpu=1`（`344 passed; 0 failed`，
+  3876.94 s）、工作区测试 0 failed。
 
 ## 4. 实施清单
 
