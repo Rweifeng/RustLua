@@ -41,6 +41,9 @@ local function clear_world(st)
     ui.clear("r_player_tag")
     ui.clear("r_hazard_0")
     ui.clear("r_hazard_1")
+    for i = 1, #st.enemies do ui.clear("r_enemy_" .. i) end
+    ui.clear("r_hud_cp")
+    for i = 1, #st.checkpoints do ui.clear("r_cp_" .. i) end
 end
 
 local function paint()
@@ -76,6 +79,22 @@ local function paint()
     if hx2 > -60 and hx2 < VIEW_W + 60 then
         ui.panel("r_hazard_1", hx2, 640.0, 55.0, 44.0, 0.92, 0.28, 0.32, 0.95)
         ui.layer("r_hazard_1", 1, 20)
+    end
+    for i, e in ipairs(st.enemies) do
+        local ex = screen_x(e.x, cam_x)
+        if ex > -40 and ex < VIEW_W + 40 then
+            ui.panel("r_enemy_" .. i, ex, e.y, e.w, e.h, 0.94, 0.42, 0.24, 1.0)
+            ui.layer("r_enemy_" .. i, 2, i + 40)
+        end
+    end
+    for i, c in ipairs(st.checkpoints) do
+        local cx = screen_x(c.x, cam_x)
+        if cx > -40 and cx < VIEW_W + 40 then
+            local active = i <= st.checkpoint
+            ui.panel("r_cp_" .. i, cx, c.y - 60.0, 6.0, 60.0,
+                active and 0.28 or 0.72, active and 0.86 or 0.62, active and 0.52 or 0.36, 1.0)
+            ui.layer("r_cp_" .. i, 1, i + 50)
+        end
     end
     local gx = screen_x(1760.0, cam_x)
     if gx > -60 and gx < VIEW_W + 60 then
@@ -116,7 +135,10 @@ local function paint()
         string.format("HP %d   DEATHS %d", st.hp, st.deaths), 1.0, 22, "right")
     ui.layer("r_hud_hp", HUD_ORDER, 3)
     ui.render_layer("r_hud_hp", "screen_ui")
-    local hint = "A/D OR ARROWS TO MOVE  -  SPACE TO JUMP  -  R TO RESTART"
+    ui.text_at("r_hud_cp", 640.0, 128.0,
+        string.format("CHECKPOINT %d/2   AIR JUMPS %d", st.checkpoint, st.air_jump_count), 1.0, 18, "center")
+    ui.layer("r_hud_cp", HUD_ORDER, 5)
+    local hint = "A/D OR ARROWS TO MOVE  -  SPACE/DOUBLE JUMP  -  R TO RESTART"
     if st.phase == "won" then hint = "GOAL REACHED! PRESS R TO RESTART"
     elseif st.phase == "lost" then hint = "OUT OF HP! PRESS R TO RESTART" end
     ui.text_at("r_hud_hint", 640.0, 686.0, hint, 1.0, 18, "center")
@@ -161,6 +183,7 @@ function M.on_destroy()
     clear_world(core.snapshot())
     for _, id in ipairs({
         "r_hud_title", "r_hud_score", "r_hud_hp", "r_hud_progress", "r_hud_hint",
+        "r_hud_cp",
     }) do
         ui.clear(id)
     end

@@ -62,3 +62,12 @@
 {"ts":1798512511,"purpose":"M92-16 runner unattended 0-to-1 production","tool":"open_scene","tier":"T3","full_access":false,"decision":"allow","args_bytes":30,"args_hash":"acf1cc3dd28761de"}
 {"ts":1798512511,"purpose":"M92-16 runner unattended 0-to-1 production","tool":"set_play_state","tier":"T3","full_access":false,"decision":"deny","args_bytes":18,"args_hash":"a78a0d6507deab29"}
 {"ts":1798512546,"purpose":"M92-16 runner unattended 0-to-1 production","tool":"open_scene","tier":"T3","full_access":false,"decision":"allow","args_bytes":30,"args_hash":"acf1cc3dd28761de"}
+{"ts":1798515738,"purpose":"M92-17 runner incremental gameplay iteration over existing project","tool":"open_scene","tier":"T3","full_access":false,"decision":"allow","args_bytes":30,"args_hash":"acf1cc3dd28761de"}
+{"ts":1798515739,"purpose":"M92-17 runner incremental gameplay iteration over existing project","tool":"write_lua_script","tier":"T2","full_access":false,"decision":"allow","args_bytes":73,"args_hash":"11a7a05e746e1c99"}
+{"ts":1798515739,"purpose":"M92-17 runner incremental gameplay iteration over existing project","tool":"write_lua_script","tier":"T2","full_access":false,"decision":"deny","args_bytes":49,"args_hash":"2de6fae913f689ed"}
+{"ts":1798515739,"purpose":"M92-17 runner incremental gameplay iteration over existing project","tool":"write_lua_script","tier":"T2","full_access":false,"decision":"allow","args_bytes":18034,"args_hash":"00c8b1f853656735"}
+{"ts":1798515739,"purpose":"M92-17 runner incremental gameplay iteration over existing project","tool":"write_lua_script","tier":"T2","full_access":false,"decision":"allow","args_bytes":6927,"args_hash":"af69f36fee5c7421"}
+{"ts":1798515749,"purpose":"M92-17 runner incremental gameplay iteration over existing project","tool":"write_lua_script","tier":"T2","full_access":false,"decision":"allow","args_bytes":20025,"args_hash":"46f5601ada991505"}
+{"ts":1798515749,"purpose":"M92-17 runner incremental gameplay iteration over existing project","tool":"write_lua_script","tier":"T2","full_access":false,"decision":"allow","args_bytes":7654,"args_hash":"350f585164848591"}
+{"ts":1798515760,"purpose":"M92-17 runner incremental gameplay iteration over existing project","tool":"set_play_state","tier":"T3","full_access":false,"decision":"deny","args_bytes":18,"args_hash":"a78a0d6507deab29"}
+{"ts":1798515792,"purpose":"M92-17 runner incremental gameplay iteration over existing project","tool":"open_scene","tier":"T3","full_access":false,"decision":"allow","args_bytes":30,"args_hash":"acf1cc3dd28761de"}

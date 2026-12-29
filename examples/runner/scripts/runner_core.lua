@@ -10,6 +10,8 @@ local JUMP_SPEED, COYOTE_MAX, BUFFER_MAX = 540.0, 0.10, 0.12
 local PW, PH = 26.0, 34.0
 local START_X, START_Y, GOAL_X = 90.0, 400.0, 1760.0
 local MAX_HP, STAR_BONUS, GOAL_BONUS = 3, 100, 500
+local MAX_AIR_JUMPS = 1
+local AIR_JUMP_SPEED = 500.0
 
 local platforms = {
     { x = 0,    y = 520, w = 420, h = 28, kind = "solid" },
@@ -30,9 +32,16 @@ local hazards = {
     { x = 970, y = 640, w = 55, h = 44 },
 }
 
+local enemies = {
+    { x = 760, y = 372, w = 24, h = 24, base_x = 760, amp = 70, speed = 1.3, phase = 0.0 },
+    { x = 1320, y = 452, w = 24, h = 24, base_x = 1320, amp = 60, speed = 1.7, phase = 2.0 },
+}
+local checkpoints = { { x = 700, y = 400 }, { x = 1250, y = 480 } }
 local player = {}
 local input = { left = false, right = false, jump = false }
 local clock, hp, score, stars_got, deaths, jumps, steps, phase = 0, MAX_HP, 0, 0, 0, 0, 0, "playing"
+local air_jumps, air_jump_count, enemy_hits, prev_jump = MAX_AIR_JUMPS, 0, 0, false
+local checkpoint, checkpoint_hits = 0, 0
 local carrier = nil
 
 local function aabb(ax, ay, aw, ah, bx, by, bw, bh)
@@ -40,17 +49,23 @@ local function aabb(ax, ay, aw, ah, bx, by, bw, bh)
 end
 
 local function respawn()
-    player.x, player.y = START_X, START_Y
+    local cp = checkpoint > 0 and checkpoints[checkpoint] or nil
+    player.x, player.y = cp and cp.x or START_X, cp and (cp.y - PH - 4.0) or START_Y
     player.vx, player.vy = 0.0, 0.0
     player.on_ground = false
     player.coyote, player.jump_buf = 0.0, 0.0
     player.face = 1
+    air_jumps = MAX_AIR_JUMPS
+    prev_jump = false
     carrier = nil
 end
 
 function M.reset()
     clock, hp, score, stars_got, deaths, jumps, steps, phase = 0, MAX_HP, 0, 0, 0, 0, 0, "playing"
     input.left, input.right, input.jump = false, false, false
+    air_jumps, air_jump_count, enemy_hits, prev_jump = MAX_AIR_JUMPS, 0, 0, false
+    for _, e in ipairs(enemies) do e.x = e.base_x end
+    checkpoint, checkpoint_hits = 0, 0
     for _, p in ipairs(platforms) do
         p.dy = 0.0
         if p.kind == "moving" then p.y = p.base_y + p.amp * math.sin(p.phase) else p.y = p.base_y or p.y end
@@ -101,7 +116,15 @@ function M.step(dt)
         player.coyote = 0.0
         player.jump_buf = 0.0
         jumps = jumps + 1
+    -- R1 二段跳：仅在未发生地面/土狼跳时由跳跃沿触发，按住跳不连续消耗空中跳。
+    elseif input.jump and not prev_jump and player.coyote <= 0.0 and air_jumps > 0.0 then
+        player.vy = -AIR_JUMP_SPEED
+        air_jumps = air_jumps - 1
+        air_jump_count = air_jump_count + 1
+        jumps = jumps + 1
+        player.jump_buf = 0.0
     end
+    prev_jump = input.jump and true or false
 
     player.vy = math.min(MAX_FALL, player.vy + GRAVITY * dt)
 
@@ -128,10 +151,15 @@ function M.step(dt)
             player.vy = 0.0
             player.on_ground = true
             if p.kind == "moving" then carrier = p end
+            air_jumps = MAX_AIR_JUMPS
         end
     end
 
-    -- 星星收集。
+    -- 星星收集。    -- R1 巡逻敌人先走一步：位置仅由 clock 决定，回放确定。
+    for _, e in ipairs(enemies) do
+        e.x = e.base_x + e.amp * math.sin(clock * e.speed + e.phase)
+    end
+
     for _, s in ipairs(stars) do
         if not s.got and aabb(player.x, player.y, PW, PH, s.x - 12, s.y - 12, 24, 24) then
             s.got = true
@@ -140,10 +168,24 @@ function M.step(dt)
         end
     end
 
-    -- 危险区 / 坠落出界。
+    -- 危险区 / 坠落出界。    -- R2 检查点：按关卡顺序激活，不回退。
+    for i, c in ipairs(checkpoints) do
+        if i > checkpoint and aabb(player.x, player.y, PW, PH, c.x - 18, c.y - 60, 36, 60) then
+            checkpoint = i
+            checkpoint_hits = checkpoint_hits + 1
+        end
+    end
+
     local hit = (player.y + PH > VIEW_H + 60.0)
     for _, h in ipairs(hazards) do
         if aabb(player.x, player.y, PW, PH, h.x, h.y, h.w, h.h) then hit = true end
+    end
+    -- R1 巡逻敌人碰撞：复用危险区扣血重生路径并单独计数。
+    for _, e in ipairs(enemies) do
+        if not hit and aabb(player.x, player.y, PW, PH, e.x, e.y, e.w, e.h) then
+            hit = true
+            enemy_hits = enemy_hits + 1
+        end
     end
     if hit then
         hp = hp - 1
@@ -169,7 +211,9 @@ function M.snapshot()
     for _, p in ipairs(platforms) do
         plist[#plist + 1] = { x = p.x, y = p.y, w = p.w, h = p.h, kind = p.kind }
     end
-    local slist = {}
+    local slist = {}    local elist = {}
+    for _, e in ipairs(enemies) do elist[#elist + 1] = { x = e.x, y = e.y, w = e.w, h = e.h, base_x = e.base_x } end
+
     for i, s in ipairs(stars) do slist[i] = { x = s.x, y = s.y, got = s.got } end
     return {
         phase = phase, hp = hp, score = score, stars_got = stars_got,
@@ -178,7 +222,9 @@ function M.snapshot()
             x = player.x, y = player.y, vx = player.vx, vy = player.vy,
             on_ground = player.on_ground, face = player.face,
         },
-        platforms = plist, stars = slist,
+        air_jumps = air_jumps, air_jump_count = air_jump_count, enemy_hits = enemy_hits,
+        enemies = elist,         checkpoints = checkpoints, checkpoint = checkpoint, checkpoint_hits = checkpoint_hits,
+                platforms = plist, stars = slist,
     }
 end
 
@@ -359,6 +405,79 @@ function M.self_test()
         and approx(long_a.player.y, long_b.player.y, 1e-9), "长序列玩家回放一致")
     check(long_a.score == long_b.score and long_a.stars_got == long_b.stars_got, "长序列计分回放一致")
     check(long_a.hp == long_b.hp and long_a.deaths == long_b.deaths, "长序列死亡回放一致")
+
+    -- ⑬ R1 二段跳：地面起跳不消耗空中跳；空中按跳跃沿消耗一次；落地后重置。
+    M.reset()
+    M._advance(60)
+    local ground_y = M.snapshot().player.y
+    M.set_input(false, false, true)
+    M.step(1.0 / 60.0)
+    st = M.snapshot()
+    check(st.jumps == 1 and st.air_jump_count == 0 and st.air_jumps == MAX_AIR_JUMPS, "R1 地面跳不消耗空中跳")
+    M._advance(18, false, false, false)
+    st = M.snapshot()
+    check(not st.player.on_ground and st.player.y < ground_y - 60.0, "R1 已离地且土狼时间耗尽")
+    M.set_input(false, false, true)
+    M.step(1.0 / 60.0)
+    st = M.snapshot()
+    check(st.jumps == 2 and st.air_jump_count == 1 and st.air_jumps == 0, "R1 二段跳消耗空中跳")
+    check(st.player.vy < -450.0, "R1 二段跳向上初速度")
+    M._advance(2, false, false, false)
+    M.set_input(false, false, true)
+    M.step(1.0 / 60.0)
+    check(M.snapshot().air_jump_count == 1, "R1 空中跳上限为 1")
+    M._advance(90)
+    st = M.snapshot()
+    check(st.player.on_ground and st.air_jumps == MAX_AIR_JUMPS, "R1 落地重置空中跳")
+
+    -- ⑭ R1 巡逻敌人：轨迹确定、碰撞扣血重生并计数。
+    M.reset()
+    M._advance(60)
+    st = M.snapshot()
+    check(#st.enemies == 2, "R1 敌人数量")
+    check(not approx(st.enemies[1].x, st.enemies[1].base_x, 1.0), "R1 敌人已巡逻位移")
+    local e_snap_a = st
+    M.reset()
+    M._advance(60)
+    local e_snap_b = M.snapshot()
+    check(approx(e_snap_a.enemies[1].x, e_snap_b.enemies[1].x, 1e-9), "R1 敌人回放确定")
+    local h = e_snap_b.enemies[1]
+    M._set_for_test(h.x + 4.0, h.y + 4.0, 0.0, 0.0, false)
+    M.step(1.0 / 60.0)
+    st = M.snapshot()
+    check(st.hp == MAX_HP - 1 and st.deaths == 1 and st.enemy_hits == 1, "R1 敌人碰撞扣血与计数")
+    check(approx(st.player.x, START_X) and approx(st.player.y, START_Y), "R1 敌人碰撞重生回起点")
+
+    -- ⑮ R2 检查点：到达后激活，死亡重生到最近检查点；未激活仍回起点。
+    M.reset()
+    M._advance(60)
+    check(M.snapshot().checkpoint == 0, "R2 初始无检查点")
+    local cp1 = M.snapshot().checkpoints[1]
+    M._set_for_test(cp1.x - PW / 2, cp1.y - PH - 10.0, 0.0, 0.0, false)
+    M.step(1.0 / 60.0)
+    st = M.snapshot()
+    check(st.checkpoint == 1 and st.checkpoint_hits == 1, "R2 检查点激活")
+    M._set_for_test(440.0, 650.0, 0.0, 0.0, false)
+    M.step(1.0 / 60.0)
+    st = M.snapshot()
+    check(st.hp == MAX_HP - 1 and st.deaths == 1, "R2 检查点后死亡扣血")
+    check(approx(st.player.x, cp1.x) and not approx(st.player.x, START_X, 10.0), "R2 重生到最近检查点")
+    M.reset()
+    st = M.snapshot()
+    check(st.checkpoint == 0 and st.checkpoint_hits == 0, "R2 重开清空检查点")
+    for i = 1, 240 do
+        M.set_input(false, (i % 90) < 45, (i % 40) == 1)
+        M.step(1.0 / 60.0)
+    end
+    local cp_a = M.snapshot()
+    M.reset()
+    for i = 1, 240 do
+        M.set_input(false, (i % 90) < 45, (i % 40) == 1)
+        M.step(1.0 / 60.0)
+    end
+    local cp_b = M.snapshot()
+    check(cp_a.checkpoint == cp_b.checkpoint and cp_a.checkpoint_hits == cp_b.checkpoint_hits,
+        "R2 检查点回放确定")
 
     if failed > 0 then
         return string.format("FAILED checks=%d failed=%d labels=%s", checked, failed, table.concat(failed_labels, ";"))
