@@ -99,6 +99,7 @@ fn quad_mesh(key: &str, uv_scale: f32) -> rustlua_render::frame::SceneMesh {
         uv: [u, v],
         color: [1.0; 4],
         sdf: 0,
+        depth: 0.0,
     };
     rustlua_render::frame::SceneMesh {
         spines: rustlua_render::spine_mesh::SpineMesh::default(),

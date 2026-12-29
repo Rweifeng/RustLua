@@ -6,9 +6,12 @@ struct VertexOutput {
 };
 @group(0) @binding(0) var tex: texture_2d<f32>;
 @group(0) @binding(1) var samp: sampler;
-@vertex fn vs_main(@location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>, @location(3) sdf: u32) -> VertexOutput {
+// G12 P2 原型（候选 B 的布局面）：@location(4) 是 NDC 深度。默认 0.0（最近），
+// 在 LessEqual 深度测试下恒通过，因此既有 2D/UI 画面逐字不变；只有显式挂深度附件的
+// 探针档才让非 0 值参与逐像素遮挡。管线无深度附件时该 z 不参与任何测试。
+@vertex fn vs_main(@location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>, @location(3) sdf: u32, @location(4) depth: f32) -> VertexOutput {
     var out: VertexOutput;
-    out.position = vec4<f32>(position, 0.0, 1.0);
+    out.position = vec4<f32>(position, depth, 1.0);
     out.uv = uv;
     out.color = color;
     out.sdf = sdf;

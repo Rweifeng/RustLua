@@ -1071,6 +1071,15 @@ pub struct Renderer {
     sdf_sampler: wgpu::Sampler,
     /// Pipeline for SDF text draws (Linear sampling + SDF shader branch).
     pipeline_sdf: wgpu::RenderPipeline,
+    /// G12 P2 原型（候选 B）：带 `Depth32Float`/`LessEqual`、`depth_write_enabled=false`
+    /// 深度状态的 2D 管线变体，与 [`Self::depth_view`] 同源。默认不用。
+    pipeline_depth: wgpu::RenderPipeline,
+    /// 同上，SDF 文本变体。
+    pipeline_sdf_depth: wgpu::RenderPipeline,
+    /// G12 P2 原型运行期开关：默认 `false`，`pass_screen` 不挂深度附件、用上面两条
+    /// 无深度管线；`true` 时挂 [`Self::depth_view`] 并切两条带深度管线。
+    /// 仅供 `renderer::tests::g12_b_prototype_perf` 取证，不进宿主生产路径。
+    g12_depth_ui_probe: bool,
     vector_pipeline: wgpu::RenderPipeline,
     vector_bind_group_layout: wgpu::BindGroupLayout,
     vector_vertex_buffer: wgpu::Buffer,

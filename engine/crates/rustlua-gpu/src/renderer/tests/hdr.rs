@@ -173,6 +173,7 @@ fn right_half_ui(color: [f32; 4]) -> Vec<OverlayVertex> {
         uv: [0.5, 0.5],
         color,
         sdf: 0,
+        depth: 0.0,
     })
     .collect()
 }

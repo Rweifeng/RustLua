@@ -105,6 +105,7 @@ fn uploaded_rgba_texture_is_sampled_as_uploaded() {
         uv: [u, v],
         color: [1.0; 4],
         sdf: 0,
+        depth: 0.0,
     };
     let mesh = rustlua_render::frame::SceneMesh {
         spines: rustlua_render::spine_mesh::SpineMesh::default(),

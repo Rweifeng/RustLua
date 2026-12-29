@@ -24,6 +24,11 @@ pub struct OverlayVertex {
     pub color: [f32; 4],
     /// `1` = signed-distance-field glyph (text); shader applies smoothstep.
     pub sdf: u32,
+    /// NDC 深度（G12 P2 原型，B 候选的布局面）。默认 `0.0`（最近）⇒ 在
+    /// `LessEqual` 深度测试下恒通过，既有 2D/UI 画面逐字不变；只有显式启用
+    /// 深度附件的探针档才让非 0 值参与逐像素遮挡。见
+    /// `rustlua-gpu/src/renderer/tests/g12_b_prototype_perf.rs`。
+    pub depth: f32,
 }
 
 /// WP6 单趟化：让 2D 批处理直接把顶点写成宿主布局，省掉中间那份 `SpriteVertex`。
@@ -35,6 +40,7 @@ impl crate::sprite_batch::OverlayVertexSink for OverlayVertex {
             uv: [0.0; 2],
             color: [0.0; 4],
             sdf: 0,
+            depth: 0.0,
         }
     }
 
@@ -44,6 +50,7 @@ impl crate::sprite_batch::OverlayVertexSink for OverlayVertex {
             uv,
             color,
             sdf: 0,
+            depth: 0.0,
         }
     }
 }

@@ -42,6 +42,7 @@ fn overlay_quad(color: [f32; 4]) -> Vec<OverlayVertex> {
         uv: [0.0, 0.0],
         color,
         sdf: 0,
+        depth: 0.0,
     };
     vec![
         at(-1.0, -1.0),

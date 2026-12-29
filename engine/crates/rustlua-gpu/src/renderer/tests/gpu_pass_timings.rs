@@ -38,6 +38,7 @@ fn quad() -> Vec<OverlayVertex> {
         uv: [0.0, 0.0],
         color: [1.0; 4],
         sdf: 0,
+        depth: 0.0,
     };
     vec![
         corner(-0.9, -0.9),

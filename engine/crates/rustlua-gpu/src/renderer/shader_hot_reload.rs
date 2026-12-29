@@ -295,6 +295,9 @@ enum BuiltSlots {
     Textured {
         pipeline: wgpu::RenderPipeline,
         pipeline_sdf: wgpu::RenderPipeline,
+        /// G12 P2 原型：带深度状态的两条变体，与构造期同源重建。
+        pipeline_depth: wgpu::RenderPipeline,
+        pipeline_sdf_depth: wgpu::RenderPipeline,
     },
     VectorText {
         pipeline: wgpu::RenderPipeline,
@@ -321,9 +324,13 @@ impl BuiltSlots {
             Self::Textured {
                 pipeline,
                 pipeline_sdf,
+                pipeline_depth,
+                pipeline_sdf_depth,
             } => {
                 renderer.pipeline = pipeline;
                 renderer.pipeline_sdf = pipeline_sdf;
+                renderer.pipeline_depth = pipeline_depth;
+                renderer.pipeline_sdf_depth = pipeline_sdf_depth;
             }
             Self::VectorText { pipeline } => renderer.vector_pipeline = pipeline,
             Self::WorldSprite {
@@ -709,6 +716,7 @@ impl Renderer {
                         layout,
                         &module,
                         format,
+                        None,
                         "rustlua-textured-pipeline",
                     ),
                     pipeline_sdf: build_textured_pipeline(
@@ -716,7 +724,24 @@ impl Renderer {
                         layout,
                         &module,
                         format,
+                        None,
                         "rustlua-textured-sdf-pipeline",
+                    ),
+                    pipeline_depth: build_textured_pipeline(
+                        &self.device,
+                        layout,
+                        &module,
+                        format,
+                        Some(crate::renderer::construct::g12_depth_state()),
+                        "rustlua-textured-g12-depth-pipeline",
+                    ),
+                    pipeline_sdf_depth: build_textured_pipeline(
+                        &self.device,
+                        layout,
+                        &module,
+                        format,
+                        Some(crate::renderer::construct::g12_depth_state()),
+                        "rustlua-textured-sdf-g12-depth-pipeline",
                     ),
                 }
             }

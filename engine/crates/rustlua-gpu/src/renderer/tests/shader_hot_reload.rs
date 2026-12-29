@@ -388,6 +388,7 @@ fn ui_mesh() -> rustlua_render::frame::SceneMesh {
         uv: [u, v],
         color: [1.0; 4],
         sdf: 0,
+        depth: 0.0,
     };
     let vertices = vec![
         corner(-0.8, -0.8, 0.0, 0.0),

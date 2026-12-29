@@ -125,6 +125,7 @@ fn main() -> Result<(), String> {
                     uv: vertex.uv,
                     color: vertex.color,
                     sdf: sdf_value,
+                    depth: 0.0,
                 }));
             mesh.paths.push(FONT_ATLAS_TEXTURE_PATH.to_owned());
             mesh.draws.push(SceneDraw {
@@ -160,6 +161,7 @@ fn main() -> Result<(), String> {
                     uv: vertex.uv,
                     color: vertex.color,
                     sdf: 3,
+                    depth: 0.0,
                 }));
             mesh.paths.push(key.to_owned());
             mesh.draws.push(SceneDraw {

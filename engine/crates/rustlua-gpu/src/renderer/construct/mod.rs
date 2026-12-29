@@ -318,6 +318,8 @@ impl Renderer {
         let texture_samplers = tp.texture_samplers;
         let sdf_sampler = tp.sdf_sampler;
         let pipeline_sdf = tp.pipeline_sdf;
+        let pipeline_depth = tp.pipeline_depth;
+        let pipeline_sdf_depth = tp.pipeline_sdf_depth;
         let vector_bind_group_layout = tp.vector_bind_group_layout;
         #[cfg(not(target_arch = "wasm32"))]
         let vector_layout = tp.vector_layout;
@@ -696,6 +698,9 @@ impl Renderer {
             font_atlas_sdf_bind: None,
             sdf_sampler,
             pipeline_sdf,
+            pipeline_depth,
+            pipeline_sdf_depth,
+            g12_depth_ui_probe: false,
             vector_pipeline,
             vector_bind_group_layout,
             vector_vertex_buffer,
@@ -1228,7 +1233,10 @@ pub(super) fn module_from_preprocessed(
     })
 }
 
-/// 2D 叠层顶点布局（`OverlayVertex`：位置 2 + UV 2 + 颜色 4 + 纹理槽 u32）。
+/// 2D 叠层顶点布局（`OverlayVertex`：位置 2 + UV 2 + 颜色 4 + 纹理槽 u32 + NDC 深度 1）。
+///
+/// G12 P2 原型：`@location(4)` 对应 `OverlayVertex::depth`；`array_stride` 直接取
+/// `size_of::<OverlayVertex>()`，布局与宿主结构体不会各写一份数字而漂移。
 fn overlay_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<OverlayVertex>() as u64,
@@ -1253,6 +1261,11 @@ fn overlay_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
                 format: wgpu::VertexFormat::Uint32,
                 offset: 32,
                 shader_location: 3,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32,
+                offset: 36,
+                shader_location: 4,
             },
         ],
     }
@@ -1390,11 +1403,15 @@ fn two_d_pipeline_with_blend(
 
 /// `textured.wgsl` 的叠层管线。`pipeline` 与 `pipeline_sdf` 只差标签：SDF 与非 SDF 用的
 /// 采样器在绘制时绑定，管线本身逐字段相同。
+///
+/// G12 P2 原型：`depth` 为 `Some` 时编译带 `Depth32Float`/`LessEqual` 深度状态的变体，
+/// 供运行期开关档与 `screen.rs` 的深度附件配套；既有调用点一律传 `None`，默认路径不变。
 pub(super) fn build_textured_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
+    depth: Option<wgpu::DepthStencilState>,
     label: &str,
 ) -> wgpu::RenderPipeline {
     two_d_pipeline(
@@ -1404,8 +1421,18 @@ pub(super) fn build_textured_pipeline(
         &[overlay_vertex_layout()],
         wgpu::PrimitiveTopology::TriangleList,
         format,
-        None,
+        depth,
         label,
+    )
+}
+
+/// G12 P2 原型专用的深度状态：`DepthPass::WorldSprite` 档（`Depth32Float`、
+/// `LessEqual`、`depth_write_enabled=false`），与 `screen.rs` 挂的 `self.depth_view` 同源。
+/// 集中在构造模块导出，避免 `depth_stencil_state` 的可见性扩散到父模块之外。
+pub(super) fn g12_depth_state() -> wgpu::DepthStencilState {
+    crate::renderer::depth_stencil_state(
+        crate::renderer::DepthPass::WorldSprite,
+        wgpu::DepthBiasState::default(),
     )
 }
 

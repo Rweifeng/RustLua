@@ -226,36 +226,42 @@ fn render_plan_matches_the_executed_passes_on_a_real_frame() {
                 uv: [0.0, 1.0],
                 color: [1.0, 1.0, 1.0, 1.0],
                 sdf: 0,
+                depth: 0.0,
             },
             OverlayVertex {
                 position: [1.0, -1.0],
                 uv: [1.0, 1.0],
                 color: [1.0, 1.0, 1.0, 1.0],
                 sdf: 0,
+                depth: 0.0,
             },
             OverlayVertex {
                 position: [-1.0, 1.0],
                 uv: [0.0, 0.0],
                 color: [1.0, 1.0, 1.0, 1.0],
                 sdf: 0,
+                depth: 0.0,
             },
             OverlayVertex {
                 position: [1.0, -1.0],
                 uv: [1.0, 1.0],
                 color: [1.0, 1.0, 1.0, 1.0],
                 sdf: 0,
+                depth: 0.0,
             },
             OverlayVertex {
                 position: [1.0, 1.0],
                 uv: [1.0, 0.0],
                 color: [1.0, 1.0, 1.0, 1.0],
                 sdf: 0,
+                depth: 0.0,
             },
             OverlayVertex {
                 position: [-1.0, 1.0],
                 uv: [0.0, 0.0],
                 color: [1.0, 1.0, 1.0, 1.0],
                 sdf: 0,
+                depth: 0.0,
             },
         ],
         draws: vec![
@@ -501,6 +507,7 @@ fn world_ui_bucket_is_drawn_before_screen_ui_regardless_of_emit_order() {
             uv: [0.0, 0.0],
             color,
             sdf: 0,
+            depth: 0.0,
         };
         vec![
             at(-1.0, -1.0),

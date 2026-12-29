@@ -2626,6 +2626,7 @@ fn build_overlay(
                         uv: vertex.uv,
                         color: vertex.color,
                         sdf: 0,
+                        depth: 0.0,
                     });
                 }
             }
@@ -2728,6 +2729,7 @@ fn rect_vertices_colored(
         uv,
         color,
         sdf: 0,
+        depth: 0.0,
     };
     [
         vertex([x0, y0]),

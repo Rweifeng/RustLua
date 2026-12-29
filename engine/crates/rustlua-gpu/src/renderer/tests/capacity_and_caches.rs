@@ -19,9 +19,12 @@ fn two_d_vertex_capacity_grows_to_powers_of_two() {
         INITIAL_2D_VERTEX_BUFFER_BYTES,
         "正好装满不扩容"
     );
-    // 超出一点：直接跳到 2 MiB（而不是 1 MiB + 若干字节），避免逐帧重建。
+    // 超出一个顶点（G12 P2 布局面后 `OverlayVertex` 为 40 B）：直接跳到 2 MiB
+    // （而不是 1 MiB + 若干字节），避免逐帧重建。
     assert_eq!(
-        next_2d_vertex_capacity(INITIAL_2D_VERTEX_BUFFER_BYTES + 36),
+        next_2d_vertex_capacity(
+            INITIAL_2D_VERTEX_BUFFER_BYTES + std::mem::size_of::<OverlayVertex>() as u64
+        ),
         2 * 1024 * 1024
     );
     assert_eq!(next_2d_vertex_capacity(5 * 1024 * 1024), 8 * 1024 * 1024);
@@ -106,36 +109,42 @@ fn texture_identity_cache_is_hit_on_the_second_frame() {
                 uv: [0.0, 1.0],
                 color: [1.0; 4],
                 sdf: 0,
+                depth: 0.0,
             },
             OverlayVertex {
                 position: [1.0, -1.0],
                 uv: [1.0, 0.0],
                 color: [1.0; 4],
                 sdf: 0,
+                depth: 0.0,
             },
             OverlayVertex {
                 position: [-1.0, 1.0],
                 uv: [0.0, 0.0],
                 color: [1.0; 4],
                 sdf: 0,
+                depth: 0.0,
             },
             OverlayVertex {
                 position: [1.0, -1.0],
                 uv: [1.0, 0.0],
                 color: [1.0; 4],
                 sdf: 0,
+                depth: 0.0,
             },
             OverlayVertex {
                 position: [1.0, 1.0],
                 uv: [1.0, 0.0],
                 color: [1.0; 4],
                 sdf: 0,
+                depth: 0.0,
             },
             OverlayVertex {
                 position: [-1.0, 1.0],
                 uv: [0.0, 0.0],
                 color: [1.0; 4],
                 sdf: 0,
+                depth: 0.0,
             },
         ],
         draws: vec![rustlua_render::frame::SceneDraw::world(1, 0, 6)],

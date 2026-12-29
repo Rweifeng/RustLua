@@ -1409,6 +1409,7 @@ fn text_to_ndc_with_offset(
             uv: vertex.uv,
             color: vertex.color,
             sdf: sdf_value,
+            depth: 0.0,
         })
         .collect()
 }
@@ -1432,36 +1433,42 @@ fn nine_slice_quad(
             uv: [u0, v0],
             color,
             sdf: 0,
+            depth: 0.0,
         },
         OverlayVertex {
             position: [x1, y0],
             uv: [u1, v0],
             color,
             sdf: 0,
+            depth: 0.0,
         },
         OverlayVertex {
             position: [x1, y1],
             uv: [u1, v1],
             color,
             sdf: 0,
+            depth: 0.0,
         },
         OverlayVertex {
             position: [x0, y0],
             uv: [u0, v0],
             color,
             sdf: 0,
+            depth: 0.0,
         },
         OverlayVertex {
             position: [x1, y1],
             uv: [u1, v1],
             color,
             sdf: 0,
+            depth: 0.0,
         },
         OverlayVertex {
             position: [x0, y1],
             uv: [u0, v1],
             color,
             sdf: 0,
+            depth: 0.0,
         },
     ]
 }
@@ -1488,36 +1495,42 @@ fn screen_rect_ndc(
             uv,
             color,
             sdf: 0,
+            depth: 0.0,
         },
         OverlayVertex {
             position: [x1, y0],
             uv,
             color,
             sdf: 0,
+            depth: 0.0,
         },
         OverlayVertex {
             position: [x1, y1],
             uv,
             color,
             sdf: 0,
+            depth: 0.0,
         },
         OverlayVertex {
             position: [x0, y0],
             uv,
             color,
             sdf: 0,
+            depth: 0.0,
         },
         OverlayVertex {
             position: [x1, y1],
             uv,
             color,
             sdf: 0,
+            depth: 0.0,
         },
         OverlayVertex {
             position: [x0, y1],
             uv,
             color,
             sdf: 0,
+            depth: 0.0,
         },
     ]
 }

@@ -153,6 +153,7 @@ fn quad(image_width: u32, image_height: u32, width: u32, height: u32) -> [Overla
         uv,
         color: [1.0; 4],
         sdf: 0,
+        depth: 0.0,
     };
     [
         vertex([-x, y], [0.0, 0.0]),

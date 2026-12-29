@@ -59,6 +59,7 @@ fn render_generated(
         uv: [u, v],
         color: [1.0; 4],
         sdf: 0,
+        depth: 0.0,
     };
     let mesh = SceneMesh {
         spines: rustlua_render::spine_mesh::SpineMesh::default(),

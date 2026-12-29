@@ -662,6 +662,7 @@ fn scene_mesh(texture_key: &str) -> SceneMesh {
             uv: [u, v],
             color: [1.0, 1.0, 1.0, 1.0],
             sdf: 0,
+            depth: 0.0,
         };
         let start = vertices.len() as u32;
         vertices.push(corner(x0, y0, 0.0, 0.0));

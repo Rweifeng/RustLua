@@ -36,9 +36,11 @@ use wgpu::{Buffer, Device, PipelineLayout, RenderPipeline, Sampler, ShaderModule
 use crate::renderer::INITIAL_2D_VERTEX_BUFFER_BYTES;
 use crate::shader::{TEXTURED_SHADER, VECTOR_TEXT_SHADER};
 
-use super::{build_textured_pipeline, build_vector_text_pipeline, placeholder_pipeline};
+use super::{
+    build_textured_pipeline, build_vector_text_pipeline, g12_depth_state, placeholder_pipeline,
+};
 
-/// 2D 贴图 / 文本 / 矢量字的全部资源（15 个）。
+/// 2D 贴图 / 文本 / 矢量字的全部资源（15 个 + G12 P2 原型 2 条带深度管线）。
 pub(crate) struct TextPipelineResources {
     pub shader: ShaderModule,
     pub pipeline: RenderPipeline,
@@ -46,6 +48,10 @@ pub(crate) struct TextPipelineResources {
     pub texture_samplers: Vec<Sampler>,
     pub sdf_sampler: Sampler,
     pub pipeline_sdf: RenderPipeline,
+    /// G12 P2 原型：带 `Depth32Float`/`LessEqual` 深度状态的 2D 管线变体，
+    /// 只在运行期开关打开时使用；默认路径仍用上面的 `pipeline`/`pipeline_sdf`。
+    pub pipeline_depth: RenderPipeline,
+    pub pipeline_sdf_depth: RenderPipeline,
     pub vector_bind_group_layout: wgpu::BindGroupLayout,
     pub vector_layout: PipelineLayout,
     pub vector_shader: ShaderModule,
@@ -75,7 +81,16 @@ pub(crate) fn text_pipeline(
         pipeline_layout,
         &shader,
         format,
+        None,
         "rustlua-textured-pipeline",
+    );
+    let pipeline_depth = build_textured_pipeline(
+        device,
+        pipeline_layout,
+        &shader,
+        format,
+        Some(g12_depth_state()),
+        "rustlua-textured-g12-depth-pipeline",
     );
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("rustlua-texture-sampler"),
@@ -100,7 +115,16 @@ pub(crate) fn text_pipeline(
         pipeline_layout,
         &shader,
         format,
+        None,
         "rustlua-textured-sdf-pipeline",
+    );
+    let pipeline_sdf_depth = build_textured_pipeline(
+        device,
+        pipeline_layout,
+        &shader,
+        format,
+        Some(g12_depth_state()),
+        "rustlua-textured-sdf-g12-depth-pipeline",
     );
     // 矢量文字的两个绑定是**片元存储缓冲**，能力不足时这里就是空布局（合法），
     // 对应的管线也换成占位管线（见下面 `vector_pipeline`）。
@@ -186,6 +210,8 @@ pub(crate) fn text_pipeline(
         texture_samplers,
         sdf_sampler,
         pipeline_sdf,
+        pipeline_depth,
+        pipeline_sdf_depth,
         vector_bind_group_layout,
         vector_layout,
         vector_shader,

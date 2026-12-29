@@ -31,6 +31,19 @@ impl Renderer {
         self.ensure_2d_vertex_capacity(bytes.len() as u64);
         self.queue.write_buffer(&self.vertex_buffer, 0, bytes);
         pass_timestamps.begin(encoder);
+        // G12 P2 原型（候选 B 的深度测试面）：默认 `None`，与改前逐字一致；
+        // 开关打开时复用 `self.depth_view`（Depth32Float，与 draw_target 按尺寸同源，
+        // 见 targets.rs 的 ensure_depth_view）并 Load 既有深度、不写回覆盖世界 Sprite 的深度。
+        let depth_attachment =
+            self.g12_depth_ui_probe
+                .then_some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("rustlua-scene-pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -42,11 +55,15 @@ impl Renderer {
                     store: wgpu::StoreOp::Store,
                 },
             })],
-            depth_stencil_attachment: None,
+            depth_stencil_attachment: depth_attachment,
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(if self.g12_depth_ui_probe {
+            &self.pipeline_depth
+        } else {
+            &self.pipeline
+        });
         record_set_pass(&mut metrics);
         pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
         apply_declared_viewport(&mut pass, overlay_viewport, target);
@@ -165,7 +182,13 @@ impl Renderer {
                         flush_overlay_batch(&mut pass, &mut metrics, &mut batch);
                         if overlay_pipeline_sdf != key.sdf {
                             pass.set_pipeline(if key.sdf {
-                                &self.pipeline_sdf
+                                if self.g12_depth_ui_probe {
+                                    &self.pipeline_sdf_depth
+                                } else {
+                                    &self.pipeline_sdf
+                                }
+                            } else if self.g12_depth_ui_probe {
+                                &self.pipeline_depth
                             } else {
                                 &self.pipeline
                             });

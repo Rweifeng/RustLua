@@ -1137,6 +1137,7 @@ fn synthetic_mesh() -> rustlua_render::frame::SceneMesh {
             // 顶点色不参与"配方"，任何偏差都只能来自渲染路径本身。
             color: [1.0, 1.0, 1.0, 1.0],
             sdf: 0,
+            depth: 0.0,
         };
         vertices.push(corner(x0, y0, 0.0, 0.0));
         vertices.push(corner(x1, y0, 1.0, 0.0));

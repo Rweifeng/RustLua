@@ -239,6 +239,7 @@ fn ui_quad() -> Vec<OverlayVertex> {
         uv: [0.5, 0.5],
         color: UI_COLOR,
         sdf: 0,
+        depth: 0.0,
     })
     .collect()
 }

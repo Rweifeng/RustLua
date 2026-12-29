@@ -658,6 +658,7 @@ impl RuntimeScene {
                 uv: [0.0, 0.0],
                 color: panel.color,
                 sdf: 0,
+                depth: 0.0,
             };
             const SEGMENTS: usize = 32;
             let center = v(cx, cy);
@@ -1466,36 +1467,42 @@ impl RuntimeScene {
                 uv: [u0, v0],
                 color,
                 sdf: 0,
+                depth: 0.0,
             },
             OverlayVertex {
                 position: [x1, y0],
                 uv: [u1, v0],
                 color,
                 sdf: 0,
+                depth: 0.0,
             },
             OverlayVertex {
                 position: [x1, y1],
                 uv: [u1, v1],
                 color,
                 sdf: 0,
+                depth: 0.0,
             },
             OverlayVertex {
                 position: [x0, y0],
                 uv: [u0, v0],
                 color,
                 sdf: 0,
+                depth: 0.0,
             },
             OverlayVertex {
                 position: [x1, y1],
                 uv: [u1, v1],
                 color,
                 sdf: 0,
+                depth: 0.0,
             },
             OverlayVertex {
                 position: [x0, y1],
                 uv: [u0, v1],
                 color,
                 sdf: 0,
+                depth: 0.0,
             },
         ];
         let start = vertices.len() as u32;
