@@ -183,12 +183,14 @@ fn ui_source_scene_layout_matches_golden() {
     let root = examples_root();
     let reports = layout_reports(&root);
     // 2026-12-28：M92-14 与最高权限档探针各新增一个 `scenes/match3.scene`（含 Text 等
-    // UI 源组件），家底从 15 变 17；新增/删除样例工程时必须同步改这里并重生成基线。
+    // UI 源组件），家底从 15 变 17；2026-12-29 M92-16 新增 `examples/runner/scenes/runner.scene`，
+    // 家底 17→18。新增/删除样例工程时必须同步改这里并重生成基线。
     assert_eq!(
         reports.len(),
-        17 * RESOLUTIONS.len(),
-        "UI 源场景/预制体数量变了（2026-12-28 家底 17 个：15 个既有源 + \
-         match3 与 match3-full-access 各 1 个 scenes/match3.scene；新增/删除样例工程时同步改这里并重生成基线）：{}",
+        18 * RESOLUTIONS.len(),
+        "UI 源场景/预制体数量变了（2026-12-29 家底 18 个：15 个既有源 + \
+         match3、match3-full-access 各 1 个 scenes/match3.scene + runner 的 scenes/runner.scene；\
+         新增/删除样例工程时同步改这里并重生成基线）：{}",
         reports
             .iter()
             .map(|report| report.split('|').next().unwrap())

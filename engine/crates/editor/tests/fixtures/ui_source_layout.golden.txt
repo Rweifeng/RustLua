@@ -49,3 +49,6 @@ match3/scenes/match3.scene|1080x1920|nodes=12|ui=4|diags=0|rects=8e042c1cb89ffc9
 match3-full-access/scenes/match3.scene|1280x720|nodes=12|ui=4|diags=0|rects=8e042c1cb89ffc9c|diag=cbf29ce484222325
 match3-full-access/scenes/match3.scene|1920x1080|nodes=12|ui=4|diags=0|rects=8e042c1cb89ffc9c|diag=cbf29ce484222325
 match3-full-access/scenes/match3.scene|1080x1920|nodes=12|ui=4|diags=0|rects=8e042c1cb89ffc9c|diag=cbf29ce484222325
+runner/scenes/runner.scene|1280x720|nodes=14|ui=4|diags=0|rects=56241a1be46b386d|diag=cbf29ce484222325
+runner/scenes/runner.scene|1920x1080|nodes=14|ui=4|diags=0|rects=56241a1be46b386d|diag=cbf29ce484222325
+runner/scenes/runner.scene|1080x1920|nodes=14|ui=4|diags=0|rects=56241a1be46b386d|diag=cbf29ce484222325
