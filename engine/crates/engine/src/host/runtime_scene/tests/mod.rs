@@ -103,6 +103,7 @@ mod frame_view;
 mod gamepad_input;
 mod gpu_motion;
 mod import_settings;
+mod match3_gpu_golden;
 mod particle_streams;
 mod render_channels;
 mod runner_gpu_golden;

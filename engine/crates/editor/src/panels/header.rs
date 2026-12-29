@@ -231,7 +231,9 @@ impl EditorApp {
 
     /// 骨架的尾门校验：结构（`editor --check` 同源）+ 启动场景可读且带相机 +
     /// `scripts/**/*.lua` 全部语法可编译（`game --check` 同源的那段）。
-    fn verify_scaffold(dir: &Path) -> Result<String, String> {
+    ///
+    /// 同时被菜单「新建项目」与 MCP `create_project`（M92-18）共用：两边必须跑同一道尾门。
+    pub(crate) fn verify_scaffold(dir: &Path) -> Result<String, String> {
         let report = rustlua_editor_core::check_project(dir).map_err(|error| error.to_string())?;
         let summary = report
             .lines()
@@ -348,7 +350,8 @@ impl EditorApp {
     /// 场景自带一台正交相机和一块背景（否则 Game 视图是一片纯黑，新手会以为引擎没起来），
     /// 脚本的回调名逐字对齐运行时真正查找的那三个（旧的 `on_update(dt)` 是**实体**钩子的名字，
     /// 写在工程级永远不会被调用）。
-    fn scaffold_project(dir: &Path, template: ProjectTemplate) -> Result<(), String> {
+    /// 同时被菜单「新建项目」与 MCP `create_project`（M92-18）共用，避免两套骨架模板漂移。
+    pub(crate) fn scaffold_project(dir: &Path, template: ProjectTemplate) -> Result<(), String> {
         use std::io::Write;
         let fs_err = |error: std::io::Error| error.to_string();
         std::fs::create_dir_all(dir.join("assets/fonts")).map_err(fs_err)?;

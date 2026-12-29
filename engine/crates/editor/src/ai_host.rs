@@ -764,6 +764,8 @@ impl EditorAiHost<'_> {
                 self.dispatch(EditorCommand::UnpackPrefab { entity })
             }
             "write_lua_script" => self.write_lua_script(args),
+            "create_project" => self.create_project(args),
+            "import_asset" => self.import_asset(args),
             "open_project" => self.open_project(args),
             other => Err(ToolError::UnknownTool(other.to_owned())),
         }
@@ -975,6 +977,231 @@ impl EditorAiHost<'_> {
             "bytes": code.len(),
         }))
     }
+
+    /// 目标目录是否「空」到可以落工程骨架：目录不存在算空；点开头条目（`.git` 等）与引擎
+    /// 自己写的无人值守审计文件（`artifacts/ai-unattended-audit.jsonl`）不算用户内容——
+    /// `--mcp-stdio` 授权模式下审计在工具执行前就会落盘，不能因此把本来空的工程根判成非空。
+    fn directory_is_effectively_empty(path: &std::path::Path) -> std::io::Result<bool> {
+        let audit = std::path::Path::new(rustlua_editor_ai::AUDIT_RELATIVE);
+        let audit_dir = audit
+            .parent()
+            .and_then(std::path::Path::file_name)
+            .map(|name| name.to_os_string());
+        let audit_file = audit.file_name().map(|name| name.to_os_string());
+        let entries = match std::fs::read_dir(path) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+            Err(error) => return Err(error),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if Some(&name) == audit_dir.as_ref() && entry.path().is_dir() {
+                let mut only_audit = true;
+                for child in std::fs::read_dir(entry.path())? {
+                    let child_name = child?.file_name();
+                    if Some(&child_name) == audit_file.as_ref()
+                        || child_name.to_string_lossy().starts_with('.')
+                    {
+                        continue;
+                    }
+                    only_audit = false;
+                    break;
+                }
+                if only_audit {
+                    continue;
+                }
+            }
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// M92-18：`create_project` —— 在空目录/工程内新子目录落一份最小可运行工程骨架。
+    ///
+    /// 复用菜单「新建项目」的 `scaffold_project` + `verify_scaffold`（单一模板、单一尾门），
+    /// 不在 MCP 侧另写一套 `project.toml` / 场景模板。`path` 省略时就地初始化当前空工程根
+    /// （配合 `--mcp-stdio --project <空目录>` 的未初始化启动）。
+    fn create_project(&mut self, args: &Value) -> Result<Value, ToolError> {
+        use crate::panels::header::ProjectTemplate;
+        let template = match args
+            .get("template")
+            .and_then(Value::as_str)
+            .unwrap_or("blank")
+        {
+            "blank" => ProjectTemplate::Blank,
+            "starter_2d" => ProjectTemplate::Starter2d,
+            other => {
+                return Err(ToolError::InvalidArgs(format!(
+                    "未知 template：{other}（blank / starter_2d）"
+                )));
+            }
+        };
+        let root = self.app.project.root.clone();
+        let (target, raw_target) = match args.get("path").and_then(Value::as_str) {
+            Some(raw) => (self.project_path(raw)?, raw.to_owned()),
+            None => (root.clone(), String::new()),
+        };
+        // 先判「已是工程」再判「非空」：目录里有 project.toml 时，给 AI 的拒绝理由应是
+        // 「不覆盖既有工程」，而不是含糊的「目录非空」。
+        if target.join("project.toml").is_file() {
+            return Err(ToolError::Rejected(format!(
+                "目标目录已有 project.toml（已是工程）：{}；create_project 不覆盖既有工程",
+                crate::util::display_path(&target)
+            )));
+        }
+        // 只接空目录或尚不存在的目录，避免把骨架混进已有内容。
+        match Self::directory_is_effectively_empty(&target) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(ToolError::Rejected(format!(
+                    "目标目录非空，拒绝在其上创建工程：{}",
+                    if raw_target.is_empty() {
+                        "."
+                    } else {
+                        &raw_target
+                    }
+                )));
+            }
+            Err(error) => {
+                return Err(ToolError::Host(format!(
+                    "读取目录 {} 失败：{error}",
+                    target.display()
+                )));
+            }
+        }
+        std::fs::create_dir_all(&target).map_err(|error| {
+            ToolError::Host(format!("创建目录 {} 失败：{error}", target.display()))
+        })?;
+        crate::EditorApp::scaffold_project(&target, template).map_err(ToolError::Host)?;
+        let summary = crate::EditorApp::verify_scaffold(&target).map_err(|report| {
+            ToolError::Rejected(format!("骨架已写入但尾门校验未通过：{report}"))
+        })?;
+        if target == root {
+            // 就地初始化：把 app.project 刷成真实工程信息（带 directories 列表），
+            // 后续 `editor --check` / 资源扫描 / 布局加载看到的才是同一个工程。
+            self.app.project = editor::open_project(&root)
+                .map_err(|error| ToolError::Host(format!("刷新工程信息失败：{error}")))?;
+            self.app.project_loaded = true;
+        }
+        let font = target
+            .join("assets/fonts")
+            .join(crate::util::CJK_FONT_FILE_NAME);
+        Ok(json!({
+            "result": "created",
+            "root": crate::util::display_path(&target),
+            "template": if template == ProjectTemplate::Blank { "blank" } else { "starter_2d" },
+            "files": {
+                "project_toml": target.join("project.toml").is_file(),
+                "main_script": target.join("scripts/main.lua").is_file(),
+                "main_scene": target.join("scenes/main.scene").is_file(),
+                "font": font.is_file(),
+            },
+            "verify": summary,
+            "next": "open_scene scenes/main.scene 可打开启动场景；get_project_config 可确认当前 root",
+        }))
+    }
+
+    /// M92-18：`import_asset` —— 把引擎内置资源或工程内已有文件校验后导入目标路径。
+    ///
+    /// 当前支持的资产类别只有字体（`.ttf` / `.otf`）：拒绝空文件，校验字体魔数并与目标扩展名
+    /// 对齐，防「扩展名对但内容不是字体」的假资产落盘。`builtin:font.cjk` 与新建工程脚手架复用
+    /// 同一份 `resolve_cjk_font()`，不在引擎里另存一份字体二进制。
+    fn import_asset(&mut self, args: &Value) -> Result<Value, ToolError> {
+        let source = string_arg(args, "source")?.to_owned();
+        let dest_raw = string_arg(args, "path")?.to_owned();
+        let overwrite = args
+            .get("overwrite")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let dest = self.project_path(&dest_raw)?;
+        let dest_ext = dest
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if !matches!(dest_ext.as_str(), "ttf" | "otf") {
+            return Err(ToolError::InvalidArgs(format!(
+                "import_asset 当前只支持字体（.ttf / .otf）：{dest_raw}"
+            )));
+        }
+        let bytes = if let Some(id) = source.strip_prefix("builtin:") {
+            match id {
+                "font.cjk" => {
+                    let path = crate::util::resolve_cjk_font().ok_or_else(|| {
+                        ToolError::Host(format!(
+                            "引擎内置中文字体 {} 不可用（可设 RUSTLUA_FONT 指向一份 .ttf）",
+                            crate::util::CJK_FONT_FILE_NAME
+                        ))
+                    })?;
+                    std::fs::read(&path).map_err(|error| {
+                        ToolError::Host(format!("读取内置字体 {} 失败：{error}", path.display()))
+                    })?
+                }
+                other => {
+                    return Err(ToolError::InvalidArgs(format!(
+                        "未知内置资产：builtin:{other}（当前可用：builtin:font.cjk）"
+                    )));
+                }
+            }
+        } else {
+            let src = self.project_path(&source)?;
+            std::fs::read(&src)
+                .map_err(|error| ToolError::Rejected(format!("读取源文件失败 {source}：{error}")))?
+        };
+        if bytes.is_empty() {
+            return Err(ToolError::Rejected(format!(
+                "资产为空文件，拒绝导入：{source}"
+            )));
+        }
+        let Some(kind) = font_kind(&bytes) else {
+            return Err(ToolError::Rejected(format!(
+                "内容不是 TrueType/OpenType 字体（魔数不符），拒绝按字体导入：{source}"
+            )));
+        };
+        let ext_ok = match kind {
+            "collection" => true,
+            other => other == dest_ext,
+        };
+        if !ext_ok {
+            return Err(ToolError::InvalidArgs(format!(
+                "字体内容类型（{kind}）与目标扩展名 .{dest_ext} 不符：{dest_raw}"
+            )));
+        }
+        match std::fs::read(&dest) {
+            Ok(existing) if existing == bytes => {
+                return Ok(json!({
+                    "result": "unchanged",
+                    "source": source,
+                    "path": dest_raw,
+                    "bytes": bytes.len(),
+                }));
+            }
+            Ok(_) if !overwrite => {
+                return Err(ToolError::Rejected(format!(
+                    "目标已存在且内容不同：{dest_raw}；确认覆盖请传 overwrite=true"
+                )));
+            }
+            _ => {}
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                ToolError::Host(format!("创建目录 {} 失败：{error}", parent.display()))
+            })?;
+        }
+        std::fs::write(&dest, &bytes)
+            .map_err(|error| ToolError::Host(format!("写入 {} 失败：{error}", dest.display())))?;
+        Ok(json!({
+            "result": "imported",
+            "source": source,
+            "path": dest_raw,
+            "bytes": bytes.len(),
+            "font_kind": kind,
+        }))
+    }
 }
 
 impl ToolHost for EditorAiHost<'_> {
@@ -1058,6 +1285,20 @@ fn ui_tool_error(error: UiHostError) -> ToolError {
 
 fn to_json<T: serde::Serialize>(value: T) -> Result<Value, ToolError> {
     serde_json::to_value(value).map_err(|error| ToolError::Host(format!("序列化响应失败：{error}")))
+}
+
+/// 字体文件魔数分类（M92-18 `import_asset` 的落地校验）：`TrueType` / `OpenType CFF` / 集合。
+/// 只认至少 12 字节（字体表头最小长度）且头 4 字节命中其一的内容，防「后缀 .ttf 但内容是别的」。
+fn font_kind(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() < 12 {
+        return None;
+    }
+    match &bytes[..4] {
+        [0x00, 0x01, 0x00, 0x00] | b"true" | b"typ1" => Some("ttf"),
+        b"OTTO" => Some("otf"),
+        b"ttcf" => Some("collection"),
+        _ => None,
+    }
 }
 
 fn string_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, ToolError> {
@@ -2581,6 +2822,340 @@ mod tests {
         assert!(
             calls >= 25,
             "闭环应经足够多次真实 JSON-RPC 工具调用，实际 {calls}"
+        );
+    }
+
+    // ── M92-18：create_project / import_asset 两个脚手架工具 ──────────────────
+
+    fn uninitialized_app(label: &str) -> (EditorApp, PathBuf) {
+        let root = temp_root(label);
+        let app = EditorApp::new(
+            ProjectInfo {
+                root: root.clone(),
+                version: "uninitialized".to_owned(),
+                directories: Vec::new(),
+            },
+            None,
+            LogSink::new(64),
+        );
+        (app, root)
+    }
+
+    /// 空目录经 `create_project`（T3）就地生成可运行工程：骨架四件文件齐全、尾门通过、
+    /// 打开启动场景后 `get_scene_tree` 能看到模板里的相机与背景，且 `app.project_loaded` 翻真。
+    #[test]
+    fn create_project_scaffolds_empty_root_then_scene_opens() {
+        let (mut app, root) = uninitialized_app("m92-18-create-empty");
+        assert!(!app.project_loaded);
+        let policy = GatePolicy {
+            allow_t3: true,
+            allow_t2: true,
+            ..GatePolicy::HEADLESS
+        };
+        let created = call_tool_direct(&mut app, policy, "create_project", json!({}))
+            .expect("空工程根应能就地初始化");
+        assert_eq!(created["result"], "created");
+        assert_eq!(created["template"], "blank");
+        for key in ["project_toml", "main_script", "main_scene", "font"] {
+            assert_eq!(created["files"][key], true, "骨架缺 {key}：{created}");
+        }
+        let verify = created["verify"].as_str().unwrap_or_default();
+        assert!(verify.contains("scene_entities=2"), "尾门读数：{verify}");
+        assert!(root.join("project.toml").is_file());
+        assert!(root.join("scripts/main.lua").is_file());
+        assert!(root.join("scenes/main.scene").is_file());
+        assert!(root.join("assets/fonts/NotoSansSC-VF.ttf").is_file());
+        let toml = std::fs::read_to_string(root.join("project.toml")).unwrap();
+        assert!(toml.contains("main_script = \"scripts/main.lua\""));
+        assert!(toml.contains("startup_scene = \"scenes/main.scene\""));
+        assert!(app.project_loaded, "就地初始化后应翻成已加载工程");
+
+        // 骨架是可用的工程：启动场景能经同一工具面打开，模板实体真的在场景树里。
+        call_tool_direct(
+            &mut app,
+            policy,
+            "open_scene",
+            json!({"path": "scenes/main.scene"}),
+        )
+        .expect("骨架启动场景应可打开");
+        let tree = call_tool_direct(&mut app, policy, "get_scene_tree", json!({})).unwrap();
+        let text = tree.to_string();
+        assert!(
+            text.contains("Camera") && text.contains("Backdrop"),
+            "{text}"
+        );
+    }
+
+    /// `create_project` 拒绝覆盖既有工程、拒绝落在非空目录，并支持新建子目录与 2D 起步模板。
+    #[test]
+    fn create_project_refuses_existing_and_supports_subdirectory_template() {
+        let (mut app, root) = uninitialized_app("m92-18-create-sub");
+        let policy = GatePolicy {
+            allow_t3: true,
+            ..GatePolicy::HEADLESS
+        };
+        // 新建子目录 + starter_2d：目录本不存在，应被建出并带可移动角色脚本。
+        let created = call_tool_direct(
+            &mut app,
+            policy,
+            "create_project",
+            json!({"path": "demos/starter", "template": "starter_2d"}),
+        )
+        .expect("子目录新建 starter_2d 应成功");
+        assert_eq!(created["template"], "starter_2d");
+        let sub = root.join("demos/starter");
+        assert!(sub.join("scripts/entity/player.lua").is_file());
+        let verify = created["verify"].as_str().unwrap_or_default();
+        assert!(verify.contains("scene_entities=3"), "尾门读数：{verify}");
+        assert!(
+            !root.join("project.toml").exists(),
+            "建子工程不应动到当前根"
+        );
+        // 已有 project.toml：一律拒绝（不覆盖既有工程）。
+        let error = call_tool_direct(
+            &mut app,
+            policy,
+            "create_project",
+            json!({"path": "demos/starter"}),
+        )
+        .expect_err("已有工程必须拒绝");
+        assert!(error.message().contains("已有 project.toml"), "{error}");
+        // 非空目录：拒绝（不把骨架混进已有内容）。
+        std::fs::create_dir_all(root.join("demos/busy")).unwrap();
+        std::fs::write(root.join("demos/busy/keep.txt"), "x").unwrap();
+        let error = call_tool_direct(
+            &mut app,
+            policy,
+            "create_project",
+            json!({"path": "demos/busy"}),
+        )
+        .expect_err("非空目录必须拒绝");
+        assert!(error.message().contains("非空"), "{error}");
+        // 未知模板：参数错误。
+        let error = call_tool_direct(
+            &mut app,
+            policy,
+            "create_project",
+            json!({"path": "demos/x", "template": "fps"}),
+        )
+        .expect_err("未知 template 必须报参数错");
+        assert!(matches!(error, ToolError::InvalidArgs(_)), "{error}");
+        // 路径回溯：拒绝（project_path 只收工程内相对路径）。
+        let error = call_tool_direct(
+            &mut app,
+            policy,
+            "create_project",
+            json!({"path": "../escape"}),
+        )
+        .expect_err("工程外路径必须拒绝");
+        assert!(matches!(error, ToolError::InvalidArgs(_)), "{error}");
+    }
+
+    /// `import_asset`（T2）：内置字体导入、同字节幂等、异字节需显式 overwrite、假字体/空文件拒绝。
+    #[test]
+    fn import_asset_validates_font_bytes_and_guards_overwrite() {
+        let (mut app, root) = test_app("m92-18-import");
+        let policy = GatePolicy {
+            allow_t2: true,
+            ..GatePolicy::HEADLESS
+        };
+        let font_rel = "assets/fonts/NotoSansSC-VF.ttf";
+        let imported = call_tool_direct(
+            &mut app,
+            policy,
+            "import_asset",
+            json!({"source": "builtin:font.cjk", "path": font_rel}),
+        )
+        .expect("内置字体应可导入");
+        assert_eq!(imported["result"], "imported");
+        assert_eq!(imported["font_kind"], "ttf");
+        let written = std::fs::read(root.join(font_rel)).unwrap();
+        assert!(written.len() > 100_000, "字体大小异常：{}", written.len());
+        assert_eq!(&written[..4], &[0, 1, 0, 0], "落盘应是 TrueType 魔数");
+        assert_eq!(imported["bytes"].as_u64().unwrap() as usize, written.len());
+
+        // 同字节重复导入：幂等 unchanged，不重写。
+        let again = call_tool_direct(
+            &mut app,
+            policy,
+            "import_asset",
+            json!({"source": "builtin:font.cjk", "path": font_rel}),
+        )
+        .expect("同字节重复导入应幂等");
+        assert_eq!(again["result"], "unchanged");
+
+        // 工程内另一种字体（最小合法 TrueType 头）→ 覆盖目标需要 overwrite=true。
+        let other = vec![0u8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 9];
+        std::fs::write(root.join("assets/other.ttf"), &other).unwrap();
+        let error = call_tool_direct(
+            &mut app,
+            policy,
+            "import_asset",
+            json!({"source": "assets/other.ttf", "path": font_rel}),
+        )
+        .expect_err("异字节覆盖必须显式 overwrite");
+        assert!(error.message().contains("overwrite=true"), "{error}");
+        assert_eq!(
+            std::fs::read(root.join(font_rel)).unwrap().len(),
+            written.len(),
+            "拒绝覆盖不得改动目标"
+        );
+        let replaced = call_tool_direct(
+            &mut app,
+            policy,
+            "import_asset",
+            json!({"source": "assets/other.ttf", "path": font_rel, "overwrite": true}),
+        )
+        .expect("显式 overwrite 应覆盖");
+        assert_eq!(replaced["result"], "imported");
+        assert_eq!(std::fs::read(root.join(font_rel)).unwrap(), other);
+
+        // 非字体内容：魔数校验拒绝，目标不落盘。
+        std::fs::write(
+            root.join("assets/fake.ttf"),
+            b"not a font at all, just text",
+        )
+        .unwrap();
+        let error = call_tool_direct(
+            &mut app,
+            policy,
+            "import_asset",
+            json!({"source": "assets/fake.ttf", "path": "assets/fonts/fake.ttf"}),
+        )
+        .expect_err("假字体必须被拒");
+        assert!(error.message().contains("魔数不符"), "{error}");
+        assert!(!root.join("assets/fonts/fake.ttf").exists());
+
+        // 空文件：拒绝。
+        std::fs::write(root.join("assets/empty.ttf"), []).unwrap();
+        let error = call_tool_direct(
+            &mut app,
+            policy,
+            "import_asset",
+            json!({"source": "assets/empty.ttf", "path": "assets/fonts/empty.ttf"}),
+        )
+        .expect_err("空文件必须被拒");
+        assert!(error.message().contains("空文件"), "{error}");
+
+        // 非字体目标扩展名 / 类型与扩展名不符 / 未知 builtin / 源不存在：都拒绝。
+        let error = call_tool_direct(
+            &mut app,
+            policy,
+            "import_asset",
+            json!({"source": "builtin:font.cjk", "path": "assets/fonts/font.png"}),
+        )
+        .expect_err("非字体目标必须拒绝");
+        assert!(matches!(error, ToolError::InvalidArgs(_)), "{error}");
+        let error = call_tool_direct(
+            &mut app,
+            policy,
+            "import_asset",
+            json!({"source": "builtin:font.cjk", "path": "assets/fonts/font.otf"}),
+        )
+        .expect_err("TrueType 内容写 .otf 必须拒绝");
+        assert!(error.message().contains("不符"), "{error}");
+        let error = call_tool_direct(
+            &mut app,
+            policy,
+            "import_asset",
+            json!({"source": "builtin:mesh.cube", "path": "assets/fonts/x.ttf"}),
+        )
+        .expect_err("未知内置资产必须拒绝");
+        assert!(error.message().contains("未知内置资产"), "{error}");
+        let error = call_tool_direct(
+            &mut app,
+            policy,
+            "import_asset",
+            json!({"source": "assets/nope.ttf", "path": "assets/fonts/nope.ttf"}),
+        )
+        .expect_err("源不存在必须拒绝");
+        assert!(matches!(error, ToolError::Rejected(_)), "{error}");
+    }
+
+    /// 无授权时两个工具都被确认门拦下（T3/T2 不挂起）；显式白名单授权后放行并逐条落审计，
+    /// 授权路径边界仍生效（`..` 越界进审计 deny）。
+    #[test]
+    fn create_project_and_import_asset_need_grant_and_are_audited() {
+        use rustlua_editor_ai::{UnattendedGrant, execute_tool_with_grant};
+        let (mut app, root) = uninitialized_app("m92-18-grant");
+        for (name, args) in [
+            ("create_project", json!({})),
+            (
+                "import_asset",
+                json!({"source": "builtin:font.cjk", "path": "assets/fonts/cjk.ttf"}),
+            ),
+        ] {
+            let error = call_tool_direct(&mut app, GatePolicy::HEADLESS, name, args)
+                .expect_err("无授权写必须被确认门拦住");
+            assert!(
+                matches!(error, ToolError::NeedsConfirmation { .. }),
+                "{name}: {error}"
+            );
+        }
+        assert!(!root.join("project.toml").exists(), "被拒不落盘");
+
+        let grant = UnattendedGrant {
+            version: 1,
+            workspace_root: root.to_string_lossy().into_owned(),
+            purpose: "M92-18 test".to_owned(),
+            allowed_tools: vec!["create_project".to_owned(), "import_asset".to_owned()],
+            expires_at: None,
+        };
+        grant.validate(&root).expect("授权应合法");
+        let mut host = EditorAiHost { app: &mut app };
+        execute_tool_with_grant(
+            &mut host,
+            GatePolicy::HEADLESS,
+            "create_project",
+            &json!({}),
+            Some(&grant),
+        )
+        .expect("授权后 create_project 应放行");
+        let imported = execute_tool_with_grant(
+            &mut host,
+            GatePolicy::HEADLESS,
+            "import_asset",
+            &json!({"source": "builtin:font.cjk", "path": "assets/fonts/cjk-copy.ttf"}),
+            Some(&grant),
+        )
+        .expect("授权后 import_asset 应放行");
+        assert_eq!(imported["result"], "imported");
+
+        let audit = std::fs::read_to_string(root.join("artifacts/ai-unattended-audit.jsonl"))
+            .expect("审计日志应已落盘");
+        assert!(
+            audit
+                .lines()
+                .any(|line| line.contains("\"tool\":\"create_project\"")
+                    && line.contains("\"decision\":\"allow\"")),
+            "缺 create_project allow：{audit}"
+        );
+        assert!(
+            audit
+                .lines()
+                .any(|line| line.contains("\"tool\":\"import_asset\"")
+                    && line.contains("\"decision\":\"allow\"")),
+            "缺 import_asset allow：{audit}"
+        );
+
+        // 授权不放宽路径边界：`..` 回溯在授权层被拒并记 deny。
+        let escaped = execute_tool_with_grant(
+            &mut host,
+            GatePolicy::HEADLESS,
+            "import_asset",
+            &json!({"source": "builtin:font.cjk", "path": "../escape.ttf"}),
+            Some(&grant),
+        )
+        .expect_err("越界路径必须被授权层拒绝");
+        assert!(matches!(escaped, ToolError::Rejected(_)), "{escaped}");
+        let audit =
+            std::fs::read_to_string(root.join("artifacts/ai-unattended-audit.jsonl")).unwrap();
+        assert!(
+            audit
+                .lines()
+                .any(|line| line.contains("\"decision\":\"deny\"")
+                    && line.contains("\"tool\":\"import_asset\"")),
+            "越界应记 deny：{audit}"
         );
     }
 }

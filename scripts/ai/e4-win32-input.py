@@ -2,7 +2,8 @@
 
 Uses user32 SendInput with hardware scan codes (KEYEVENTF_SCANCODE) so events
 arrive through the real Win32 input queue, not through any engine API.
-Only used by scripts/ai/e4-runner-interaction.mjs for E4 evidence collection.
+Only used by scripts/ai/e4-runner-interaction.mjs (M92-16) and
+scripts/ai/e4-match3-interaction.mjs (M92-18) for E4 evidence collection.
 """
 
 import ctypes
@@ -82,6 +83,14 @@ def send_mouse(flags, dx=0, dy=0):
     return u32.SendInput(1, (INPUT * 1)(inp), SZ)
 
 
+def client_to_screen(hwnd, x, y):
+    """把窗口客户区坐标（如 1280x720 的渲染坐标）换算成屏幕坐标。"""
+    pt = wintypes.POINT(int(round(x)), int(round(y)))
+    if not u32.ClientToScreen(hwnd, ctypes.byref(pt)):
+        raise RuntimeError(f"ClientToScreen failed for ({x},{y})")
+    return pt.x, pt.y
+
+
 def focus(hwnd):
     # SW_RESTORE, HWND_TOPMOST, SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW
     u32.ShowWindow(hwnd, 9)
@@ -130,6 +139,35 @@ def main():
         elif kind == "wait":
             time.sleep(float(action["seconds"]))
             log.append({"op": kind, "seconds": action["seconds"]})
+        elif kind == "mouse_down":
+            # 客户区坐标（x,y）→ 屏幕坐标，按下左键并保持（拖拽起点）。
+            sx, sy = client_to_screen(hwnd, action["x"], action["y"])
+            u32.SetCursorPos(sx, sy)
+            time.sleep(0.06)
+            sent = send_mouse(0x0002)
+            time.sleep(float(action.get("hold", 0.06)))
+            log.append({"op": kind, "x": action["x"], "y": action["y"], "screen": [sx, sy], "sent": sent})
+        elif kind == "mouse_move":
+            # 保持按下状态把光标分段线性移到客户区目标点（逐段 WM_MOUSEMOVE）。
+            cur = wintypes.POINT()
+            u32.GetCursorPos(ctypes.byref(cur))
+            sx, sy = client_to_screen(hwnd, action["x"], action["y"])
+            steps = max(1, int(action.get("steps", 8)))
+            delay = float(action.get("step_delay", 0.02))
+            for i in range(1, steps + 1):
+                u32.SetCursorPos(
+                    int(round(cur.x + (sx - cur.x) * i / steps)),
+                    int(round(cur.y + (sy - cur.y) * i / steps)),
+                )
+                time.sleep(delay)
+            log.append({"op": kind, "x": action["x"], "y": action["y"], "screen": [sx, sy], "steps": steps})
+        elif kind == "mouse_up":
+            sx, sy = client_to_screen(hwnd, action["x"], action["y"])
+            u32.SetCursorPos(sx, sy)
+            time.sleep(0.05)
+            sent = send_mouse(0x0004)
+            time.sleep(float(action.get("hold", 0.04)))
+            log.append({"op": kind, "x": action["x"], "y": action["y"], "screen": [sx, sy], "sent": sent})
         else:
             raise RuntimeError(f"unknown op: {kind}")
         if action.get("sync_focus", False):

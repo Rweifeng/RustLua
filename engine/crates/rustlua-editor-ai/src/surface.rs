@@ -436,6 +436,32 @@ fn build_tools() -> Vec<ToolSpec> {
                 &["path"],
             ),
         },
+        // ── 工程脚手架 tool（M92-18：补齐 0→1 唯一剩下的手工边界）──────────────
+        ToolSpec {
+            name: "create_project",
+            description: "在当前工程根（省略 path，须是空目录）或工程内新目录创建最小可运行工程骨架：project.toml、scripts/main.lua、scenes/main.scene、assets/fonts 中文字体，并跑与编辑器「新建项目」同一套尾门校验（check_project + 启动场景带相机 + 脚本语法）。目标已有 project.toml 时拒绝，不覆盖既有工程。T3。",
+            tier: ToolTier::T3,
+            input_schema: schema_object(
+                json!({
+                    "path": {"type": "string", "minLength": 1, "description": "可选：工程内相对路径（目标目录必须不存在或为空）；省略表示就地初始化当前空工程根"},
+                    "template": {"type": "string", "enum": ["blank", "starter_2d"], "default": "blank", "description": "blank=相机+背景；starter_2d=另加 WASD 可移动角色"}
+                }),
+                &[],
+            ),
+        },
+        ToolSpec {
+            name: "import_asset",
+            description: "校验并导入工程资产到工程内目标路径（当前支持字体 .ttf/.otf：检查字体魔数、拒绝空文件）。source 可为 `builtin:font.cjk`（引擎内嵌 Noto Sans SC 中文字体）或工程内已有文件的相对路径；目标已存在且字节相同视为 unchanged，内容不同时需 overwrite=true 才覆盖。T2。",
+            tier: ToolTier::T2,
+            input_schema: schema_object(
+                json!({
+                    "source": {"type": "string", "minLength": 1, "description": "`builtin:font.cjk` 或工程内相对路径"},
+                    "path": {"type": "string", "minLength": 1, "description": "工程内目标相对路径，如 assets/fonts/NotoSansSC-VF.ttf"},
+                    "overwrite": {"type": "boolean", "default": false, "description": "目标已存在且内容不同时是否覆盖"}
+                }),
+                &["source", "path"],
+            ),
+        },
         // ── UI 文档 tool（M76 契约；执行体在 M76-03）──────────────────────
         ToolSpec {
             name: ui::EXPORT_SPEC,
@@ -723,12 +749,23 @@ mod tests {
             15,
             "只读 tool 数"
         );
-        assert_eq!(tools().iter().filter(|t| t.tier.is_write()).count(), 31);
+        assert_eq!(tools().iter().filter(|t| t.tier.is_write()).count(), 33);
         assert_eq!(
             tool_by_name("read_resource").map(|tool| tool.tier),
             Some(ToolTier::Read),
             "read_resource 必须是免确认的只读工具"
         );
+    }
+
+    #[test]
+    fn scaffold_and_asset_tools_have_expected_tiers() {
+        for (name, tier) in [
+            ("create_project", ToolTier::T3),
+            ("import_asset", ToolTier::T2),
+        ] {
+            let spec = tool_by_name(name).unwrap_or_else(|| panic!("缺少工具：{name}"));
+            assert_eq!(spec.tier, tier, "{name} 的 tier");
+        }
     }
 
     #[test]

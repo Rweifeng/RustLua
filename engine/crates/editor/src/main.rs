@@ -38,8 +38,8 @@ mod util;
 
 // P1 结构收口：CLI 面搬去 `cli.rs`；根上再导出，`crate::workspace_root` 等既有路径不变。
 pub(crate) use cli::{
-    default_engine_path, downscale_rgba_benchmark, parse_arguments, run_spatial_migration,
-    workspace_root, write_migration_report,
+    default_engine_path, downscale_rgba_benchmark, open_startup_project, parse_arguments,
+    run_spatial_migration, workspace_root, write_migration_report,
 };
 
 use crate::panels::progress::ProgressPanel;
@@ -63,7 +63,7 @@ use std::{
 use editor::{
     AutoSaveController, Collider3dFields, InspectorState, PlaySession, ProjectDocument,
     ProjectInfo, RecoveryManager, RecoveryScan, ResourceBrowserState, SceneTreeState,
-    SelectionModel, TransformFields, check_project, open_project,
+    SelectionModel, TransformFields, check_project,
 };
 use editor::{graph_ops, scene_interaction, scene_tools};
 use eframe::egui;
@@ -162,7 +162,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     let project = arguments
         .project
         .as_ref()
-        .map(|path| open_project(path).map_err(|error| format_project_error(path, error)))
+        .map(|path| {
+            // M92-18：只有 `--mcp-stdio` 形态允许以**空目录**作为「未初始化工程」启动
+            // （供 AI 经 `create_project` 就地 scaffold）；交互式启动保持 `open_project` 原判。
+            #[cfg(feature = "ai-bridge")]
+            let allow_uninitialized = arguments.mcp_stdio
+                || std::env::var("RUSTLUA_EDITOR_MCP").is_ok_and(|value| value == "1");
+            #[cfg(not(feature = "ai-bridge"))]
+            let allow_uninitialized = false;
+            open_startup_project(path, allow_uninitialized)
+                .map_err(|error| format_project_error(path, error))
+        })
         .transpose()?;
     // 崩溃日志：写在编辑器可执行文件同目录，便于定位。
     let crash_log_path = std::env::current_exe()
@@ -241,7 +251,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             // 只作为旧版本的迁移来源。
             #[cfg(feature = "ai-bridge")]
             app.enable_user_config();
-            app.project_loaded = arguments.project.is_some();
+            // M92-18：空目录（未初始化工程）启动时 project.toml 还不存在，不能谎报「已加载工程」。
+            app.project_loaded =
+                arguments.project.is_some() && app.project.root.join("project.toml").is_file();
             // P3-R05-4：`--shader-dir` 只改覆盖目录的位置；不给就是项目 `shaders/`（编辑器默认监听它）。
             app.shader_dir_flag = arguments.shader_dir.clone();
             #[cfg(feature = "ai-bridge")]

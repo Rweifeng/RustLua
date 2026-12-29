@@ -166,6 +166,42 @@ pub(crate) fn downscale_rgba_benchmark(
     (out, new_w, new_h)
 }
 
+/// 启动期工程解析（`--project`）：正常工程走 `open_project` 的同一套校验；
+/// 仅当 `allow_uninitialized`（`--mcp-stdio` 形态）且目标是**空目录**时，返回
+/// 「未初始化工程」的 `ProjectInfo`（root 规范化、version="uninitialized"），
+/// 让 AI 经 MCP `create_project`（T3，授权 + 审计）就地 scaffold。
+///
+/// 交互式启动 / 非空目录 / 不存在的目录一律保持原来的 `open_project` 报错，不放宽门。
+pub(crate) fn open_startup_project(
+    path: &Path,
+    allow_uninitialized: bool,
+) -> Result<editor::ProjectInfo, editor::ProjectError> {
+    match editor::open_project(path) {
+        Ok(project) => Ok(project),
+        Err(error) => {
+            if allow_uninitialized && is_empty_directory(path) {
+                let root = std::fs::canonicalize(path).map_err(|io| editor::ProjectError::Io {
+                    path: path.to_path_buf(),
+                    message: io.to_string(),
+                })?;
+                return Ok(editor::ProjectInfo {
+                    root,
+                    version: "uninitialized".to_owned(),
+                    directories: Vec::new(),
+                });
+            }
+            Err(error)
+        }
+    }
+}
+
+/// `path` 是存在的目录且**没有任何条目**（隐藏文件同样算条目，宁可拒绝也不误判成空）。
+fn is_empty_directory(path: &Path) -> bool {
+    std::fs::read_dir(path)
+        .map(|mut entries| entries.next().is_none())
+        .unwrap_or(false)
+}
+
 /// WP2 空间层级迁移命令：对项目 `scenes/**/*.scene` 逐文件 dry-run / 写回 / 回滚。
 ///
 /// - 默认 **dry-run**：只报告每个场景有多少实体会被转成局部坐标、多少无法无损迁移；
@@ -299,4 +335,56 @@ pub(crate) fn write_migration_report(path: &Path, report: &str) -> Result<(), St
     }
     std::fs::write(path, report)
         .map_err(|error| format!("写入迁移报告失败 {}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// M92-18：启动期工程解析只在「显式允许（`--mcp-stdio`）+ 目标为空目录」时接受未初始化工程；
+    /// 交互式启动、非空目录、不存在的目录一律保持 `open_project` 原判；真实工程读数不被改写。
+    #[test]
+    fn startup_project_allows_uninitialized_only_for_empty_dir_when_enabled() {
+        let base = std::env::temp_dir().join(format!(
+            "rustlua-cli-startup-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let empty = base.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+
+        let info = open_startup_project(&empty, true).expect("空目录在 MCP 形态下可作未初始化工程");
+        assert_eq!(info.version, "uninitialized");
+        assert!(info.directories.is_empty());
+        assert_eq!(info.root, std::fs::canonicalize(&empty).unwrap());
+
+        assert!(
+            open_startup_project(&empty, false).is_err(),
+            "交互式启动不得接受空目录"
+        );
+
+        std::fs::write(empty.join("readme.txt"), "x").unwrap();
+        assert!(
+            open_startup_project(&empty, true).is_err(),
+            "非空目录不得冒充未初始化工程"
+        );
+
+        assert!(
+            open_startup_project(&base.join("missing"), true).is_err(),
+            "不存在的目录不会被代建"
+        );
+
+        let sample = editor::open_project(rustlua_infra::games_dir().join("examples/game_api"))
+            .expect("样例工程可打开");
+        let via_helper = open_startup_project(&sample.root, true).expect("真实工程按原路径打开");
+        assert_eq!(via_helper.version, sample.version);
+        assert_eq!(via_helper.directories.len(), sample.directories.len());
+        assert_eq!(via_helper.root, sample.root);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

@@ -729,6 +729,62 @@
       "tier": "T3"
     },
     {
+      "description": "在当前工程根（省略 path，须是空目录）或工程内新目录创建最小可运行工程骨架：project.toml、scripts/main.lua、scenes/main.scene、assets/fonts 中文字体，并跑与编辑器「新建项目」同一套尾门校验（check_project + 启动场景带相机 + 脚本语法）。目标已有 project.toml 时拒绝，不覆盖既有工程。T3。",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "可选：工程内相对路径（目标目录必须不存在或为空）；省略表示就地初始化当前空工程根",
+            "minLength": 1,
+            "type": "string"
+          },
+          "template": {
+            "default": "blank",
+            "description": "blank=相机+背景；starter_2d=另加 WASD 可移动角色",
+            "enum": [
+              "blank",
+              "starter_2d"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "create_project",
+      "tier": "T3"
+    },
+    {
+      "description": "校验并导入工程资产到工程内目标路径（当前支持字体 .ttf/.otf：检查字体魔数、拒绝空文件）。source 可为 `builtin:font.cjk`（引擎内嵌 Noto Sans SC 中文字体）或工程内已有文件的相对路径；目标已存在且字节相同视为 unchanged，内容不同时需 overwrite=true 才覆盖。T2。",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "overwrite": {
+            "default": false,
+            "description": "目标已存在且内容不同时是否覆盖",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "工程内目标相对路径，如 assets/fonts/NotoSansSC-VF.ttf",
+            "minLength": 1,
+            "type": "string"
+          },
+          "source": {
+            "description": "`builtin:font.cjk` 或工程内相对路径",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "import_asset",
+      "tier": "T2"
+    },
+    {
       "description": "导出 UI 文档的 UiSpec 与 revision。T0。",
       "inputSchema": {
         "additionalProperties": false,

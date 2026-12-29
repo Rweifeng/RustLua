@@ -623,7 +623,7 @@ async function main() {
     assert(
       JSON.stringify((toolList.tools ?? []).map((t) => t.name).sort())
         === JSON.stringify(surface.tools.map((t) => t.name).sort()),
-      '迭代复用同一 46 工具面，零工具改动',
+      'MCP tool 面与 ai_tool_surface.json 不一致（迭代不改工具面，只复用当前基线）',
     );
     for (const uri of [
       'rustlua://scene/schema', 'rustlua://lua-api/surface', 'rustlua://components',
