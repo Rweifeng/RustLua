@@ -105,6 +105,7 @@ mod gpu_motion;
 mod import_settings;
 mod particle_streams;
 mod render_channels;
+mod runner_gpu_golden;
 mod runtime_snapshot;
 mod scene_instantiation;
 mod scene_time_parity;
