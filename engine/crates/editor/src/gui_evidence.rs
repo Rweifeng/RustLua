@@ -17,6 +17,7 @@
 //! |---|---|
 //! | `RUSTLUA_EDITOR_GUI_EVIDENCE=<目录>` | 打开证据运行，产物写到该目录 |
 //! | `RUSTLUA_EDITOR_GUI_EVIDENCE_WARMUP=<帧数>` | 每步截图前等待的帧数（默认 20） |
+//! | `RUSTLUA_EDITOR_EVIDENCE_BREAKPOINT=<路径:行号>` | 调试证据步下的 Lua 断点位置（默认 `scripts/main.lua:15`，`examples/game_api` 的 `update()` 行）；不同工程的 `main.lua` 行号不同，用本变量指向其真实 `update()` 行 |
 //! | `RUSTLUA_EDITOR_SOAK=<秒>` | 打开 soak（真实窗口内循环 Play/Stop + 编辑），每秒采样一次内存 |
 //! | `RUSTLUA_EDITOR_SOAK_PLAY_SECONDS=<秒>` | soak 里每个 Play 阶段持续多久（默认 2 秒） |
 //! | `RUSTLUA_EDITOR_SOAK_STEP_SECONDS=<秒>` | 两次采样之间的间隔（默认 1 秒） |
@@ -251,6 +252,29 @@ pub(crate) struct GuiEvidence {
     /// 准备完成时的设备模拟状态（收尾时一并还原）。
     saved_device_sim: crate::device_sim::DeviceSimState,
     saved_preview_resolution: (u32, u32),
+    /// 调试证据步下的断点位置（`path:line`）；可由环境变量按工程覆写。
+    breakpoint: (String, u32),
+}
+
+/// 解析 `RUSTLUA_EDITOR_EVIDENCE_BREAKPOINT=<路径:行号>`；路径非空且行号 > 0 才合法。
+/// 用 `rsplit_once(':')` 以兼容 Windows 盘符路径（如 `D:/…/main.lua:10`）。
+fn parse_evidence_breakpoint(raw: &str) -> Option<(String, u32)> {
+    let (path, line) = raw.rsplit_once(':')?;
+    let path = path.trim();
+    match (path.is_empty(), line.trim().parse::<u32>()) {
+        (false, Ok(line)) if line > 0 => Some((path.to_owned(), line)),
+        _ => None,
+    }
+}
+
+/// 调试证据步的断点位置：`RUSTLUA_EDITOR_EVIDENCE_BREAKPOINT=<路径:行号>`，
+/// 缺省为 `examples/game_api/scripts/main.lua:15`。非法值回退默认值，
+/// 不让一份错误的环境变量悄悄把证据变成"永远命不中"。
+fn evidence_breakpoint() -> (String, u32) {
+    std::env::var("RUSTLUA_EDITOR_EVIDENCE_BREAKPOINT")
+        .ok()
+        .and_then(|raw| parse_evidence_breakpoint(&raw))
+        .unwrap_or_else(|| ("scripts/main.lua".to_owned(), 15_u32))
 }
 
 impl GuiEvidence {
@@ -283,6 +307,7 @@ impl GuiEvidence {
             stepped: false,
             saved_device_sim: crate::device_sim::DeviceSimState::default(),
             saved_preview_resolution: (1280, 720),
+            breakpoint: evidence_breakpoint(),
         })
     }
 
@@ -591,13 +616,15 @@ impl GuiEvidence {
             if let Some(state) = app.dock_state.as_mut() {
                 crate::dock::focus_tab(state, crate::dock::DockTab::Game);
             }
-            // `scripts/main.lua:15` 是工程入口 `update()` 里的 `route.update()`：Play 启动后
-            // 每个固定步都会执行，断点必中（第 8 行的 chunk 加载发生在调试器武装之前）。
+            // 默认 `scripts/main.lua:15` 是 `examples/game_api` 入口 `update()` 里的
+            // `route.update()`：Play 启动后每个固定步都会执行，断点必中（第 8 行的 chunk
+            // 加载发生在调试器武装之前）。其它工程用 `RUSTLUA_EDITOR_EVIDENCE_BREAKPOINT`
+            // 指向自己的 `update()` 行（例如 M92-14/16/17 样例工程的第 10 行）。
             app.lua_debug
                 .breakpoints
                 .insert(crate::panels::lua_debugger::LuaBreakpoint {
-                    path: "scripts/main.lua".to_owned(),
-                    line: 15,
+                    path: self.breakpoint.0.clone(),
+                    line: self.breakpoint.1,
                 });
         }
         if step.play {
@@ -1976,6 +2003,22 @@ pub(crate) fn prepare_output_dir(dir: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn evidence_breakpoint_override_parses_path_and_line() {
+        assert_eq!(
+            parse_evidence_breakpoint("scripts/main.lua:10"),
+            Some(("scripts/main.lua".to_owned(), 10))
+        );
+        assert_eq!(
+            parse_evidence_breakpoint("D:/repo/main.lua: 15 "),
+            Some(("D:/repo/main.lua".to_owned(), 15))
+        );
+        assert_eq!(parse_evidence_breakpoint("scripts/main.lua"), None);
+        assert_eq!(parse_evidence_breakpoint("scripts/main.lua:0"), None);
+        assert_eq!(parse_evidence_breakpoint(":10"), None);
+        assert_eq!(parse_evidence_breakpoint("scripts/main.lua:abc"), None);
+    }
 
     #[test]
     fn evidence_script_covers_three_dpis_and_resizes() {
